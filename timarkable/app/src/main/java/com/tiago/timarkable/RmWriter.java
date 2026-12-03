@@ -19,7 +19,8 @@ final class RmWriter {
     private static final int T_ID = 0xF, T_LEN4 = 0xC, T_BYTE8 = 0x8, T_BYTE4 = 0x4, T_BYTE1 = 0x1;
 
     // canetas e cores do reMarkable (ids do formato)
-    static final int RM_BALLPOINT = 15, RM_FINELINER = 17, RM_MARKER = 16, RM_PENCIL = 14, RM_HIGHLIGHTER = 18, RM_CALLIGRAPHY = 21;
+    static final int RM_BALLPOINT = 15, RM_FINELINER = 17, RM_MARKER = 16, RM_PENCIL = 14, RM_HIGHLIGHTER = 18, RM_CALLIGRAPHY = 21,
+            RM_MECH_PENCIL = 13, RM_PAINTBRUSH = 12;
     static final int RM_BLACK = 0, RM_GRAY = 1, RM_WHITE = 2, RM_BLUE = 6, RM_RED = 7, RM_HIGHLIGHT = 9,
             RM_GREEN_2 = 10, RM_MAGENTA = 12, RM_YELLOW_2 = 13;
 
@@ -30,6 +31,8 @@ final class RmWriter {
             case Pens.PENCIL: return RM_PENCIL;
             case Pens.HIGHLIGHTER: return RM_HIGHLIGHTER;
             case Pens.CALLIGRAPHY: return RM_CALLIGRAPHY;
+            case Pens.MECH_PENCIL: return RM_MECH_PENCIL;
+            case Pens.PAINTBRUSH: return RM_PAINTBRUSH;
             default: return RM_BALLPOINT;
         }
     }
@@ -50,7 +53,16 @@ final class RmWriter {
 
     // ---------- página ----------
 
-    static byte[] page(List<Model.Stroke> strokes, String authorUuid) {
+    /** id do 1º caractere do texto digitado (os seguintes são sequenciais); longe dos ids dos traços */
+    static final long TEXT_BASE = 1_000_000L;
+
+    static byte[] page(Model.Page pg, String authorUuid) {
+        final List<Model.Stroke> strokes = pg.strokes;
+        final List<Model.Para> paras = Model.paras(pg.text);
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < paras.size(); i++) { if (i > 0) sb.append('\n'); sb.append(paras.get(i).text); }
+        final String text = sb.toString();
+        final int lines = paras.size();
         Buf out = new Buf();
         out.bytes(HEADER);
 
@@ -73,8 +85,8 @@ final class RmWriter {
         block(out, 0x0A, 0, 1, b -> {
             int4(b, 1, 1);
             int4(b, 2, 0);
-            int4(b, 3, 0);
-            int4(b, 4, 0);
+            int4(b, 3, lines > 0 ? text.length() + 1 : 0);
+            int4(b, 4, lines);
             int4(b, 5, 0);
         });
         // 4. cena (camada atual, fundo visível)
@@ -90,6 +102,8 @@ final class RmWriter {
             bool(b, 3, true);
             sub(b, 4, s -> id(s, 1, 0, 1));
         });
+        // 5b. texto digitado (um bloco de texto por página, como no reMarkable)
+        if (lines > 0) block(out, 0x07, 1, 1, b -> rootText(b, text, paras));
         // 6. nó raiz
         block(out, 0x02, 1, 2, b -> {
             id(b, 1, 0, 1);
@@ -130,6 +144,43 @@ final class RmWriter {
             });
         }
         return out.toByteArray();
+    }
+
+    private static void rootText(Buf b, String text, List<Model.Para> paras) {
+        id(b, 1, 0, 0);
+        sub(b, 2, s -> {
+            // o texto inteiro como um item só: o caractere k tem o id (1, TEXT_BASE + k)
+            sub(s, 1, s1 -> sub(s1, 1, s2 -> {
+                s2.varuint(1);
+                sub(s2, 0, it -> {
+                    id(it, 2, 1, TEXT_BASE);
+                    id(it, 3, 0, 0);
+                    id(it, 4, 0, 0);
+                    int4(it, 5, 0);
+                    sub(it, 6, st -> {
+                        byte[] bs = text.getBytes(StandardCharsets.UTF_8);
+                        st.varuint(bs.length);
+                        st.u8(1);
+                        st.bytes(bs);
+                    });
+                });
+            }));
+            // estilo de cada parágrafo: o 1º fica no id (0,0); os outros no id da quebra de linha que os precede
+            sub(s, 2, s1 -> sub(s1, 1, s2 -> {
+                s2.varuint(paras.size());
+                int pos = 0;
+                for (int i = 0; i < paras.size(); i++) {
+                    if (i == 0) { s2.u8(0); s2.varuint(0); }
+                    else { s2.u8(1); s2.varuint(TEXT_BASE + pos - 1); }
+                    id(s2, 1, 1, 1);
+                    final int style = paras.get(i).style;
+                    sub(s2, 2, f -> { f.u8(17); f.u8(style); });
+                    pos += paras.get(i).text.length() + 1;
+                }
+            }));
+        });
+        sub(b, 3, s -> { s.f64(-468.0); s.f64(234.0); });
+        float4(b, 4, 936f);
     }
 
     private static void line(Buf b, Model.Stroke st) {

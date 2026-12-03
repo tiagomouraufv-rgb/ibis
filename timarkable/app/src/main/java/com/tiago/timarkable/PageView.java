@@ -3,9 +3,11 @@ package com.tiago.timarkable;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.text.TextPaint;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -14,14 +16,17 @@ import android.view.View;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 
 /**
  * A folha onde se escreve.
- * - S Pen escreve (ou apaga: botão da caneta apertado, ou borracha escolhida na barra).
+ * - S Pen: escreve, apaga (botão da caneta ou borracha), apaga uma área, ou laça traços (laço).
+ * - Laço: com traços selecionados, a caneta arrasta a seleção (dentro do quadro) ou muda o tamanho
+ *   (bolinha do canto); as outras ações (copiar, recortar, colar, duplicar, apagar, cor, espessura)
+ *   ficam na barra que aparece embaixo.
  * - Dedo: deslizar para o lado troca de página; pinça amplia; com a folha ampliada, um dedo arrasta;
- *   toque duplo volta ao tamanho normal. O dedo nunca risca (a palma da mão não suja a página).
- * - Os traços prontos ficam numa imagem guardada (cache); só o traço em andamento é redesenhado a cada
- *   movimento, e a entrega dos pontos da caneta é sem espera (requestUnbufferedDispatch): menos atraso.
+ *   toque duplo volta ao tamanho normal. O dedo nunca risca.
+ * - Os traços prontos ficam numa imagem guardada (cache); só o que está em andamento é redesenhado.
  */
 public class PageView extends View {
 
@@ -29,7 +34,10 @@ public class PageView extends View {
         void onPageEdited();
         void onSwipePage(int dir);
         void onHistoryChanged();
+        void onSelectionChanged(boolean has);
     }
+
+    static final int PEN = 0, ERASER = 1, ERASE_AREA = 2, LASSO = 3;
 
     private static final int BG = 0xFFE6E6E6;
 
@@ -37,11 +45,14 @@ public class PageView extends View {
     private Listener listener;
 
     int tool = Pens.BALLPOINT, color = 0, size = 1;
-    boolean eraserMode = false;
+    int mode = PEN;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint cursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
     private final Matrix view = new Matrix(), inv = new Matrix();
@@ -51,14 +62,23 @@ public class PageView extends View {
     private final Matrix cacheM = new Matrix();
     private boolean cacheValid = false;
 
-    // traço em andamento
+    // caneta em andamento
     private float[] cur = new float[Model.STRIDE * 512];
     private int curN = 0;
     private int penId = -1;
-    private boolean penErasing = false;
+    private int penAction = 0;              // 1 escrever, 2 apagar, 3 laço/área, 4 mover seleção, 5 redimensionar seleção
     private float eraseX = Float.NaN, eraseY = Float.NaN;
     private ArrayList<Model.Stroke> erasedNow;
     private ArrayList<Integer> erasedIdx;
+
+    // seleção (laço)
+    private final ArrayList<Model.Stroke> sel = new ArrayList<>();
+    private final IdentityHashMap<Model.Stroke, Boolean> selSet = new IdentityHashMap<>();
+    private final float[] selBox = new float[4];
+    private final Matrix selM = new Matrix();
+    private float dragX0, dragY0;
+    private static final ArrayList<Model.Stroke> clipboard = new ArrayList<>();
+    private int pasteCount = 0;
 
     // gestos de dedo
     private final ScaleGestureDetector scaler;
@@ -66,13 +86,14 @@ public class PageView extends View {
     private float fingerDownX, fingerDownY, lastFX, lastFY;
     private boolean fingerMoved = false, scaling = false, multiFinger = false;
 
-    // desfazer/refazer: um histórico por página
+    // desfazer/refazer: um histórico por página. Cada passo tira uns traços e põe outros.
     private static final class Op {
-        final boolean add;
-        final ArrayList<Model.Stroke> strokes;
+        final ArrayList<Model.Stroke> removed, added;
         final ArrayList<Integer> idx;
-        Op(boolean add, ArrayList<Model.Stroke> strokes, ArrayList<Integer> idx) {
-            this.add = add; this.strokes = strokes; this.idx = idx;
+        Op(ArrayList<Model.Stroke> removed, ArrayList<Integer> idx, ArrayList<Model.Stroke> added) {
+            this.removed = removed != null ? removed : new ArrayList<>();
+            this.idx = idx != null ? idx : new ArrayList<>();
+            this.added = added != null ? added : new ArrayList<>();
         }
     }
     private final HashMap<Model.Page, ArrayList<Op>> undo = new HashMap<>(), redo = new HashMap<>();
@@ -86,12 +107,17 @@ public class PageView extends View {
         cursorPaint.setStyle(Paint.Style.STROKE);
         cursorPaint.setColor(0xFF555555);
         cursorPaint.setStrokeWidth(2f);
+        dashPaint.setStyle(Paint.Style.STROKE);
+        dashPaint.setColor(0xFF000000);
+        dashPaint.setStrokeWidth(2.5f);
+        dashPaint.setPathEffect(new DashPathEffect(new float[]{14f, 10f}, 0f));
+        handlePaint.setStyle(Paint.Style.FILL);
+        handlePaint.setColor(0xFF000000);
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScaleBegin(ScaleGestureDetector d) { scaling = true; return true; }
             @Override public boolean onScale(ScaleGestureDetector d) {
                 float nz = Math.max(1f, Math.min(5f, zoom * d.getScaleFactor()));
                 float f = nz / zoom;
-                // amplia em torno do ponto entre os dedos
                 float fx = d.getFocusX(), fy = d.getFocusY();
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
                 panX = (panX - (fx - cx)) * f + (fx - cx);
@@ -120,6 +146,7 @@ public class PageView extends View {
 
     void setPage(Model.Page p) {
         cancelPen();
+        clearSelection();
         page = p;
         zoom = 1f; panX = 0f; panY = 0f;
         updateMatrix();
@@ -131,6 +158,12 @@ public class PageView extends View {
 
     void refresh() { cacheValid = false; invalidate(); }
 
+    void setMode(int m) {
+        if (m != LASSO) clearSelection();
+        mode = m;
+        invalidate();
+    }
+
     // ---------- geometria ----------
 
     private void updateMatrix() {
@@ -141,7 +174,6 @@ public class PageView extends View {
         float sc = s0 * zoom;
         float pw = Model.PAGE_W * sc, ph = Model.PAGE_H * sc;
         float tx = (w - pw) / 2f + panX, ty = (h - ph) / 2f + panY;
-        // não deixa a folha escapar da tela
         if (pw > w) tx = Math.min(0f, Math.max(w - pw, tx)); else tx = (w - pw) / 2f;
         if (ph > h) ty = Math.min(0f, Math.max(h - ph, ty)); else ty = (h - ph) / 2f;
         panX = tx - (w - pw) / 2f;
@@ -149,6 +181,12 @@ public class PageView extends View {
         view.setScale(sc, sc);
         view.postTranslate(tx, ty);
         view.invert(inv);
+    }
+
+    private float scale() {
+        float[] v = new float[9];
+        view.getValues(v);
+        return v[Matrix.MSCALE_X];
     }
 
     @Override
@@ -168,7 +206,8 @@ public class PageView extends View {
         cc.concat(view);
         cc.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
         Templates.draw(cc, page.template, paint);
-        for (Model.Stroke s : page.strokes) Pens.draw(cc, s, paint, path);
+        TextLayer.draw(cc, page, textPaint);
+        for (Model.Stroke s : page.strokes) if (!selSet.containsKey(s)) Pens.draw(cc, s, paint, path);
         cc.restore();
         cacheM.set(view);
         cacheValid = true;
@@ -192,8 +231,31 @@ public class PageView extends View {
         canvas.save();
         canvas.concat(view);
         canvas.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
-        if (curN > 0 && !penErasing) Pens.drawPoints(canvas, tool, color, size, cur, curN, paint, path);
-        if (penErasing && !Float.isNaN(eraseX)) canvas.drawCircle(eraseX, eraseY, eraserRadius(), cursorPaint);
+        // seleção (com o deslocamento/tamanho em andamento)
+        if (!sel.isEmpty()) {
+            canvas.save();
+            canvas.concat(selM);
+            for (Model.Stroke s : sel) Pens.draw(canvas, s, paint, path);
+            canvas.restore();
+            float[] r = {selBox[0], selBox[1], selBox[2], selBox[3]};
+            selM.mapPoints(r);
+            float k = 1f / scale();
+            dashPaint.setStrokeWidth(2.5f * k);
+            canvas.drawRect(Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3]), dashPaint);
+            canvas.drawCircle(r[2], r[3], 14f * k, handlePaint);
+        }
+        if (curN > 0) {
+            if (penAction == 1) {
+                Pens.drawPoints(canvas, tool, color, size, cur, curN, paint, path);
+            } else if (penAction == 3) {
+                path.reset();
+                path.moveTo(cur[0], cur[1]);
+                for (int i = 1; i < curN; i++) path.lineTo(cur[i * Model.STRIDE], cur[i * Model.STRIDE + 1]);
+                dashPaint.setStrokeWidth(2.5f / scale());
+                canvas.drawPath(path, dashPaint);
+            }
+        }
+        if (penAction == 2 && !Float.isNaN(eraseX)) canvas.drawCircle(eraseX, eraseY, eraserRadius(), cursorPaint);
         canvas.restore();
     }
 
@@ -214,16 +276,7 @@ public class PageView extends View {
             penId = e.getPointerId(ai);
             fingerMoved = false; scaling = false; multiFinger = false;
             requestUnbufferedDispatch(e);
-            boolean btn = (e.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0;
-            penErasing = eraserMode || btn || e.getToolType(ai) == MotionEvent.TOOL_TYPE_ERASER;
-            if (penErasing) {
-                erasedNow = new ArrayList<>();
-                erasedIdx = new ArrayList<>();
-                eraseAt(e.getX(ai), e.getY(ai));
-            } else {
-                curN = 0;
-                addPoint(e, ai, -1);
-            }
+            penDown(e, ai);
             invalidate();
             return true;
         }
@@ -232,17 +285,10 @@ public class PageView extends View {
             int pi = e.findPointerIndex(penId);
             if (pi < 0) { cancelPen(); return true; }
             if (am == MotionEvent.ACTION_MOVE) {
-                int hs = e.getHistorySize();
-                if (penErasing) {
-                    for (int h = 0; h < hs; h++) eraseAt(e.getHistoricalX(pi, h), e.getHistoricalY(pi, h));
-                    eraseAt(e.getX(pi), e.getY(pi));
-                } else {
-                    for (int h = 0; h < hs; h++) addPoint(e, pi, h);
-                    addPoint(e, pi, -1);
-                }
+                penMove(e, pi);
                 invalidate();
             } else if ((am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_POINTER_UP) && e.getPointerId(ai) == penId) {
-                if (penErasing) endErase(); else { addPoint(e, pi, -1); commitStroke(); }
+                penUp(e, pi);
                 penId = -1;
                 invalidate();
             } else if (am == MotionEvent.ACTION_CANCEL) {
@@ -252,6 +298,98 @@ public class PageView extends View {
         }
 
         return handleFinger(e, am);
+    }
+
+    private void penDown(MotionEvent e, int ai) {
+        boolean btn = (e.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0;
+        boolean erasing = mode == ERASER || btn || e.getToolType(ai) == MotionEvent.TOOL_TYPE_ERASER;
+        tmp2[0] = e.getX(ai); tmp2[1] = e.getY(ai);
+        inv.mapPoints(tmp2);
+        float x = tmp2[0], y = tmp2[1];
+
+        if (!sel.isEmpty() && !erasing) {
+            float k = 1f / scale();
+            float hr = 40f * k;
+            if (Math.abs(x - selBox[2]) < hr && Math.abs(y - selBox[3]) < hr) {
+                penAction = 5; dragX0 = x; dragY0 = y; selM.reset(); return;
+            }
+            float pad = 12f * k;
+            if (x >= selBox[0] - pad && x <= selBox[2] + pad && y >= selBox[1] - pad && y <= selBox[3] + pad) {
+                penAction = 4; dragX0 = x; dragY0 = y; selM.reset(); return;
+            }
+            clearSelection();
+        }
+
+        curN = 0;
+        if (erasing) {
+            penAction = 2;
+            erasedNow = new ArrayList<>();
+            erasedIdx = new ArrayList<>();
+            eraseAt(e.getX(ai), e.getY(ai));
+        } else if (mode == LASSO || mode == ERASE_AREA) {
+            penAction = 3;
+            addPoint(e, ai, -1);
+        } else {
+            penAction = 1;
+            addPoint(e, ai, -1);
+        }
+    }
+
+    private void penMove(MotionEvent e, int pi) {
+        int hs = e.getHistorySize();
+        switch (penAction) {
+            case 1:
+            case 3:
+                for (int h = 0; h < hs; h++) addPoint(e, pi, h);
+                addPoint(e, pi, -1);
+                break;
+            case 2:
+                for (int h = 0; h < hs; h++) eraseAt(e.getHistoricalX(pi, h), e.getHistoricalY(pi, h));
+                eraseAt(e.getX(pi), e.getY(pi));
+                break;
+            case 4:
+            case 5: {
+                tmp2[0] = e.getX(pi); tmp2[1] = e.getY(pi);
+                inv.mapPoints(tmp2);
+                selM.reset();
+                if (penAction == 4) {
+                    selM.setTranslate(tmp2[0] - dragX0, tmp2[1] - dragY0);
+                } else {
+                    float ax = selBox[0], ay = selBox[1];
+                    float d0 = (float) Math.hypot(dragX0 - ax, dragY0 - ay);
+                    float d1 = (float) Math.hypot(tmp2[0] - ax, tmp2[1] - ay);
+                    float f = d0 > 1f ? Math.max(0.1f, Math.min(10f, d1 / d0)) : 1f;
+                    selM.setScale(f, f, ax, ay);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private void penUp(MotionEvent e, int pi) {
+        switch (penAction) {
+            case 1:
+                addPoint(e, pi, -1);
+                commitStroke();
+                break;
+            case 2:
+                endErase();
+                break;
+            case 3:
+                addPoint(e, pi, -1);
+                finishLasso();
+                break;
+            case 4:
+            case 5:
+                applySelTransform();
+                break;
+            default:
+                break;
+        }
+        penAction = 0;
+        curN = 0;
     }
 
     private boolean handleFinger(MotionEvent e, int am) {
@@ -265,16 +403,15 @@ public class PageView extends View {
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 multiFinger = true;
-                lastFX = focusX(e); lastFY = focusY(e);
+                lastFX = focusX(e, -1); lastFY = focusY(e, -1);
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 lastFX = focusX(e, e.getActionIndex()); lastFY = focusY(e, e.getActionIndex());
                 break;
             case MotionEvent.ACTION_MOVE: {
-                float fx = focusX(e), fy = focusY(e);
+                float fx = focusX(e, -1), fy = focusY(e, -1);
                 float dx = fx - lastFX, dy = fy - lastFY;
                 if (Math.abs(e.getX() - fingerDownX) > 12 || Math.abs(e.getY() - fingerDownY) > 12) fingerMoved = true;
-                // arrastar: com 2 dedos sempre; com 1 dedo só se a folha estiver ampliada
                 if (multiFinger || zoom > 1.01f) {
                     panX += dx; panY += dy;
                     updateMatrix();
@@ -302,8 +439,6 @@ public class PageView extends View {
         return true;
     }
 
-    private static float focusX(MotionEvent e) { return focusX(e, -1); }
-    private static float focusY(MotionEvent e) { return focusY(e, -1); }
     private static float focusX(MotionEvent e, int skip) {
         float s = 0; int n = 0;
         for (int i = 0; i < e.getPointerCount(); i++) if (i != skip) { s += e.getX(i); n++; }
@@ -328,7 +463,7 @@ public class PageView extends View {
         final int S = Model.STRIDE;
         if (curN > 0) {
             float lx = cur[(curN - 1) * S], ly = cur[(curN - 1) * S + 1];
-            if (Math.abs(x - lx) < 0.35f && Math.abs(y - ly) < 0.35f) return;   // ponto repetido
+            if (Math.abs(x - lx) < 0.35f && Math.abs(y - ly) < 0.35f) return;
         }
         if ((curN + 1) * S > cur.length) cur = Arrays.copyOf(cur, cur.length * 2);
         cur[curN * S] = x;
@@ -344,8 +479,7 @@ public class PageView extends View {
         page.strokes.add(s);
         ArrayList<Model.Stroke> one = new ArrayList<>();
         one.add(s);
-        push(new Op(true, one, null));
-        // desenha só o traço novo na imagem guardada (rápido)
+        push(new Op(null, null, one));
         if (cache != null && cacheValid && view.equals(cacheM)) {
             Canvas cc = new Canvas(cache);
             cc.save();
@@ -361,10 +495,11 @@ public class PageView extends View {
     }
 
     private void cancelPen() {
-        if (penErasing) endErase();
+        if (penAction == 2) endErase();
+        if (penAction == 4 || penAction == 5) selM.reset();
         curN = 0;
         penId = -1;
-        penErasing = false;
+        penAction = 0;
         eraseX = eraseY = Float.NaN;
         invalidate();
     }
@@ -392,12 +527,11 @@ public class PageView extends View {
 
     private void endErase() {
         if (erasedNow != null && !erasedNow.isEmpty()) {
-            push(new Op(false, erasedNow, erasedIdx));
+            push(new Op(erasedNow, erasedIdx, null));
             if (listener != null) listener.onPageEdited();
         }
         erasedNow = null;
         erasedIdx = null;
-        penErasing = false;
         eraseX = eraseY = Float.NaN;
         invalidate();
     }
@@ -432,14 +566,175 @@ public class PageView extends View {
     /** apaga a página inteira (pode ser desfeito) */
     void clearPage() {
         if (page == null || page.strokes.isEmpty()) return;
+        clearSelection();
         ArrayList<Model.Stroke> all = new ArrayList<>();
         ArrayList<Integer> idx = new ArrayList<>();
         for (int i = page.strokes.size() - 1; i >= 0; i--) { all.add(page.strokes.get(i)); idx.add(i); }
         page.strokes.clear();
-        push(new Op(false, all, idx));
+        push(new Op(all, idx, null));
         cacheValid = false;
         invalidate();
         if (listener != null) listener.onPageEdited();
+    }
+
+    // ---------- laço e seleção ----------
+
+    private void finishLasso() {
+        if (curN < 3) return;
+        final int S = Model.STRIDE;
+        float[] poly = new float[curN * 2];
+        for (int i = 0; i < curN; i++) { poly[i * 2] = cur[i * S]; poly[i * 2 + 1] = cur[i * S + 1]; }
+        ArrayList<Model.Stroke> inside = new ArrayList<>();
+        for (Model.Stroke s : page.strokes) {
+            int n = s.count(), in = 0;
+            for (int i = 0; i < n; i++) if (pointInPoly(s.p[i * S], s.p[i * S + 1], poly)) in++;
+            if (n > 0 && in * 2 >= n) inside.add(s);
+        }
+        if (inside.isEmpty()) return;
+        if (mode == ERASE_AREA) {
+            removeStrokes(inside, null);
+        } else {
+            select(inside);
+        }
+    }
+
+    private static boolean pointInPoly(float x, float y, float[] poly) {
+        boolean in = false;
+        int n = poly.length / 2;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            float xi = poly[i * 2], yi = poly[i * 2 + 1], xj = poly[j * 2], yj = poly[j * 2 + 1];
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi + 1e-9f) + xi) in = !in;
+        }
+        return in;
+    }
+
+    private void select(ArrayList<Model.Stroke> strokes) {
+        sel.clear();
+        selSet.clear();
+        sel.addAll(strokes);
+        for (Model.Stroke s : strokes) selSet.put(s, Boolean.TRUE);
+        updateSelBox();
+        selM.reset();
+        cacheValid = false;
+        invalidate();
+        if (listener != null) listener.onSelectionChanged(!sel.isEmpty());
+    }
+
+    void clearSelection() {
+        if (sel.isEmpty()) return;
+        sel.clear();
+        selSet.clear();
+        selM.reset();
+        cacheValid = false;
+        invalidate();
+        if (listener != null) listener.onSelectionChanged(false);
+    }
+
+    boolean hasSelection() { return !sel.isEmpty(); }
+
+    private void updateSelBox() {
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (Model.Stroke s : sel) {
+            s.bounds(box);
+            float w = Pens.base(s.tool, s.size);
+            minX = Math.min(minX, box[0] - w); minY = Math.min(minY, box[1] - w);
+            maxX = Math.max(maxX, box[2] + w); maxY = Math.max(maxY, box[3] + w);
+        }
+        selBox[0] = minX; selBox[1] = minY; selBox[2] = maxX; selBox[3] = maxY;
+    }
+
+    private static Model.Stroke transformed(Model.Stroke s, Matrix m, int tool, int color, int size) {
+        float[] p = Arrays.copyOf(s.p, s.p.length);
+        if (m != null) {
+            float[] xy = new float[2];
+            for (int i = 0; i < p.length; i += Model.STRIDE) {
+                xy[0] = p[i]; xy[1] = p[i + 1];
+                m.mapPoints(xy);
+                p[i] = xy[0]; p[i + 1] = xy[1];
+            }
+        }
+        return new Model.Stroke(tool, color, size, p);
+    }
+
+    /** troca os traços selecionados por novos (movidos, com outra cor, etc.), num passo só de desfazer */
+    private void replaceSelection(Matrix m, int newColor, int newSize) {
+        if (sel.isEmpty()) return;
+        ArrayList<Model.Stroke> added = new ArrayList<>();
+        for (Model.Stroke s : sel) {
+            added.add(transformed(s, m, s.tool, newColor < 0 ? s.color : newColor, newSize < 0 ? s.size : newSize));
+        }
+        ArrayList<Model.Stroke> old = new ArrayList<>(sel);
+        removeStrokes(old, added);
+        select(added);
+    }
+
+    /** tira `rem` da página (guardando onde estavam) e acrescenta `add` no fim; registra para desfazer */
+    private void removeStrokes(ArrayList<Model.Stroke> rem, ArrayList<Model.Stroke> add) {
+        ArrayList<Model.Stroke> removed = new ArrayList<>();
+        ArrayList<Integer> idx = new ArrayList<>();
+        IdentityHashMap<Model.Stroke, Boolean> set = new IdentityHashMap<>();
+        for (Model.Stroke s : rem) set.put(s, Boolean.TRUE);
+        for (int i = page.strokes.size() - 1; i >= 0; i--) {
+            Model.Stroke s = page.strokes.get(i);
+            if (set.containsKey(s)) { page.strokes.remove(i); removed.add(s); idx.add(i); }
+        }
+        if (add != null) page.strokes.addAll(add);
+        push(new Op(removed, idx, add));
+        cacheValid = false;
+        invalidate();
+        if (listener != null) listener.onPageEdited();
+    }
+
+    private void applySelTransform() {
+        if (selM.isIdentity()) return;
+        Matrix m = new Matrix(selM);
+        selM.reset();
+        replaceSelection(m, -1, -1);
+    }
+
+    void deleteSelection() {
+        if (sel.isEmpty()) return;
+        ArrayList<Model.Stroke> old = new ArrayList<>(sel);
+        clearSelection();
+        removeStrokes(old, null);
+    }
+
+    void recolorSelection(int colorIdx) { replaceSelection(null, colorIdx, -1); }
+
+    void resizeSelectionThickness(int sizeIdx) { replaceSelection(null, -1, sizeIdx); }
+
+    void copySelection() {
+        if (sel.isEmpty()) return;
+        clipboard.clear();
+        for (Model.Stroke s : sel) clipboard.add(transformed(s, null, s.tool, s.color, s.size));
+        pasteCount = 0;
+    }
+
+    void cutSelection() { copySelection(); deleteSelection(); }
+
+    void duplicateSelection() {
+        if (sel.isEmpty()) return;
+        Matrix m = new Matrix();
+        m.setTranslate(40f, 40f);
+        ArrayList<Model.Stroke> add = new ArrayList<>();
+        for (Model.Stroke s : sel) add.add(transformed(s, m, s.tool, s.color, s.size));
+        clearSelection();
+        removeStrokes(new ArrayList<>(), add);
+        select(add);
+    }
+
+    static boolean canPaste() { return !clipboard.isEmpty(); }
+
+    void paste() {
+        if (clipboard.isEmpty() || page == null) return;
+        pasteCount++;
+        Matrix m = new Matrix();
+        m.setTranslate(30f * pasteCount, 30f * pasteCount);
+        ArrayList<Model.Stroke> add = new ArrayList<>();
+        for (Model.Stroke s : clipboard) add.add(transformed(s, m, s.tool, s.color, s.size));
+        clearSelection();
+        removeStrokes(new ArrayList<>(), add);
+        select(add);
     }
 
     // ---------- desfazer / refazer ----------
@@ -461,38 +756,25 @@ public class PageView extends View {
 
     void undo() {
         if (!canUndo()) return;
+        clearSelection();
         Op op = list(undo).remove(list(undo).size() - 1);
-        apply(op, true);
+        for (Model.Stroke s : op.added) page.strokes.remove(s);
+        for (int k = op.removed.size() - 1; k >= 0; k--) {
+            int at = Math.min(op.idx.get(k), page.strokes.size());
+            page.strokes.add(at, op.removed.get(k));
+        }
         list(redo).add(op);
         after();
     }
 
     void redo() {
         if (!canRedo()) return;
+        clearSelection();
         Op op = list(redo).remove(list(redo).size() - 1);
-        apply(op, false);
+        for (Model.Stroke s : op.removed) page.strokes.remove(s);
+        page.strokes.addAll(op.added);
         list(undo).add(op);
         after();
-    }
-
-    private void apply(Op op, boolean reverse) {
-        boolean removing = op.add == reverse;   // desfazer um "acrescentar" = tirar; refazer um "apagar" = tirar
-        if (removing) {
-            if (op.add) {
-                for (Model.Stroke s : op.strokes) page.strokes.remove(s);
-            } else {
-                for (int k = 0; k < op.strokes.size(); k++) page.strokes.remove(op.strokes.get(k));
-            }
-        } else {
-            if (op.add) {
-                page.strokes.addAll(op.strokes);
-            } else {
-                for (int k = op.strokes.size() - 1; k >= 0; k--) {
-                    int at = Math.min(op.idx.get(k), page.strokes.size());
-                    page.strokes.add(at, op.strokes.get(k));
-                }
-            }
-        }
     }
 
     private void after() {

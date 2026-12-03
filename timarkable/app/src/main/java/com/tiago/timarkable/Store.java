@@ -104,6 +104,7 @@ final class Store {
             cv.scale(s, s);
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             Templates.draw(cv, page.template, paint);
+            TextLayer.draw(cv, page, new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG));
             Path path = new Path();
             for (Model.Stroke st : page.strokes) Pens.draw(cv, st, paint, path);
             File tmp = new File(f.getPath() + ".tmp");

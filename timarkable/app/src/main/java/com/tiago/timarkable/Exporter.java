@@ -60,7 +60,7 @@ final class Exporter {
         for (Model.Page pg : n.pages) {
             String name = pg.id + ".rm";
             keep.add(name);
-            writeBytes(new File(pages, name), RmWriter.page(pg.strokes, n.author));
+            writeBytes(new File(pages, name), RmWriter.page(pg, n.author));
         }
         // páginas excluídas no celular saem da pasta também
         File[] old = pages.listFiles();

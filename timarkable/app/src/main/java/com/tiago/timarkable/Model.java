@@ -44,7 +44,51 @@ final class Model {
         /** identificador da página no reMarkable (fica igual nas próximas exportações) */
         String id = UUID.randomUUID().toString();
         String template = "blank";
+        /** texto digitado da página (uma linha por parágrafo; "# " título, "**…**" negrito, "• " lista,
+         *  "[ ] " / "[x] " caixa de seleção), como o texto digitado do reMarkable */
+        String text = "";
         final ArrayList<Stroke> strokes = new ArrayList<>();
+    }
+
+    // ---------- parágrafos do texto digitado ----------
+
+    /** estilos de parágrafo, com os mesmos números do formato do reMarkable */
+    static final int P_PLAIN = 1, P_HEADING = 2, P_BOLD = 3, P_BULLET = 4, P_CHECK = 6, P_CHECKED = 7;
+
+    static final class Para {
+        final int style;
+        final String text;
+        Para(int style, String text) { this.style = style; this.text = text; }
+    }
+
+    static ArrayList<Para> paras(String text) {
+        ArrayList<Para> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        String[] lines = text.split("\n", -1);
+        for (String l : lines) out.add(parseLine(l));
+        // tira linhas vazias do fim
+        while (!out.isEmpty() && out.get(out.size() - 1).text.isEmpty() && out.get(out.size() - 1).style == P_PLAIN) out.remove(out.size() - 1);
+        return out;
+    }
+
+    static Para parseLine(String l) {
+        if (l.startsWith("# ")) return new Para(P_HEADING, l.substring(2));
+        if (l.startsWith("• ")) return new Para(P_BULLET, l.substring(2));
+        if (l.startsWith("[ ] ")) return new Para(P_CHECK, l.substring(4));
+        if (l.startsWith("[x] ") || l.startsWith("[X] ")) return new Para(P_CHECKED, l.substring(4));
+        if (l.length() >= 4 && l.startsWith("**") && l.endsWith("**")) return new Para(P_BOLD, l.substring(2, l.length() - 2));
+        return new Para(P_PLAIN, l);
+    }
+
+    /** prefixo de cada estilo, usado na caixa de edição */
+    static String prefix(int style) {
+        switch (style) {
+            case P_HEADING: return "# ";
+            case P_BULLET: return "• ";
+            case P_CHECK: return "[ ] ";
+            case P_CHECKED: return "[x] ";
+            default: return "";
+        }
     }
 
     static final class Notebook {
@@ -61,6 +105,7 @@ final class Model {
             for (Page pg : pages) {
                 Page c = new Page();
                 c.id = pg.id;
+                c.text = pg.text;
                 c.template = pg.template;
                 c.strokes.addAll(pg.strokes);
                 n.pages.add(c);
@@ -95,6 +140,7 @@ final class Model {
             JSONObject po = new JSONObject();
             po.put("id", pg.id);
             po.put("template", pg.template);
+            if (pg.text != null && !pg.text.isEmpty()) po.put("text", pg.text);
             JSONArray ss = new JSONArray();
             for (Stroke s : pg.strokes) {
                 JSONObject so = new JSONObject();
@@ -133,6 +179,7 @@ final class Model {
                 JSONObject po = pages.getJSONObject(i);
                 Page pg = new Page();
                 pg.template = po.optString("template", "blank");
+                pg.text = po.optString("text", "");
                 String pid = po.optString("id", "");
                 if (!pid.isEmpty()) pg.id = pid;
                 JSONArray ss = po.optJSONArray("strokes");
