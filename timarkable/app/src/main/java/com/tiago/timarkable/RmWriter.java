@@ -255,6 +255,13 @@ final class RmWriter {
                 + "        \"uuids\": [ { \"first\": " + q(n.author) + ", \"second\": 1 } ]\n"
                 + "    },\n"
                 + "    \"coverPageNumber\": 0,\n"
+                // abre na página inteira (sem ampliar), nas medidas do reMarkable 2
+                + "    \"customZoomCenterX\": 0,\n"
+                + "    \"customZoomCenterY\": 936,\n"
+                + "    \"customZoomOrientation\": \"portrait\",\n"
+                + "    \"customZoomPageHeight\": 1872,\n"
+                + "    \"customZoomPageWidth\": 1404,\n"
+                + "    \"customZoomScale\": 1,\n"
                 + "    \"documentMetadata\": {},\n"
                 + "    \"extraMetadata\": {},\n"
                 + "    \"fileType\": \"notebook\",\n"
