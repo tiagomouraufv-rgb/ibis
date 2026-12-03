@@ -1,0 +1,90 @@
+package com.tiago.timarkable;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+
+/**
+ * Leva o caderno ao reMarkable: grava, numa pasta do celular sincronizada pelo Syncthing, os arquivos
+ * exatamente como o reMarkable guarda um caderno:
+ *   <id>.metadata, <id>.content e <id>/<página>.rm   (+ <id>.timarkable, que marca que veio deste app)
+ * Do outro lado, um script no reMarkable copia esses arquivos para a biblioteca dele.
+ */
+final class Exporter {
+    static final String FOLDER = "Timarkable";
+
+    static File folder() {
+        return new File(Environment.getExternalStorageDirectory(), FOLDER);
+    }
+
+    static boolean hasAccess() {
+        return Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager();
+    }
+
+    /** abre a tela do Android onde se libera o acesso aos arquivos para este app */
+    static void askAccess(Context c) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            c.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + c.getPackageName())));
+        } catch (Exception e) {
+            c.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        }
+    }
+
+    static boolean enabled(Context c) {
+        return c.getSharedPreferences("caneta", Context.MODE_PRIVATE).getBoolean("enviar_rm", false);
+    }
+
+    static void setEnabled(Context c, boolean on) {
+        c.getSharedPreferences("caneta", Context.MODE_PRIVATE).edit().putBoolean("enviar_rm", on).apply();
+    }
+
+    /** grava o caderno na pasta (chamar fora da linha da interface) */
+    static synchronized void export(Model.Notebook n) throws Exception {
+        if (!hasAccess()) throw new Exception("sem acesso aos arquivos");
+        File root = folder();
+        if (!root.exists() && !root.mkdirs()) throw new Exception("não consegui criar a pasta " + root);
+        File pages = new File(root, n.id);
+        if (!pages.exists() && !pages.mkdirs()) throw new Exception("não consegui criar a pasta " + pages);
+
+        HashSet<String> keep = new HashSet<>();
+        for (Model.Page pg : n.pages) {
+            String name = pg.id + ".rm";
+            keep.add(name);
+            writeBytes(new File(pages, name), RmWriter.page(pg.strokes, n.author));
+        }
+        // páginas excluídas no celular saem da pasta também
+        File[] old = pages.listFiles();
+        if (old != null) for (File f : old) if (f.getName().endsWith(".rm") && !keep.contains(f.getName())) f.delete();
+
+        writeBytes(new File(root, n.id + ".content"), RmWriter.contentJson(n).getBytes(StandardCharsets.UTF_8));
+        writeBytes(new File(root, n.id + ".metadata"), RmWriter.metadataJson(n).getBytes(StandardCharsets.UTF_8));
+        // por último: o aviso de "caderno pronto" com a hora da versão (o script do reMarkable lê este)
+        writeBytes(new File(root, n.id + ".timarkable"),
+                ("{\"modified\": " + n.modified + ", \"name\": " + RmWriter.q(n.name) + "}\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeBytes(File f, byte[] data) throws Exception {
+        // nome de arquivo temporário que o Syncthing ignora sozinho (".syncthing.*.tmp")
+        File tmp = new File(f.getParentFile(), ".syncthing." + f.getName() + ".tmp");
+        try (FileOutputStream os = new FileOutputStream(tmp)) {
+            os.write(data);
+            os.getFD().sync();
+        }
+        if (!tmp.renameTo(f)) {
+            f.delete();
+            if (!tmp.renameTo(f)) throw new Exception("não consegui gravar " + f.getName());
+        }
+    }
+
+    private Exporter() { }
+}

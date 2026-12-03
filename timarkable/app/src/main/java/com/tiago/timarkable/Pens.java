@@ -18,8 +18,8 @@ final class Pens {
     static final String[] SIZE_NAMES = {"Fino", "Médio", "Grosso"};
 
     private static final float[][] BASE = {
-            {2.0f, 3.2f, 5.0f},    // esferográfica
-            {2.2f, 3.6f, 6.0f},    // fineliner
+            {2.0f, 3.0f, 4.5f},    // esferográfica (como no reMarkable: 2–3, 3–4,5 e 4,5–6,75 com a pressão)
+            {2.0f, 4.0f, 6.0f},    // fineliner (largura fixa, como no reMarkable)
             {6.0f, 10f, 16f},      // marcador
             {2.4f, 4.0f, 6.5f},    // lápis
             {22f, 30f, 40f},       // marca-texto
@@ -40,7 +40,7 @@ final class Pens {
     static float width(int tool, float b, float pressure, float dx, float dy) {
         float p = Math.max(0f, Math.min(1f, pressure));
         switch (tool) {
-            case BALLPOINT: return b * (0.55f + 0.75f * p);
+            case BALLPOINT: return b * (1f + 0.5f * p);
             case MARKER: return b * (0.85f + 0.3f * p);
             case PENCIL: return b * (0.7f + 0.6f * p);
             case CALLIGRAPHY: {

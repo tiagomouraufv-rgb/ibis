@@ -235,6 +235,21 @@ public class EditorActivity extends Activity implements PageView.Listener {
         TextView add = chip("Nova página depois desta", false);
         add.setOnClickListener(v -> { dismissPopup(); insertPage(pageIdx + 1); });
         r2.addView(add, chipLp());
+        box.addView(title("reMarkable"));
+        LinearLayout r4 = row(box);
+        boolean on = Exporter.enabled(this);
+        TextView auto = chip(on ? "✓ Enviar sempre" : "Enviar sempre", on);
+        auto.setOnClickListener(v -> {
+            dismissPopup();
+            if (!Exporter.hasAccess()) { askFolderAccess(); return; }
+            Exporter.setEnabled(this, !Exporter.enabled(this));
+            if (Exporter.enabled(this)) sendNow();
+            else Toast.makeText(this, "Envio automático desligado", Toast.LENGTH_SHORT).show();
+        });
+        r4.addView(auto, chipLp());
+        TextView now = chip("Enviar agora", false);
+        now.setOnClickListener(v -> { dismissPopup(); if (!Exporter.hasAccess()) askFolderAccess(); else sendNow(); });
+        r4.addView(now, chipLp());
         if (nb.pages.size() > 1) {
             LinearLayout r3 = row(box);
             TextView del = chip("Excluir esta página", false);
@@ -264,6 +279,34 @@ public class EditorActivity extends Activity implements PageView.Listener {
         pv.eraserMode = false;
         prefs.edit().putInt("tool", pv.tool).putInt("color", pv.color).putInt("size", pv.size).apply();
         updateButtons();
+    }
+
+    // ---------- reMarkable ----------
+
+    private void askFolderAccess() {
+        new AlertDialog.Builder(this)
+                .setTitle("Liberar a pasta Timarkable")
+                .setMessage("Para levar os cadernos ao reMarkable, o app grava os arquivos na pasta \"Timarkable\" "
+                        + "do celular, que o Syncthing sincroniza com o reMarkable.\n\n"
+                        + "Na próxima tela, ative \"Permitir acesso para gerenciar todos os arquivos\" e volte para o app.")
+                .setPositiveButton("Abrir", (d, w) -> Exporter.askAccess(this))
+                .setNegativeButton("Agora não", null)
+                .show();
+    }
+
+    private void sendNow() {
+        final Model.Notebook snap = nb.snapshot();
+        dirty = false;
+        ui.removeCallbacks(saveSoon);
+        io.execute(() -> {
+            try {
+                Store.save(getApplicationContext(), snap);
+                Exporter.export(snap);
+                ui.post(() -> Toast.makeText(this, "Pronto na pasta " + Exporter.folder().getPath() + " — o Syncthing leva ao reMarkable", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                ui.post(() -> Toast.makeText(this, "Não consegui: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     // ---------- páginas ----------
@@ -329,11 +372,20 @@ public class EditorActivity extends Activity implements PageView.Listener {
         if (!dirty || nb == null) return;
         dirty = false;
         final Model.Notebook snap = nb.snapshot();
+        final boolean send = Exporter.enabled(this) && Exporter.hasAccess();
         io.execute(() -> {
             try {
                 Store.save(getApplicationContext(), snap);
             } catch (Exception e) {
                 ui.post(() -> Toast.makeText(this, "Erro ao gravar: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                return;
+            }
+            if (send) {
+                try {
+                    Exporter.export(snap);
+                } catch (Exception e) {
+                    ui.post(() -> Toast.makeText(this, "Não consegui preparar para o reMarkable: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
             }
         });
     }

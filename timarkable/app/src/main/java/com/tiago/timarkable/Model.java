@@ -41,6 +41,8 @@ final class Model {
     }
 
     static final class Page {
+        /** identificador da página no reMarkable (fica igual nas próximas exportações) */
+        String id = UUID.randomUUID().toString();
         String template = "blank";
         final ArrayList<Stroke> strokes = new ArrayList<>();
     }
@@ -48,14 +50,17 @@ final class Model {
     static final class Notebook {
         String id, name;
         long created, modified;
+        /** "autor" dos traços no formato do reMarkable (um por caderno, fixo) */
+        String author = UUID.randomUUID().toString();
         final ArrayList<Page> pages = new ArrayList<>();
 
         /** cópia rasa (traços são imutáveis): gravar em segundo plano sem disputar com quem escreve */
         Notebook snapshot() {
             Notebook n = new Notebook();
-            n.id = id; n.name = name; n.created = created; n.modified = modified;
+            n.id = id; n.name = name; n.created = created; n.modified = modified; n.author = author;
             for (Page pg : pages) {
                 Page c = new Page();
+                c.id = pg.id;
                 c.template = pg.template;
                 c.strokes.addAll(pg.strokes);
                 n.pages.add(c);
@@ -84,9 +89,11 @@ final class Model {
         o.put("name", n.name);
         o.put("created", n.created);
         o.put("modified", n.modified);
+        o.put("author", n.author);
         JSONArray pages = new JSONArray();
         for (Page pg : n.pages) {
             JSONObject po = new JSONObject();
+            po.put("id", pg.id);
             po.put("template", pg.template);
             JSONArray ss = new JSONArray();
             for (Stroke s : pg.strokes) {
@@ -118,12 +125,16 @@ final class Model {
         n.name = o.optString("name", "Caderno");
         n.created = o.optLong("created", System.currentTimeMillis());
         n.modified = o.optLong("modified", n.created);
+        String au = o.optString("author", "");
+        if (!au.isEmpty()) n.author = au;
         JSONArray pages = o.optJSONArray("pages");
         if (pages != null) {
             for (int i = 0; i < pages.length(); i++) {
                 JSONObject po = pages.getJSONObject(i);
                 Page pg = new Page();
                 pg.template = po.optString("template", "blank");
+                String pid = po.optString("id", "");
+                if (!pid.isEmpty()) pg.id = pid;
                 JSONArray ss = po.optJSONArray("strokes");
                 if (ss != null) {
                     for (int j = 0; j < ss.length(); j++) {
