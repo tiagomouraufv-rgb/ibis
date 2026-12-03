@@ -8,6 +8,10 @@ name: APK do Leitor
 on:
   push:
     branches: [main]
+    # o Timarkable move tem o seu próprio fluxo (timarkable.yml)
+    paths-ignore:
+      - 'timarkable/**'
+      - '.github/workflows/timarkable.yml'
   workflow_dispatch:
 
 permissions:

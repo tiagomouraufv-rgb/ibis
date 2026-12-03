@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Assinatura: a mesma chave do Leitor, que o GitHub Actions decifra na hora (a senha só existe no Secret).
+def ksPath = System.getenv('LEITOR_KEYSTORE')
+def ksPass = System.getenv('LEITOR_KEYSTORE_PASS')
+def hasKey = ksPath && ksPass && new File(ksPath).exists()
+
+android {
+    namespace 'com.tiago.timarkable'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.tiago.timarkable'
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    signingConfigs {
+        if (hasKey) {
+            release {
+                storeFile file(ksPath)
+                storeType 'pkcs12'
+                storePassword ksPass
+                keyAlias 'leitor'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasKey) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -1,0 +1,71 @@
+# Timarkable move: gera o APK assinado (mesma chave do Leitor) e publica na aba Releases.
+# Roda quando algo muda em timarkable/ e só publica quando a versão (versionName em timarkable/app/build.gradle) é nova.
+name: APK do Timarkable move
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'timarkable/**'
+      - '.github/workflows/timarkable.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: timarkable-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Versão
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP "versionName\s+'\K[^']+" timarkable/app/build.gradle)
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "timarkable-v$VER" >/dev/null 2>&1; then echo "APK v$VER já publicado; nada a fazer"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-java@v5
+        if: steps.v.outputs.skip != '1'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Gerar o APK assinado
+        if: steps.v.outputs.skip != '1'
+        working-directory: timarkable
+        env:
+          LEITOR_KEYSTORE_PASS: ${{ secrets.LEITOR_KEYSTORE_PASS }}
+        run: |
+          chmod +x gradlew
+          if [ -z "$LEITOR_KEYSTORE_PASS" ]; then
+            ./gradlew --no-daemon assembleRelease
+            echo "::error::Compilou, mas falta o Secret LEITOR_KEYSTORE_PASS para assinar o APK."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in ../android/leitor-release.p12.enc -out "$RUNNER_TEMP/leitor.p12" -pass env:LEITOR_KEYSTORE_PASS
+          export LEITOR_KEYSTORE="$RUNNER_TEMP/leitor.p12"
+          set +e
+          ./gradlew --no-daemon assembleRelease > "$RUNNER_TEMP/build.log" 2>&1
+          rc=$?
+          set -e
+          tail -n 80 "$RUNNER_TEMP/build.log"
+          if [ $rc -ne 0 ]; then
+            msg=$( { sed -n '/What went wrong/,+14p' "$RUNNER_TEMP/build.log"; grep -E "error:|\.java:[0-9]+|Lint found|cannot find symbol|symbol: |location: " "$RUNNER_TEMP/build.log" | head -n 30; } | head -n 50 | sed 's/%/%25/g' | tr '\n' '|')
+            echo "::error::Falhou ao compilar: $msg"
+            exit $rc
+          fi
+          rm -f "$LEITOR_KEYSTORE"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Timarkable-move-${{ steps.v.outputs.ver }}.apk"
+      - name: Publicar o APK (aba Releases)
+        if: steps.v.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "timarkable-v${{ steps.v.outputs.ver }}" "Timarkable-move-${{ steps.v.outputs.ver }}.apk" \
+            --target "${{ github.sha }}" --latest=false --title "Timarkable move ${{ steps.v.outputs.ver }}" \
+            --notes "Caderno no estilo reMarkable para o Galaxy S25 Ultra (S Pen). Baixe o arquivo .apk abaixo e instale no celular."
