@@ -46,6 +46,13 @@ final class Importer {
 
     static long exported(Context c, String id) { return sync(c).getLong("exp_" + id, -1); }
 
+    /** versão que o reMarkable já importou (o script de lá grava para-celular/<id>.recebido) */
+    static long received(String id) {
+        File f = new File(folder(), id + ".recebido");
+        if (!f.exists()) return -1;
+        try { return Long.parseLong(Store.read(f).trim()); } catch (Exception e) { return -1; }
+    }
+
     /** roda fora da linha da interface */
     static synchronized Report run(Context c) {
         Report rep = new Report();
@@ -170,13 +177,7 @@ final class Importer {
         return n;
     }
 
-    static String appTemplate(String rm) {
-        String t = rm == null ? "" : rm.toLowerCase();
-        if (t.contains("dot")) return "dots";
-        if (t.contains("grid")) return "grid";
-        if (t.contains("line")) return "lined";
-        return "blank";
-    }
+    static String appTemplate(String rm) { return Templates.fromRm(rm); }
 
     private static byte[] readBytes(File f) throws Exception {
         try (InputStream is = new FileInputStream(f)) {

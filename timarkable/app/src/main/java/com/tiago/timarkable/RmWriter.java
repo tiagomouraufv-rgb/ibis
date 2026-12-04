@@ -363,12 +363,7 @@ final class RmWriter {
 
     // ---------- conteúdo e metadados do caderno (.content e .metadata do reMarkable) ----------
 
-    static final String[] RM_TEMPLATES = {"Blank", "P Lines medium", "P Grid medium", "P Dots S"};
-
-    static String rmTemplate(String key) {
-        for (int i = 0; i < Templates.KEYS.length; i++) if (Templates.KEYS[i].equals(key)) return RM_TEMPLATES[i];
-        return RM_TEMPLATES[0];
-    }
+    static String rmTemplate(String key) { return Templates.rm(key); }
 
     /** índice de ordem das páginas: textos que crescem em ordem alfabética ("baaa", "baab", …) */
     static String pageIdx(int i) {

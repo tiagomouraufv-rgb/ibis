@@ -51,6 +51,17 @@ exportar() {
   done
 }
 
+# recibos para o app de tudo o que já foi importado (versões anteriores do script não gravavam)
+recibos() {
+  for e in "$BASE/estado"/*; do
+    [ -f "$e" ] || continue
+    id=${e##*/}
+    [ -f "$X/$id.metadata" ] || continue
+    grep -q '"type": *"CollectionType"' "$X/$id.metadata" && continue
+    [ "$(cat "$e")" = "$(cat "$VOLTA/$id.recebido" 2>/dev/null)" ] || cp "$e" "$VOLTA/$id.recebido"
+  done
+}
+
 pendentes() {
   for m in "$SRC"/*.timarkable; do
     [ -f "$m" ] || continue
@@ -87,6 +98,8 @@ importar() {
     for d in "$SRC/$id"/*/; do [ -d "$d" ] && cp -r "${d%/}" "$X/$id/"; done
     cp "$SRC/$id.content" "$SRC/$id.metadata" "$X/"
     mod_of "$SRC/$id.timarkable" > "$BASE/estado/$id"
+    # recibo para o app: "esta versão já está no reMarkable"
+    mod_of "$SRC/$id.timarkable" > "$VOLTA/$id.recebido"
     # o que acabou de chegar do celular não volta para ele
     lm_of "$X/$id.metadata" > "$BASE/enviado/$id"
     log "recebido do celular: $id"
@@ -98,6 +111,7 @@ case "$1" in
     # tela entrou em descanso: só manda ao celular (rápido, não mexe na interface)
     log "tela dormiu"
     exportar
+    recibos
     ;;
   post)
     # tela acordou: se chegou caderno do app, para a interface, copia e religa (alguns segundos)

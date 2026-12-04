@@ -509,7 +509,32 @@ public class EditorActivity extends Activity implements PageView.Listener {
             else if (nb.pages.size() > 1) confirmDeletePage(pageIdx);
             else toast("O caderno precisa de pelo menos uma página");
         }));
+
+        box.addView(title("Exportar e compartilhar"));
+        box.addView(hint("O arquivo fica em Downloads/Timarkable e o Android oferece para onde mandar."));
+        box.addView(chipGrid(new String[]{"Caderno em PDF", "Esta página em PNG"}, -1, k -> {
+            closeSheet();
+            exportShare(k == 0);
+        }));
         showSheet(box);
+    }
+
+    private void exportShare(boolean pdf) {
+        if (textMode) page().text = RichEdit.fromSpanned(et.getText());
+        final Model.Notebook snap = nb.snapshot();
+        final int idx = pageIdx;
+        toast(pdf ? "Gerando o PDF…" : "Gerando a imagem…");
+        io.execute(() -> {
+            try {
+                android.net.Uri u = pdf ? ExportShare.pdf(getApplicationContext(), snap) : ExportShare.png(getApplicationContext(), snap, idx);
+                ui.post(() -> {
+                    toast("Salvo em Downloads/Timarkable");
+                    try { ExportShare.share(this, u, pdf ? "application/pdf" : "image/png"); } catch (Exception e) { toast("Não consegui abrir o compartilhar"); }
+                });
+            } catch (Exception e) {
+                ui.post(() -> toast("Não consegui exportar: " + e.getMessage()));
+            }
+        });
     }
 
     private int sheetWidth() {
@@ -1480,16 +1505,9 @@ public class EditorActivity extends Activity implements PageView.Listener {
         Path path = new Path();
         for (int i = 0; i < nb.pages.size(); i++) {
             final int k = i;
-            Bitmap bm = Bitmap.createBitmap(Math.max(1, tw), Math.max(1, th), Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bm);
-            float s = tw / Model.PAGE_W;
-            c.scale(s, s);
             Model.Page pg = nb.pages.get(i);
-            Templates.draw(c, pg.template, paint);
-            Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
-            for (Model.Layer ly : pg.layers) if (ly.visible) for (Model.Image im : ly.images) Figures.draw(c, this, im, bp);
-            TextLayer.draw(c, pg, tp);
-            for (Model.Stroke st : pg.visibleStrokes()) Pens.draw(c, st, paint, path);
+            Bitmap full = Render.bitmap(this, pg, Math.max(1, tw), false);
+            Bitmap bm = full;
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);

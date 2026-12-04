@@ -25,9 +25,10 @@ import java.util.List;
 final class Store {
     static final class Meta {
         String id, name, parent = "";
-        long modified;
+        long modified, deleted;
         int pages;
         File thumb;
+        boolean fav;
     }
 
     static File root(Context c) {
@@ -40,10 +41,13 @@ final class Store {
         return new File(root(c), id);
     }
 
-    static List<Meta> list(Context c) {
+    static List<Meta> list(Context c) { return listIn(c, root(c)); }
+
+    private static List<Meta> listIn(Context c, File root) {
         ArrayList<Meta> out = new ArrayList<>();
-        File[] ds = root(c).listFiles();
+        File[] ds = root.listFiles();
         if (ds == null) return out;
+        java.util.Set<String> favs = favorites(c);
         for (File d : ds) {
             if (!d.isDirectory()) continue;
             try {
@@ -55,11 +59,67 @@ final class Store {
                 m.pages = o.optInt("pages", 1);
                 m.parent = o.optString("parent", "");
                 m.thumb = new File(d, "capa.png");
+                m.fav = favs.contains(m.id);
+                File del = new File(d, "excluido.txt");
+                if (del.exists()) try { m.deleted = Long.parseLong(read(del).trim()); } catch (Exception ignored) { m.deleted = del.lastModified(); }
                 out.add(m);
             } catch (Exception ignored) { }
         }
         Collections.sort(out, (a, b) -> Long.compare(b.modified, a.modified));
         return out;
+    }
+
+    // ---------- favoritos ----------
+
+    static java.util.Set<String> favorites(Context c) {
+        return new java.util.HashSet<>(c.getSharedPreferences("biblioteca", Context.MODE_PRIVATE).getStringSet("favoritos", new java.util.HashSet<>()));
+    }
+
+    static void setFavorite(Context c, String id, boolean on) {
+        java.util.Set<String> f = favorites(c);
+        if (on) f.add(id); else f.remove(id);
+        c.getSharedPreferences("biblioteca", Context.MODE_PRIVATE).edit().putStringSet("favoritos", f).apply();
+    }
+
+    // ---------- lixeira (30 dias) ----------
+
+    static final long TRASH_DAYS = 30;
+
+    static File trashRoot(Context c) {
+        File f = new File(c.getFilesDir(), "lixeira");
+        if (!f.exists()) f.mkdirs();
+        return f;
+    }
+
+    static List<Meta> trash(Context c) {
+        List<Meta> l = listIn(c, trashRoot(c));
+        Collections.sort(l, (a, b) -> Long.compare(b.deleted, a.deleted));
+        return l;
+    }
+
+    /** caderno vai para a lixeira (volta inteiro em "Restaurar") */
+    static synchronized void toTrash(Context c, String id) throws Exception {
+        File from = dir(c, id), to = new File(trashRoot(c), id);
+        if (!from.exists()) return;
+        if (to.exists()) deleteRec(to);
+        if (!from.renameTo(to)) throw new Exception("não consegui mover para a lixeira");
+        write(new File(to, "excluido.txt"), String.valueOf(System.currentTimeMillis()));
+    }
+
+    static synchronized void restore(Context c, String id) throws Exception {
+        File from = new File(trashRoot(c), id), to = dir(c, id);
+        if (!from.exists()) return;
+        if (to.exists()) throw new Exception("já existe um caderno com esse código");
+        new File(from, "excluido.txt").delete();
+        if (!from.renameTo(to)) throw new Exception("não consegui restaurar");
+    }
+
+    static synchronized void purge(Context c, String id) { deleteRec(new File(trashRoot(c), id)); }
+
+    /** apaga de vez o que está na lixeira há mais de 30 dias */
+    static void purgeOld(Context c) {
+        long lim = System.currentTimeMillis() - TRASH_DAYS * 24L * 3600_000L;
+        for (Meta m : trash(c)) if (m.deleted > 0 && m.deleted < lim) purge(c, m.id);
     }
 
     static Model.Notebook load(Context c, String id) throws Exception {
@@ -139,7 +199,7 @@ final class Store {
     }
 
     static void delete(Context c, String id) {
-        deleteRec(dir(c, id));
+        try { toTrash(c, id); } catch (Exception e) { deleteRec(dir(c, id)); }
     }
 
     private static void deleteRec(File f) {
@@ -151,21 +211,13 @@ final class Store {
     private static void saveThumb(Context c, File f, Model.Page page) {
         try {
             int w = 312, h = (int) (w * Model.PAGE_H / Model.PAGE_W);
-            Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas cv = new Canvas(bm);
-            float s = w / Model.PAGE_W;
-            cv.scale(s, s);
-            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            Templates.draw(cv, page.template, paint);
-            Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
-            for (Model.Layer l : page.layers) if (l.visible) for (Model.Image im : l.images) Figures.draw(cv, c, im, bp);
-            TextLayer.draw(cv, page, new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG));
-            Path path = new Path();
-            for (Model.Stroke st : page.visibleStrokes()) Pens.draw(cv, st, paint, path);
+            Bitmap bm = Render.bitmap(c, page, w, false);
+            Bitmap cut = Bitmap.createBitmap(bm, 0, 0, w, Math.min(h, bm.getHeight()));
             File tmp = new File(f.getPath() + ".tmp");
             try (FileOutputStream os = new FileOutputStream(tmp)) {
-                bm.compress(Bitmap.CompressFormat.PNG, 100, os);
+                cut.compress(Bitmap.CompressFormat.PNG, 100, os);
             }
+            if (cut != bm) cut.recycle();
             bm.recycle();
             tmp.renameTo(f);
         } catch (Exception ignored) { }
