@@ -1,4 +1,4 @@
-; RM2 Timarkable 0.1.0 — item "Timarkable" no menu "Mais" (⋮) da biblioteca, ao selecionar cadernos.
+; RM2 Timarkable 0.1.1 — item "Timarkable" no menu "Mais" (⋮) da biblioteca, ao selecionar cadernos.
 ; SPDX-License-Identifier: GPL-3.0-only
 ; Liga/desliga o compartilhamento dos cadernos selecionados com o app Timarkable move (celular).
 ; Só grava arquivos-marcadores em /home/root/timarkable/compartilhados/<id> ("1" ligado, "0" desligado).
@@ -22,6 +22,7 @@ AFFECT [[5376273845699449139]]
 			}
 			function tmkToggle() {
 				~&197102514&~ tmkIds = ~&15623861903200516464&~.~&254547531013851119&~.~&501100168435418482&~;
+				~&233724020023100&~.~&6504419009&~("[rm2Timarkable] tocado; selecionados: " + (tmkIds ? tmkIds.~&7082886407723&~ : "nenhum"));
 				~&5972376&~ (!tmkIds || tmkIds.~&7082886407723&~ === 0) ~&7083121450889&~;
 				~&197102514&~ tmkOn = !tmkIsOn(tmkIds);
 				~&197085552&~ (~&197102514&~ tmkI = 0; tmkI < tmkIds.~&7082886407723&~; tmkI++) {
@@ -29,7 +30,8 @@ AFFECT [[5376273845699449139]]
 						~&197102514&~ tmkX =  new  XMLHttpRequest();
 						tmkX.~&6504147419&~("PUT", tmkPath(tmkIds[tmkI]));
 						tmkX.~&6504279475&~(tmkOn ? ~&"180922&~ : ~&"180921&~);
-					} catch (tmkE) { }
+						~&233724020023100&~.~&6504419009&~("[rm2Timarkable] " + tmkIds[tmkI] + " = " + (tmkOn ? ~&"180922&~ : ~&"180921&~));
+					} catch (tmkE) { ~&233724020023100&~.~&6504419009&~("[rm2Timarkable] erro ao gravar: " + tmkE); }
 				}
 				~&15623861903200516464&~.tmkTick++;
 			}

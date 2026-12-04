@@ -1,17 +1,16 @@
 #!/bin/sh
-# Timarkable move <-> reMarkable. Chamado pelo sistema ao entrar em descanso ("pre") e ao acordar ("post").
-#  pre:  1) reMarkable -> celular: copia para /home/root/timarkable-volta os cadernos compartilhados que mudaram
-#           (os que vieram do app e os marcados com "Timarkable" no menu da biblioteca);
-#        2) celular -> reMarkable: se chegou caderno novo do app, para a interface, copia para a biblioteca
-#           (guardando cópia do que existia em /home/root/timarkable/copias) e marca para religar ao acordar.
-#  post: religa a interface com os mods, se ela foi parada no "pre".
+# Timarkable move <-> reMarkable. Chamado pelo vigia (vigia.sh) quando a tela entra em descanso ("pre")
+# e quando acorda ("post").
+#  pre:  reMarkable -> celular: copia para /home/root/timarkable-volta os cadernos compartilhados que mudaram
+#        (os que vieram do app e os marcados com "Timarkable" no menu da biblioteca).
+#  post: celular -> reMarkable: se chegou caderno novo do app, para a interface, copia para a biblioteca
+#        (guardando cópia do que existia em /home/root/timarkable/copias) e religa a interface com os mods.
 # Uso manual (sem esperar o descanso):  sh /home/root/timarkable/sync.sh agora
 BASE=/home/root/timarkable
 X=/home/root/.local/share/remarkable/xochitl
 SRC=/home/root/timarkable-sync
 VOLTA=/home/root/timarkable-volta
 LOG=$BASE/sync.log
-FLAG=$BASE/.religar
 mkdir -p "$BASE/compartilhados" "$BASE/enviado" "$BASE/estado" "$BASE/copias" "$VOLTA"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 lm_of() { sed -n 's/.*"lastModified": *"\([0-9]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
@@ -56,16 +55,6 @@ pendentes() {
   done
 }
 
-parar_interface() {
-  systemctl --no-block stop xochitl
-  i=0
-  while pidof xochitl >/dev/null 2>&1; do
-    i=$((i+1)); [ $i -gt 12 ] && return 1
-    sleep 1
-  done
-  return 0
-}
-
 importar() {
   for id in $1; do
     if [ -e "$X/$id.content" ]; then
@@ -87,17 +76,17 @@ importar() {
 
 case "$1" in
   pre)
+    # tela entrou em descanso: só manda ao celular (rápido, não mexe na interface)
     exportar
-    novos=$(pendentes)
-    if [ -n "$novos" ]; then
-      if parar_interface; then importar "$novos"; touch "$FLAG"; else log "interface não parou; importação fica para a próxima"; fi
-    fi
     ;;
   post)
-    if [ -f "$FLAG" ]; then
-      rm -f "$FLAG"
-      log "religando a interface"
-      ( setsid /home/root/xovi/start >> "$LOG" 2>&1 & )
+    # tela acordou: se chegou caderno do app, para a interface, copia e religa (alguns segundos)
+    novos=$(pendentes)
+    if [ -n "$novos" ]; then
+      log "recebendo do celular ao acordar"
+      systemctl stop xochitl
+      importar "$novos"
+      /home/root/xovi/start >> "$LOG" 2>&1
     fi
     ;;
   agora)
@@ -108,7 +97,7 @@ case "$1" in
       importar "$novos"
       /home/root/xovi/start
     fi
-    echo "Pronto. Registro: $LOG"; tail -n 8 "$LOG"
+    echo "Pronto. Registro: $LOG"; tail -n 8 "$LOG" 2>/dev/null
     ;;
   *) echo "uso: sh sync.sh pre|post|agora" ;;
 esac
