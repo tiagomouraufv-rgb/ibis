@@ -1,0 +1,72 @@
+; RM2 Timarkable 0.1.0 — item "Timarkable" no menu "Mais" (⋮) da biblioteca, ao selecionar cadernos.
+; SPDX-License-Identifier: GPL-3.0-only
+; Liga/desliga o compartilhamento dos cadernos selecionados com o app Timarkable move (celular).
+; Só grava arquivos-marcadores em /home/root/timarkable/compartilhados/<id> ("1" ligado, "0" desligado).
+; O envio acontece quando o reMarkable entra em descanso (script /home/root/timarkable/sync.sh).
+; Não executa comandos. Só usa INSERT e nomes com prefixo "tmk".
+
+AFFECT [[5376273845699449139]]
+	TRAVERSE [[4656948266548654837]]
+		LOCATE AFTER ALL
+		INSERT {
+			property ~&197088788&~ tmkTick: 0
+			function tmkPath(tmkId) { ~&7083121450889&~ "file:///home/root/timarkable/compartilhados/" + tmkId; }
+			function tmkIsOn(tmkIds) {
+				~&5972376&~ (!tmkIds || tmkIds.~&7082886407723&~ === 0) ~&7083121450889&~ ~&214625660372&~;
+				try {
+					~&197102514&~ tmkX =  new  XMLHttpRequest();
+					tmkX.~&6504147419&~("GET", tmkPath(tmkIds[0]), ~&214625660372&~);
+					tmkX.~&6504279475&~();
+					~&7083121450889&~ String(tmkX.responseText || "").~&6504329413&~() === ~&"180922&~;
+				} catch (tmkE) { ~&7083121450889&~ ~&214625660372&~; }
+			}
+			function tmkToggle() {
+				~&197102514&~ tmkIds = ~&15623861903200516464&~.~&254547531013851119&~.~&501100168435418482&~;
+				~&5972376&~ (!tmkIds || tmkIds.~&7082886407723&~ === 0) ~&7083121450889&~;
+				~&197102514&~ tmkOn = !tmkIsOn(tmkIds);
+				~&197085552&~ (~&197102514&~ tmkI = 0; tmkI < tmkIds.~&7082886407723&~; tmkI++) {
+					try {
+						~&197102514&~ tmkX =  new  XMLHttpRequest();
+						tmkX.~&6504147419&~("PUT", tmkPath(tmkIds[tmkI]));
+						tmkX.~&6504279475&~(tmkOn ? ~&"180922&~ : ~&"180921&~);
+					} catch (tmkE) { }
+				}
+				~&15623861903200516464&~.tmkTick++;
+			}
+		}
+		TRAVERSE [[254480451320573660]]#[[492383210179656089]] > [[3853220289406619090]]
+			LOCATE AFTER ALL
+			INSERT {
+				tmkLabel: (~&15623861903200516464&~.tmkTick >= 0 && ~&15623861903200516464&~.tmkIsOn(~&15623861903200516464&~.~&254547531013851119&~.~&501100168435418482&~)) ? "Timarkable: compartilhado ✓" : "Timarkable: compartilhar com o celular"
+				tmkVisible: !~&15623861903200516464&~.~&254547531013851119&~.~&254531897886294945&~ && !~&15623861903200516464&~.~&254547531013851119&~.~&233729934123842&~
+				onTmkClicked: ~&15623861903200516464&~.tmkToggle()
+			}
+		END TRAVERSE
+	END TRAVERSE
+END AFFECT
+
+AFFECT [[2260724785287532277]]
+	TRAVERSE [[15740235823693067624]]#[[6504254477]]
+		LOCATE AFTER ALL
+		INSERT {
+			property ~&7083178290016&~ tmkLabel: "Timarkable"
+			property ~&6503679477&~ tmkVisible: ~&6504329801&~
+			signal tmkClicked
+		}
+		TRAVERSE [[14125623155555875541]]
+			LOCATE BEFORE [[425121728314878811.432643201877711221]]#[[2541083109758746773]]
+			INSERT {
+				~&425121728314878811&~.~&432643201877711221&~ {
+					~&5972374&~: tmkFoldoutItem
+					~&8399878573055752961&~: "tmkFoldoutItem"
+					~&1353514013593035653&~: ~&6504329801&~
+					~&7081629735527&~.~&254529418434902000&~: ~&6504329801&~
+					~&233748328658231&~: ~&6504254477&~.tmkVisible
+					~&214632764553&~: ~&6504254477&~.tmkLabel
+					~&8399601734642709923&~: ~&"57216753321538403&~
+					~&254542236275632405&~: ~&6504254477&~.tmkClicked()
+				}
+			}
+		END TRAVERSE
+	END TRAVERSE
+END AFFECT

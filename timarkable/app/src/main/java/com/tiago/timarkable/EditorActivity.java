@@ -483,7 +483,7 @@ public class EditorActivity extends Activity implements PageView.Listener {
         io.execute(() -> {
             try {
                 Store.save(getApplicationContext(), snap);
-                Exporter.export(snap);
+                Exporter.export(getApplicationContext(), snap);
                 ui.post(() -> Toast.makeText(this, "Pronto na pasta " + Exporter.folder().getPath() + " — o Syncthing leva ao reMarkable", Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 ui.post(() -> Toast.makeText(this, "Não consegui: " + e.getMessage(), Toast.LENGTH_LONG).show());
@@ -642,7 +642,7 @@ public class EditorActivity extends Activity implements PageView.Listener {
             }
             if (send) {
                 try {
-                    Exporter.export(snap);
+                    Exporter.export(getApplicationContext(), snap);
                 } catch (Exception e) {
                     ui.post(() -> Toast.makeText(this, "Não consegui preparar para o reMarkable: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 }

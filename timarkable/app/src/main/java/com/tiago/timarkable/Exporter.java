@@ -41,7 +41,7 @@ final class Exporter {
     }
 
     static boolean enabled(Context c) {
-        return c.getSharedPreferences("caneta", Context.MODE_PRIVATE).getBoolean("enviar_rm", false);
+        return c.getSharedPreferences("caneta", Context.MODE_PRIVATE).getBoolean("enviar_rm", true);
     }
 
     static void setEnabled(Context c, boolean on) {
@@ -49,7 +49,7 @@ final class Exporter {
     }
 
     /** grava o caderno na pasta (chamar fora da linha da interface) */
-    static synchronized void export(Model.Notebook n) throws Exception {
+    static synchronized void export(Context c, Model.Notebook n) throws Exception {
         if (!hasAccess()) throw new Exception("sem acesso aos arquivos");
         File root = folder();
         if (!root.exists() && !root.mkdirs()) throw new Exception("não consegui criar a pasta " + root);
@@ -71,6 +71,7 @@ final class Exporter {
         // por último: o aviso de "caderno pronto" com a hora da versão (o script do reMarkable lê este)
         writeBytes(new File(root, n.id + ".timarkable"),
                 ("{\"modified\": " + n.modified + ", \"name\": " + RmWriter.q(n.name) + "}\n").getBytes(StandardCharsets.UTF_8));
+        Importer.markExported(c, n.id, n.modified);
     }
 
     private static void writeBytes(File f, byte[] data) throws Exception {

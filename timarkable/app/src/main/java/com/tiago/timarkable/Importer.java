@@ -1,0 +1,189 @@
+package com.tiago.timarkable;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Environment;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Traz para o app o que veio do reMarkable (pasta TimarkableVolta, sincronizada pelo Syncthing):
+ * cadernos do app que foram editados no reMarkable e cadernos do reMarkable marcados com "Timarkable".
+ * Regras:
+ *  - caderno novo: entra no app;
+ *  - caderno que só mudou no reMarkable: as páginas do app são trocadas pelas do reMarkable;
+ *  - caderno que mudou nos dois lados: nada é apagado — a versão do reMarkable entra como cópia
+ *    "(do reMarkable)" e a do app fica como está.
+ */
+final class Importer {
+    static final String FOLDER = "TimarkableVolta";
+
+    static final class Report {
+        int created, updated, conflicts;
+        final ArrayList<String> errors = new ArrayList<>();
+        boolean any() { return created + updated + conflicts > 0; }
+    }
+
+    static File folder() { return new File(Environment.getExternalStorageDirectory(), FOLDER); }
+
+    static SharedPreferences sync(Context c) { return c.getSharedPreferences("sync", Context.MODE_PRIVATE); }
+
+    /** chamado pelo Exporter: guarda a versão que foi mandada ao reMarkable */
+    static void markExported(Context c, String id, long modified) {
+        sync(c).edit().putLong("exp_" + id, modified).apply();
+    }
+
+    static long exported(Context c, String id) { return sync(c).getLong("exp_" + id, -1); }
+
+    /** roda fora da linha da interface */
+    static synchronized Report run(Context c) {
+        Report rep = new Report();
+        if (!Exporter.hasAccess()) return rep;
+        File dir = folder();
+        File[] marks = dir.listFiles((d, n) -> n.endsWith(".timarkable"));
+        if (marks == null) return rep;
+        SharedPreferences sp = sync(c);
+        for (File m : marks) {
+            String id = m.getName().substring(0, m.getName().length() - ".timarkable".length());
+            try {
+                long rmMod = new JSONObject(Store.read(m)).optLong("modified", -1);
+                if (rmMod < 0) continue;
+                if (sp.getLong("rm_" + id, -1) == rmMod) continue;                  // já trazido
+                if (sp.getLong("exp_" + id, -1) == rmMod) {                         // é o que o próprio app mandou
+                    sp.edit().putLong("rm_" + id, rmMod).apply();
+                    continue;
+                }
+                Model.Notebook in = build(dir, id, rmMod);
+                File localJson = new File(Store.dir(c, id), "caderno.json");
+                if (localJson.exists()) {
+                    Model.Notebook loc = Store.load(c, id);
+                    long base = Math.max(sp.getLong("exp_" + id, -1), sp.getLong("rm_" + id, -1));
+                    boolean localChanged = base < 0 ? loc.modified > loc.created + 1000 : loc.modified > base;
+                    if (localChanged && loc.modified != rmMod) {
+                        in.id = UUID.randomUUID().toString();
+                        in.name = in.name + " (do reMarkable)";
+                        in.created = System.currentTimeMillis();
+                        Store.save(c, in);
+                        rep.conflicts++;
+                    } else {
+                        loc.pages.clear();
+                        loc.pages.addAll(in.pages);
+                        loc.name = in.name;
+                        loc.modified = rmMod;
+                        Store.save(c, loc);
+                        sp.edit().putLong("exp_" + id, rmMod).apply();
+                        rep.updated++;
+                    }
+                } else {
+                    in.created = System.currentTimeMillis();
+                    Store.save(c, in);
+                    sp.edit().putLong("exp_" + id, rmMod).apply();
+                    rep.created++;
+                }
+                sp.edit().putLong("rm_" + id, rmMod).apply();
+            } catch (Exception e) {
+                rep.errors.add(id + ": " + e.getMessage());
+            }
+        }
+        return rep;
+    }
+
+    private static final class PageRef {
+        final String id, template, idx;
+        PageRef(String id, String template, String idx) { this.id = id; this.template = template; this.idx = idx; }
+    }
+
+    /** monta o caderno a partir dos arquivos do reMarkable */
+    static Model.Notebook build(File dir, String id, long rmMod) throws Exception {
+        JSONObject meta = new JSONObject(Store.read(new File(dir, id + ".metadata")));
+        JSONObject content = new JSONObject(Store.read(new File(dir, id + ".content")));
+        Model.Notebook n = new Model.Notebook();
+        n.id = id;
+        n.name = meta.optString("visibleName", "Caderno do reMarkable");
+        n.created = n.modified = rmMod;
+        ArrayList<PageRef> refs = new ArrayList<>();
+        JSONObject cp = content.optJSONObject("cPages");
+        if (cp != null) {
+            JSONArray uu = cp.optJSONArray("uuids");
+            if (uu != null && uu.length() > 0) {
+                String a = uu.getJSONObject(0).optString("first", "");
+                if (!a.isEmpty()) n.author = a;
+            }
+            JSONArray ps = cp.optJSONArray("pages");
+            if (ps != null) for (int i = 0; i < ps.length(); i++) {
+                JSONObject p = ps.getJSONObject(i);
+                JSONObject del = p.optJSONObject("deleted");
+                if (del != null && del.optInt("value", 0) != 0) continue;
+                String tpl = p.optJSONObject("template") != null ? p.getJSONObject("template").optString("value", "Blank") : "Blank";
+                String idx = p.optJSONObject("idx") != null ? p.getJSONObject("idx").optString("value", "") : "";
+                refs.add(new PageRef(p.getString("id"), tpl, idx));
+            }
+            Collections.sort(refs, (a, b) -> a.idx.compareTo(b.idx));
+        } else {
+            // formato antigo: lista simples de páginas
+            JSONArray ps = content.optJSONArray("pages");
+            if (ps != null) for (int i = 0; i < ps.length(); i++) refs.add(new PageRef(ps.getString(i), "Blank", ""));
+        }
+        File pdir = new File(dir, id);
+        for (PageRef r : refs) {
+            Model.Page pg = new Model.Page();
+            pg.id = r.id;
+            pg.template = appTemplate(r.template);
+            File f = new File(pdir, r.id + ".rm");
+            if (f.exists()) {
+                RmReader.Result res = RmReader.read(readBytes(f));
+                pg.strokes.addAll(res.strokes);
+                pg.text = res.text;
+            }
+            n.pages.add(pg);
+        }
+        if (n.pages.isEmpty()) n.pages.add(new Model.Page());
+        return n;
+    }
+
+    static String appTemplate(String rm) {
+        String t = rm == null ? "" : rm.toLowerCase();
+        if (t.contains("dot")) return "dots";
+        if (t.contains("grid")) return "grid";
+        if (t.contains("line")) return "lined";
+        return "blank";
+    }
+
+    private static byte[] readBytes(File f) throws Exception {
+        try (InputStream is = new FileInputStream(f)) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int r;
+            while ((r = is.read(buf)) > 0) bo.write(buf, 0, r);
+            return bo.toByteArray();
+        }
+    }
+
+    /** manda ao reMarkable os cadernos do app que ainda não foram (ou mudaram desde o último envio) */
+    static int exportPending(Context c) {
+        if (!Exporter.hasAccess() || !Exporter.enabled(c)) return 0;
+        int k = 0;
+        List<Store.Meta> all = Store.list(c);
+        for (Store.Meta m : all) {
+            if (exported(c, m.id) == m.modified) continue;
+            try {
+                Model.Notebook n = Store.load(c, m.id);
+                Exporter.export(c, n);
+                k++;
+            } catch (Exception ignored) { }
+        }
+        return k;
+    }
+
+    private Importer() { }
+}

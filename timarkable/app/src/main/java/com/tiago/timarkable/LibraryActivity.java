@@ -70,6 +70,21 @@ public class LibraryActivity extends Activity {
         line.setBackgroundColor(0xFFDDDDDD);
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
+        syncBar = new TextView(this);
+        syncBar.setText("Ligar a sincronização com o reMarkable  ›");
+        syncBar.setTextColor(Color.BLACK);
+        syncBar.setTextSize(15);
+        syncBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+        syncBar.setBackgroundColor(0xFFF1F1F1);
+        syncBar.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Sincronizar com o reMarkable")
+                .setMessage("O app troca cadernos com o reMarkable pelas pastas \"Timarkable\" (ida) e \"TimarkableVolta\" (volta) "
+                        + "do celular, que o Syncthing sincroniza.\n\nNa próxima tela, ative \"Permitir acesso para gerenciar todos os arquivos\" e volte.")
+                .setPositiveButton("Abrir", (d, w) -> Exporter.askAccess(this))
+                .setNegativeButton("Agora não", null)
+                .show());
+        root.addView(syncBar);
+
         empty = new TextView(this);
         empty.setText("Nenhum caderno ainda.\nToque em \"+ Caderno\" para começar.");
         empty.setGravity(Gravity.CENTER);
@@ -95,10 +110,31 @@ public class LibraryActivity extends Activity {
         setContentView(root);
     }
 
+    private TextView syncBar;
+    private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();
+
     @Override
     protected void onResume() {
         super.onResume();
         reload();
+        syncBar.setVisibility(Exporter.hasAccess() ? View.GONE : View.VISIBLE);
+        if (!Exporter.hasAccess()) return;
+        // troca com o reMarkable: traz o que veio dele e manda o que ainda não foi
+        io.execute(() -> {
+            Importer.Report r = Importer.run(getApplicationContext());
+            int sent = Importer.exportPending(getApplicationContext());
+            runOnUiThread(() -> {
+                if (r.any()) {
+                    StringBuilder sb = new StringBuilder("Do reMarkable: ");
+                    if (r.created > 0) sb.append(r.created).append(" novo(s) ");
+                    if (r.updated > 0) sb.append(r.updated).append(" atualizado(s) ");
+                    if (r.conflicts > 0) sb.append(r.conflicts).append(" com mudança dos dois lados (cópia \"(do reMarkable)\")");
+                    Toast.makeText(this, sb.toString().trim(), Toast.LENGTH_LONG).show();
+                }
+                if (!r.errors.isEmpty()) Toast.makeText(this, "Não consegui ler: " + r.errors.get(0), Toast.LENGTH_LONG).show();
+                if (r.any() || sent > 0) reload();
+            });
+        });
     }
 
     private void reload() {
