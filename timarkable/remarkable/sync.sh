@@ -82,10 +82,12 @@ importar() {
 case "$1" in
   pre)
     # tela entrou em descanso: só manda ao celular (rápido, não mexe na interface)
+    log "tela dormiu"
     exportar
     ;;
   post)
     # tela acordou: se chegou caderno do app, para a interface, copia e religa (alguns segundos)
+    log "tela acordou"
     novos=$(pendentes)
     if [ -n "$novos" ]; then
       log "recebendo do celular ao acordar"
