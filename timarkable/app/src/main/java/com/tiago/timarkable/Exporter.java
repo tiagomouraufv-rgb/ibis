@@ -111,19 +111,19 @@ final class Exporter {
 
         // pastas do app viram pastas no reMarkable (o caderno aparece dentro delas)
         writeFolders(c, root);
-        writeBytes(new File(root, n.id + ".content"), RmWriter.contentJson(n).getBytes(StandardCharsets.UTF_8));
-        writeBytes(new File(root, n.id + ".metadata"), RmWriter.metadataJson(n).getBytes(StandardCharsets.UTF_8));
+        writeText(new File(root, n.id + ".content"), RmWriter.contentJson(n));
+        writeText(new File(root, n.id + ".metadata"), RmWriter.metadataJson(n));
         // por último: o aviso de "caderno pronto" com a hora da versão (o script do reMarkable lê este)
-        writeBytes(new File(root, n.id + ".timarkable"),
-                ("{\"modified\": " + n.modified + ", \"name\": " + RmWriter.q(n.name) + "}\n").getBytes(StandardCharsets.UTF_8));
+        writeText(new File(root, n.id + ".timarkable"),
+                "{\"modified\": " + n.modified + ", \"name\": " + RmWriter.q(n.name) + "}\n");
         Importer.markExported(c, n.id, n.modified);
     }
 
     private static void writeFolders(Context c, File root) throws Exception {
         for (Store.Folder f : Store.folders(c)) {
-            writeBytes(new File(root, f.id + ".metadata"), RmWriter.folderMetadataJson(f.name, f.parent, Math.max(1, f.modified)).getBytes(StandardCharsets.UTF_8));
-            writeBytes(new File(root, f.id + ".content"), "{}\n".getBytes(StandardCharsets.UTF_8));
-            writeBytes(new File(root, f.id + ".timarkable"), ("{\"modified\": " + Math.max(1, f.modified) + ", \"pasta\": 1, \"name\": " + RmWriter.q(f.name) + "}\n").getBytes(StandardCharsets.UTF_8));
+            writeText(new File(root, f.id + ".metadata"), RmWriter.folderMetadataJson(f.name, f.parent, Math.max(1, f.modified)));
+            writeText(new File(root, f.id + ".content"), "{}\n");
+            writeText(new File(root, f.id + ".timarkable"), "{\"modified\": " + Math.max(1, f.modified) + ", \"pasta\": 1, \"name\": " + RmWriter.q(f.name) + "}\n");
         }
     }
 
@@ -147,10 +147,21 @@ final class Exporter {
             os.write(data);
             os.getFD().sync();
         }
-        if (!tmp.renameTo(f)) {
-            f.delete();
-            if (!tmp.renameTo(f)) throw new Exception("não consegui gravar " + f.getName());
+        // apaga antes de trocar: no armazenamento do Android, trocar por cima pode manter a data antiga do arquivo,
+        // e o Syncthing (que compara tamanho + data) achava que nada mudou
+        if (f.exists()) f.delete();
+        if (!tmp.renameTo(f)) throw new Exception("não consegui gravar " + f.getName());
+        f.setLastModified(System.currentTimeMillis());
+    }
+
+    /** texto (JSON): se ficaria com o mesmo tamanho do anterior, ganha um espaço no fim — assim o Syncthing sempre vê a mudança */
+    private static void writeText(File f, String s) throws Exception {
+        byte[] b = s.getBytes(StandardCharsets.UTF_8);
+        if (f.exists() && f.length() == b.length) {
+            String t = s.endsWith("\n") ? s.substring(0, s.length() - 1) + " \n" : s + " ";
+            b = t.getBytes(StandardCharsets.UTF_8);
         }
+        writeBytes(f, b);
     }
 
     private Exporter() { }

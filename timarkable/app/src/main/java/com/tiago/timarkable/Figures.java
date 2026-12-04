@@ -129,10 +129,9 @@ final class Figures {
             int r;
             while ((r = is.read(buf)) > 0) os.write(buf, 0, r);
         }
-        if (!tmp.renameTo(to)) {
-            to.delete();
-            if (!tmp.renameTo(to)) throw new Exception("não consegui copiar " + to.getName());
-        }
+        if (to.exists()) to.delete();
+        if (!tmp.renameTo(to)) throw new Exception("não consegui copiar " + to.getName());
+        to.setLastModified(System.currentTimeMillis());
     }
 
     private Figures() { }
