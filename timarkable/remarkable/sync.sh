@@ -18,7 +18,11 @@ lm_of() { sed -n 's/.*"lastModified": *"\([0-9]*\)".*/\1/p' "$1" 2>/dev/null | h
 mod_of() { sed -n 's/.*"modified": *\([0-9]*\).*/\1/p' "$1" 2>/dev/null | head -n 1; }
 
 exportar() {
-  lista=$( { ls "$BASE/estado" 2>/dev/null; grep -l '^1' "$BASE/compartilhados"/* 2>/dev/null | sed 's:.*/::'; } | sort -u)
+  # compartilhados: os que vieram do app, os marcados pelo mod e os com a ETIQUETA "Timarkable" (tag do próprio reMarkable)
+  lista=$( { ls "$BASE/estado" 2>/dev/null
+             grep -l '^1' "$BASE/compartilhados"/* 2>/dev/null | sed 's:.*/::'
+             grep -il '"name": *"timarkable"' "$X"/*.content 2>/dev/null | sed 's:.*/::; s:\.content$::'
+           } | sort -u)
   for id in $lista; do
     [ -f "$X/$id.metadata" ] && [ -f "$X/$id.content" ] || continue
     if ! grep -q '"fileType": *"notebook"' "$X/$id.content"; then log "pulado (não é caderno): $id"; continue; fi
@@ -34,13 +38,13 @@ exportar() {
     echo "$lm" > "$BASE/enviado/$id"
     log "enviado ao celular: $id"
   done
-  # descompartilhados no menu (e que não vieram do app): saem da pasta de volta
-  for m in "$BASE/compartilhados"/*; do
-    [ -f "$m" ] || continue
-    id=${m##*/}
-    if [ "$(cat "$m")" != "1" ] && [ ! -e "$BASE/estado/$id" ]; then
-      rm -rf "$VOLTA/$id" "$VOLTA/$id.content" "$VOLTA/$id.metadata" "$VOLTA/$id.timarkable" "$BASE/enviado/$id"
-    fi
+  # deixaram de ser compartilhados (etiqueta tirada ou desmarcados): saem da pasta para o celular
+  for e in "$BASE/enviado"/*; do
+    [ -f "$e" ] || continue
+    id=${e##*/}
+    case " $(echo $lista) " in *" $id "*) continue ;; esac
+    rm -rf "$VOLTA/$id" "$VOLTA/$id.content" "$VOLTA/$id.metadata" "$VOLTA/$id.timarkable" "$e"
+    log "deixou de ser compartilhado: $id"
   done
 }
 
