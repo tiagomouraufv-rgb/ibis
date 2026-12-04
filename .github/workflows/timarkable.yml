@@ -1,5 +1,6 @@
 # Timarkable move: gera o APK assinado (mesma chave do Leitor) e publica na aba Releases.
 # Roda quando algo muda em timarkable/ e só publica quando a versão (versionName em timarkable/app/build.gradle) é nova.
+# (0.5.0: tela adaptável, texto direto, camadas, links, pastas)
 name: APK do Timarkable move
 
 on:
