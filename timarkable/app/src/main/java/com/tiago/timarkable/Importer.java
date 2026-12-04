@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Traz para o app o que veio do reMarkable (pasta TimarkableVolta, sincronizada pelo Syncthing):
+ * Traz para o app o que veio do reMarkable (Timarkable/para-celular, sincronizada pelo Syncthing):
  * cadernos do app que foram editados no reMarkable e cadernos do reMarkable marcados com "Timarkable".
  * Regras:
  *  - caderno novo: entra no app;
@@ -26,7 +26,8 @@ import java.util.UUID;
  *    "(do reMarkable)" e a do app fica como está.
  */
 final class Importer {
-    static final String FOLDER = "TimarkableVolta";
+    /** o que o reMarkable manda ao celular: subpasta da mesma pasta sincronizada */
+    static final String FOLDER = "para-celular";
 
     static final class Report {
         int created, updated, conflicts;
@@ -34,7 +35,7 @@ final class Importer {
         boolean any() { return created + updated + conflicts > 0; }
     }
 
-    static File folder() { return new File(Environment.getExternalStorageDirectory(), FOLDER); }
+    static File folder() { return new File(Exporter.base(), FOLDER); }
 
     static SharedPreferences sync(Context c) { return c.getSharedPreferences("sync", Context.MODE_PRIVATE); }
 

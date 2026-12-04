@@ -78,7 +78,7 @@ public class LibraryActivity extends Activity {
         syncBar.setBackgroundColor(0xFFF1F1F1);
         syncBar.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Sincronizar com o reMarkable")
-                .setMessage("O app troca cadernos com o reMarkable pelas pastas \"Timarkable\" (ida) e \"TimarkableVolta\" (volta) "
+                .setMessage("O app troca cadernos com o reMarkable pela pasta \"Timarkable\" "
                         + "do celular, que o Syncthing sincroniza.\n\nNa próxima tela, ative \"Permitir acesso para gerenciar todos os arquivos\" e volte.")
                 .setPositiveButton("Abrir", (d, w) -> Exporter.askAccess(this))
                 .setNegativeButton("Agora não", null)

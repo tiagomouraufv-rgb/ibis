@@ -21,8 +21,31 @@ import java.util.HashSet;
 final class Exporter {
     static final String FOLDER = "Timarkable";
 
-    static File folder() {
+    /** pasta única sincronizada com o reMarkable (Syncthing, "Enviar e receber") */
+    static File base() {
         return new File(Environment.getExternalStorageDirectory(), FOLDER);
+    }
+
+    /** o que o celular manda ao reMarkable */
+    static File folder() {
+        return new File(base(), "para-remarkable");
+    }
+
+    /** limpa o que versões antigas gravavam direto na raiz da pasta (só arquivos criados pelo próprio app) */
+    static void cleanOldLayout() {
+        File[] fs = base().listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            String n = f.getName();
+            if (n.endsWith(".timarkable") || n.endsWith(".content") || n.endsWith(".metadata")) {
+                String id = n.substring(0, n.lastIndexOf('.'));
+                f.delete();
+                File d = new File(base(), id);
+                File[] rms = d.listFiles();
+                if (rms != null) for (File r : rms) if (r.getName().endsWith(".rm")) r.delete();
+                d.delete();
+            }
+        }
     }
 
     static boolean hasAccess() {
@@ -51,6 +74,7 @@ final class Exporter {
     /** grava o caderno na pasta (chamar fora da linha da interface) */
     static synchronized void export(Context c, Model.Notebook n) throws Exception {
         if (!hasAccess()) throw new Exception("sem acesso aos arquivos");
+        cleanOldLayout();
         File root = folder();
         if (!root.exists() && !root.mkdirs()) throw new Exception("não consegui criar a pasta " + root);
         File pages = new File(root, n.id);

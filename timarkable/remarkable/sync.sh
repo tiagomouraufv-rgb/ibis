@@ -1,15 +1,16 @@
 #!/bin/sh
 # Timarkable move <-> reMarkable. Chamado pelo vigia (vigia.sh) quando a tela entra em descanso ("pre")
 # e quando acorda ("post").
-#  pre:  reMarkable -> celular: copia para /home/root/timarkable-volta os cadernos compartilhados que mudaram
+#  pre:  reMarkable -> celular: copia para /home/root/timarkable-sync/para-celular os cadernos compartilhados que mudaram
 #        (os que vieram do app e os marcados com "Timarkable" no menu da biblioteca).
 #  post: celular -> reMarkable: se chegou caderno novo do app, para a interface, copia para a biblioteca
 #        (guardando cópia do que existia em /home/root/timarkable/copias) e religa a interface com os mods.
 # Uso manual (sem esperar o descanso):  sh /home/root/timarkable/sync.sh agora
 BASE=/home/root/timarkable
 X=/home/root/.local/share/remarkable/xochitl
-SRC=/home/root/timarkable-sync
-VOLTA=/home/root/timarkable-volta
+# uma pasta só no Syncthing: o celular escreve em para-remarkable, o reMarkable em para-celular
+SRC=/home/root/timarkable-sync/para-remarkable
+VOLTA=/home/root/timarkable-sync/para-celular
 LOG=$BASE/sync.log
 mkdir -p "$BASE/compartilhados" "$BASE/enviado" "$BASE/estado" "$BASE/copias" "$VOLTA"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
