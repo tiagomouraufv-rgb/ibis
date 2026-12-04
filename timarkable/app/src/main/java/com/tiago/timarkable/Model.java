@@ -144,7 +144,32 @@ final class Model {
         final ArrayList<Layer> layers = new ArrayList<>();
         final ArrayList<Link> links = new ArrayList<>();
 
+        /** espaço puxado para baixo além do conteúdo (página infinita, como no reMarkable); não é gravado */
+        float extraBottom = 0f;
+
         Page() { layers.add(new Layer("Camada 1")); }
+
+        /**
+         * área da página: a folha (1404 x 1872) somada a tudo o que foi escrito fora dela —
+         * no reMarkable a página cresce para baixo, e dá para escrever além das margens
+         */
+        void extent(float[] out) {
+            float x0 = 0f, y0 = 0f, x1 = PAGE_W, y1 = PAGE_H;
+            float[] b = new float[4];
+            for (Layer l : layers) {
+                for (Stroke st : l.strokes) {
+                    st.bounds(b);
+                    x0 = Math.min(x0, b[0] - 20f); x1 = Math.max(x1, b[2] + 20f);
+                    y0 = Math.min(y0, b[1] - 20f); y1 = Math.max(y1, b[3] + 60f);
+                }
+                for (Image im : l.images) {
+                    im.bounds(b);
+                    x0 = Math.min(x0, b[0]); x1 = Math.max(x1, b[2]);
+                    y0 = Math.min(y0, b[1]); y1 = Math.max(y1, b[3] + 60f);
+                }
+            }
+            out[0] = x0; out[1] = y0; out[2] = x1; out[3] = y1 + Math.max(0f, extraBottom);
+        }
 
         /** todos os traços das camadas visíveis, de baixo para cima */
         ArrayList<Stroke> visibleStrokes() {

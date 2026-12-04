@@ -70,6 +70,8 @@ public class PageView extends View {
 
     private final Matrix view = new Matrix(), inv = new Matrix();
     private float zoom = 1f, panX = 0f, panY = 0f;
+    /** área da página atual (folha + o que passou dela); panX/panY = onde fica o canto dela na tela */
+    private final float[] ext = {0f, 0f, Model.PAGE_W, Model.PAGE_H};
 
     private Bitmap cache;
     private final Matrix cacheM = new Matrix();
@@ -145,8 +147,8 @@ public class PageView extends View {
                 float f = nz / zoom;
                 float fx = d.getFocusX(), fy = d.getFocusY();
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
-                panX = (panX - (fx - cx)) * f + (fx - cx);
-                panY = (panY - (fy - cy)) * f + (fy - cy);
+                panX = fx - (fx - panX) * f;
+                panY = fy - (fy - panY) * f;
                 zoom = nz;
                 updateMatrix();
                 invalidate();
@@ -170,8 +172,8 @@ public class PageView extends View {
                 if (l != null && listener != null) listener.onLinkLongPress(l);
             }
             @Override public boolean onDoubleTap(MotionEvent e) {
-                if (zoom != 1f || panX != 0f || panY != 0f) {
-                    zoom = 1f; panX = 0f; panY = 0f;
+                if (zoom != 1f) {
+                    zoom = 1f;
                     updateMatrix();
                     cacheValid = false;
                     invalidate();
@@ -189,6 +191,7 @@ public class PageView extends View {
         page = p;
         layer = Math.max(0, Math.min(layer, p.layers.size() - 1));
         zoom = 1f; panX = 0f; panY = 0f;
+        p.extent(ext);
         updateMatrix();
         cacheValid = false;
         invalidate();
@@ -196,7 +199,20 @@ public class PageView extends View {
 
     Model.Page getPage() { return page; }
 
-    void refresh() { cacheValid = false; invalidate(); }
+    void refresh() { recalcExtent(); cacheValid = false; invalidate(); }
+
+    /** a área da página muda quando se escreve fora da folha ou abaixo dela */
+    private void recalcExtent() {
+        if (page == null) return;
+        float a = ext[0], b = ext[1], c = ext[2], d = ext[3];
+        page.extent(ext);
+        if (a != ext[0] || b != ext[1] || c != ext[2] || d != ext[3]) { updateMatrix(); cacheValid = false; }
+    }
+
+    /** a página é mais alta que a tela (rola com um dedo) */
+    private boolean tall() {
+        return (ext[3] - ext[1]) * scale() > getHeight() - bottomInset + 1f;
+    }
 
     void setMode(int m) {
         if (m != LASSO) clearSelection();
@@ -231,7 +247,7 @@ public class PageView extends View {
         float[] p = {getWidth() / 2f, (getHeight() - bottomInset) / 2f};
         inv.mapPoints(p);
         p[0] = Math.max(0f, Math.min(Model.PAGE_W, p[0]));
-        p[1] = Math.max(0f, Math.min(Model.PAGE_H, p[1]));
+        p[1] = Math.max(0f, Math.min(ext[3] - 200f, p[1]));
         return p;
     }
 
@@ -270,20 +286,34 @@ public class PageView extends View {
     private void updateMatrix() {
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
-        // a folha inteira cabe na tela (no celular em pé ela ocupa a largura toda)
-        float s0 = Math.min(w / Model.PAGE_W, h / Model.PAGE_H);
+        float ew = ext[2] - ext[0], eh = ext[3] - ext[1];
+        // a largura da página cabe na tela; a altura da folha também (uma página mais alta rola)
+        float s0 = Math.min(w / ew, h / Model.PAGE_H);
         float sc = s0 * zoom;
-        float pw = Model.PAGE_W * sc, ph = Model.PAGE_H * sc;
-        float tx = (w - pw) / 2f + panX, ty = (h - ph) / 2f + panY;
-        if (pw > w) tx = Math.min(0f, Math.max(w - pw, tx)); else tx = (w - pw) / 2f;
+        float pw = ew * sc, ph = eh * sc;
         float hv = h - bottomInset;
-        if (ph > hv) ty = Math.min(0f, Math.max(hv - ph, ty)); else ty = (h - ph) / 2f;
-        panX = tx - (w - pw) / 2f;
-        panY = ty - (h - ph) / 2f;
+        float tx = pw > w ? Math.min(0f, Math.max(w - pw, panX)) : (w - pw) / 2f;
+        float ty = ph > hv ? Math.min(0f, Math.max(hv - ph, panY)) : (h - ph) / 2f;
+        panX = tx;
+        panY = ty;
         view.setScale(sc, sc);
-        view.postTranslate(tx, ty);
+        view.postTranslate(tx - ext[0] * sc, ty - ext[1] * sc);
         view.invert(inv);
         if (listener != null) listener.onMatrixChanged();
+    }
+
+    /** arrastando para cima no fim da página: ela ganha espaço embaixo */
+    private void pullBottom(float dy) {
+        if (page == null || dy >= 0) return;
+        float sc = scale();
+        float hv = getHeight() - bottomInset;
+        float ph = (ext[3] - ext[1]) * sc;
+        float minTy = Math.min(hv - ph, (getHeight() - ph) / 2f);
+        if (panY < minTy) {
+            page.extraBottom += (minTy - panY) / Math.max(0.01f, sc);
+            page.extent(ext);
+            cacheValid = false;
+        }
     }
 
     private float scale() {
@@ -307,8 +337,8 @@ public class PageView extends View {
         cc.drawColor(BG);
         cc.save();
         cc.concat(view);
-        cc.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
-        Templates.draw(cc, page.template, paint);
+        cc.clipRect(ext[0], ext[1], ext[2], ext[3]);
+        Templates.draw(cc, page.template, paint, ext);
         if (!textHidden) TextLayer.draw(cc, page, textPaint);
         for (Model.Layer l : page.layers) {
             if (!l.visible) continue;
@@ -337,7 +367,7 @@ public class PageView extends View {
         }
         canvas.save();
         canvas.concat(view);
-        canvas.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
+        canvas.clipRect(ext[0], ext[1], ext[2], ext[3]);
         // seleção (com o deslocamento/tamanho em andamento)
         if (hasSelection()) {
             canvas.save();
@@ -578,6 +608,13 @@ public class PageView extends View {
                 if (Math.abs(e.getX() - fingerDownX) > 12 || Math.abs(e.getY() - fingerDownY) > 12) fingerMoved = true;
                 if (multiFinger || zoom > 1.01f) {
                     panX += dx; panY += dy;
+                    pullBottom(dy);
+                    updateMatrix();
+                    invalidate();
+                } else if (fingerMoved && Math.abs(e.getY() - fingerDownY) > Math.abs(e.getX() - fingerDownX)) {
+                    // um dedo na vertical: rola a página; puxando além do fim, a página cresce (como no reMarkable)
+                    panY += dy;
+                    pullBottom(dy);
                     updateMatrix();
                     invalidate();
                 }
@@ -589,7 +626,7 @@ public class PageView extends View {
                 if (!multiFinger && zoom <= 1.01f && Math.abs(dx) > getWidth() * 0.18f && Math.abs(dx) > 1.6f * Math.abs(dy)) {
                     if (listener != null) listener.onSwipePage(dx < 0 ? 1 : -1);
                 }
-                if (multiFinger || zoom > 1.01f || scaling) { cacheValid = false; invalidate(); }
+                if (multiFinger || zoom > 1.01f || scaling || fingerMoved) { cacheValid = false; invalidate(); }
                 scaling = false; multiFinger = false; fingerMoved = false;
                 break;
             }
@@ -649,13 +686,14 @@ public class PageView extends View {
             Canvas cc = new Canvas(cache);
             cc.save();
             cc.concat(cacheM);
-            cc.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
+            cc.clipRect(ext[0], ext[1], ext[2], ext[3]);
             Pens.draw(cc, s, paint, path);
             cc.restore();
         } else {
             cacheValid = false;
         }
         curN = 0;
+        recalcExtent();
         if (listener != null) listener.onPageEdited();
     }
 
@@ -908,6 +946,7 @@ public class PageView extends View {
         if (addI != null) { imgs.addAll(addI); op.imgAdded.addAll(addI); }
         push(op);
         cacheValid = false;
+        recalcExtent();
         invalidate();
         if (listener != null) listener.onPageEdited();
     }
@@ -1055,6 +1094,7 @@ public class PageView extends View {
 
     private void after() {
         cacheValid = false;
+        recalcExtent();
         invalidate();
         if (listener != null) { listener.onPageEdited(); listener.onHistoryChanged(); }
     }

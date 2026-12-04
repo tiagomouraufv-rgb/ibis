@@ -15,39 +15,50 @@ final class Templates {
     }
 
     static void draw(Canvas c, String key, Paint paint) {
+        draw(c, key, paint, new float[]{0f, 0f, Model.PAGE_W, Model.PAGE_H});
+    }
+
+    /** desenha o modelo em toda a área da página (que pode ser maior que a folha) */
+    static void draw(Canvas c, String key, Paint paint, float[] e) {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xFFFFFFFF);
         paint.setAlpha(255);
-        c.drawRect(0, 0, Model.PAGE_W, Model.PAGE_H, paint);
+        c.drawRect(e[0], e[1], e[2], e[3], paint);
         if (key == null) return;
         switch (key) {
             case "lined": {
                 paint.setColor(0xFFC4C4C4);
                 paint.setStrokeWidth(1.6f);
                 paint.setStyle(Paint.Style.STROKE);
-                for (float y = 200f; y < Model.PAGE_H - 60f; y += STEP) c.drawLine(80f, y, Model.PAGE_W - 80f, y, paint);
+                for (float y = 200f; y < Math.max(Model.PAGE_H - 60f, e[3] - 60f); y += STEP) c.drawLine(Math.min(80f, e[0] + 80f), y, Math.max(Model.PAGE_W - 80f, e[2] - 80f), y, paint);
                 break;
             }
             case "grid": {
                 paint.setColor(0xFFD3D3D3);
                 paint.setStrokeWidth(1.4f);
                 paint.setStyle(Paint.Style.STROKE);
-                float x0 = (Model.PAGE_W % STEP) / 2f, y0 = (Model.PAGE_H % STEP) / 2f;
-                for (float x = x0; x <= Model.PAGE_W; x += STEP) c.drawLine(x, 0, x, Model.PAGE_H, paint);
-                for (float y = y0; y <= Model.PAGE_H; y += STEP) c.drawLine(0, y, Model.PAGE_W, y, paint);
+                float x0 = start(Model.PAGE_W, e[0]), y0 = start(Model.PAGE_H, e[1]);
+                for (float x = x0; x <= e[2]; x += STEP) c.drawLine(x, e[1], x, e[3], paint);
+                for (float y = y0; y <= e[3]; y += STEP) c.drawLine(e[0], y, e[2], y, paint);
                 break;
             }
             case "dots": {
                 paint.setColor(0xFF9E9E9E);
                 paint.setStyle(Paint.Style.FILL);
-                float x0 = (Model.PAGE_W % STEP) / 2f, y0 = (Model.PAGE_H % STEP) / 2f;
-                for (float y = y0; y <= Model.PAGE_H; y += STEP)
-                    for (float x = x0; x <= Model.PAGE_W; x += STEP) c.drawCircle(x, y, 2.4f, paint);
+                float x0 = start(Model.PAGE_W, e[0]), y0 = start(Model.PAGE_H, e[1]);
+                for (float y = y0; y <= e[3]; y += STEP)
+                    for (float x = x0; x <= e[2]; x += STEP) c.drawCircle(x, y, 2.4f, paint);
                 break;
             }
             default:
                 break;
         }
+    }
+
+    /** primeira linha da grade a partir de `from`, alinhada com a grade da folha */
+    private static float start(float size, float from) {
+        float o = (size % STEP) / 2f;
+        return o + (float) Math.floor((from - o) / STEP) * STEP;
     }
 
     private Templates() { }
