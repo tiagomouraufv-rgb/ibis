@@ -1,0 +1,717 @@
+// Cadernos do Leitor <-> cadernos do reMarkable (formato de página v6, OS 3.x), pela mesma pasta do
+// Syncthing das notas (leitor-sync).
+//
+// Do Leitor para o reMarkable vai uma versão SIMPLES do caderno (o que o reMarkable sabe mostrar):
+//   escrita à mão -> traços; figuras -> figuras (como as capturas do reMarkable 3.28+);
+//   caixas de texto (Markdown, LaTeX) -> figura no mesmo lugar; texto que veio do reMarkable -> texto digitado.
+//   Notas de voz, vídeos, áudios, links e notas adesivas ficam só no Leitor.
+// Do reMarkable para o Leitor: o que foi escrito, apagado ou acrescentado lá entra no caderno ORIGINAL,
+// sem trocar o resto (cada item enviado leva um código; o que some lá é apagado aqui, o que é novo lá é criado aqui).
+// Cadernos começados no reMarkable chegam quando têm a etiqueta "Leitor".
+//
+// Arquivos na pasta (um "pacote" de texto por caderno, uma linha por arquivo do reMarkable, em base64):
+//   app-nb-<uuid>.json    Leitor -> reMarkable
+//   leitor-nb-<uuid>.json reMarkable -> Leitor (gravado pelo script do reMarkable)
+import * as S from './store.js';
+import { toast } from './util.js';
+
+const PW = 595.28, PH = 841.89;            // página do caderno do Leitor (A4, em pontos)
+const RW = 1404;                            // largura da página do reMarkable 2
+export const K = RW / PW;                   // ponto do Leitor -> unidade do reMarkable (A4 ocupa a largura da tela)
+const HEADER = 'reMarkable .lines file, version=6          ';
+
+// ---------------- utilidades ----------------
+export function hash(s) {
+  let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0; b ^= b >>> 13;
+  }
+  return a.toString(36) + b.toString(36);
+}
+// 32 dígitos hexadecimais estáveis a partir de um texto
+function hex32(s) {
+  let out = '';
+  for (let k = 0; out.length < 32; k++) {
+    let a = 0x811c9dc5 ^ k;
+    const t = k + ':' + s;
+    for (let i = 0; i < t.length; i++) a = Math.imul(a ^ t.charCodeAt(i), 0x01000193) >>> 0;
+    out += a.toString(16).padStart(8, '0');
+  }
+  return out.slice(0, 32);
+}
+export function uuidFrom(s) {
+  const h = hex32(s).split('');
+  h[12] = '4'; h[16] = '89ab'[parseInt(h[16], 16) & 3];
+  const x = h.join('');
+  return x.slice(0, 8) + '-' + x.slice(8, 12) + '-' + x.slice(12, 16) + '-' + x.slice(16, 20) + '-' + x.slice(20, 32);
+}
+export function u8ToB64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export function b64ToU8(b64) {
+  const bin = atob(b64); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+const utf8enc = s => new TextEncoder().encode(s);
+const utf8dec = u => new TextDecoder('utf-8').decode(u);
+
+// ---------------- gravação do .rm (porta do RmWriter do Timarkable, conferido com o rmscene) ----------------
+class Buf {
+  constructor() { this.u = new Uint8Array(4096); this.n = 0; this.dv = new DataView(new ArrayBuffer(8)); }
+  grow(k) { if (this.n + k <= this.u.length) return; let m = this.u.length * 2; while (m < this.n + k) m *= 2; const v = new Uint8Array(m); v.set(this.u.subarray(0, this.n)); this.u = v; }
+  u8(v) { this.grow(1); this.u[this.n++] = v & 0xff; }
+  u16(v) { this.u8(v); this.u8(v >>> 8); }
+  u32(v) { this.u8(v); this.u8(v >>> 8); this.u8(v >>> 16); this.u8(v >>> 24); }
+  f32(v) { this.dv.setFloat32(0, v, true); for (let i = 0; i < 4; i++) this.u8(this.dv.getUint8(i)); }
+  f64(v) { this.dv.setFloat64(0, v, true); for (let i = 0; i < 8; i++) this.u8(this.dv.getUint8(i)); }
+  bytes(b) { this.grow(b.length); this.u.set(b, this.n); this.n += b.length; }
+  vu(v) { do { let x = v % 128; v = Math.floor(v / 128); this.u8(v ? x | 0x80 : x); } while (v); }
+  out() { return this.u.slice(0, this.n); }
+}
+const T_ID = 0xF, T_LEN4 = 0xC, T_B8 = 0x8, T_B4 = 0x4, T_B1 = 0x1;
+const tag = (b, i, t) => b.vu(i * 16 + t);
+function block(out, type, minV, curV, fn) { const b = new Buf(); fn(b); const d = b.out(); out.u32(d.length); out.u8(0); out.u8(minV); out.u8(curV); out.u8(type); out.bytes(d); }
+function sub(out, i, fn) { const b = new Buf(); fn(b); const d = b.out(); tag(out, i, T_LEN4); out.u32(d.length); out.bytes(d); }
+function id(b, i, p1, p2) { tag(b, i, T_ID); b.u8(p1); b.vu(p2); }
+const bool = (b, i, v) => { tag(b, i, T_B1); b.u8(v ? 1 : 0); };
+const int4 = (b, i, v) => { tag(b, i, T_B4); b.u32(v >>> 0); };
+const float4 = (b, i, v) => { tag(b, i, T_B4); b.f32(v); };
+const double8 = (b, i, v) => { tag(b, i, T_B8); b.f64(v); };
+function lwwString(b, i, p1, p2, s) { sub(b, i, x => { id(x, 1, p1, p2); sub(x, 2, t => { const bs = utf8enc(s); t.vu(bs.length); t.u8(1); t.bytes(bs); }); }); }
+function uuidLE(u) {
+  const be = (u.replace(/-/g, '').match(/../g) || []).map(x => parseInt(x, 16));
+  return new Uint8Array([be[3], be[2], be[1], be[0], be[5], be[4], be[7], be[6]].concat(be.slice(8)));
+}
+const hexBytes = h => new Uint8Array((h.match(/../g) || []).slice(0, 16).map(x => parseInt(x, 16)));
+const bytesHex = u => Array.from(u, x => x.toString(16).padStart(2, '0')).join('');
+const IMG_BASE = 2000000, TEXT_BASE = 1000000;
+
+// página: { lines: [{key, tool, color, argb, thick, pts: [[x, y, speed, width, dir, pressure]]}],
+//           images: [{key, ref, file, q: [8 números, unidades do reMarkable]}], text: '' }
+// key de cada item = o código que ele terá no arquivo ("1:N"); é preenchido aqui
+export function writePage(pg, author) {
+  const out = new Buf();
+  out.bytes(utf8enc(HEADER));
+  const text = pg.text || '';
+  const chars = Array.from(text);
+  const nLines = text ? text.split('\n').length : 0;
+  block(out, 0x09, 1, 1, b => { b.vu(1); sub(b, 0, s => { s.vu(16); s.bytes(uuidLE(author)); s.u16(1); }); });
+  block(out, 0x00, 1, 1, b => { id(b, 1, 1, 1); bool(b, 2, true); bool(b, 3, false); });
+  block(out, 0x0A, 0, 1, b => { int4(b, 1, 1); int4(b, 2, 0); int4(b, 3, nLines ? chars.length + 1 : 0); int4(b, 4, nLines); int4(b, 5, 0); });
+  block(out, 0x0D, 0, 1, b => {
+    sub(b, 1, s => { id(s, 1, 0, 0); id(s, 2, 0, 0); });
+    sub(b, 2, s => { id(s, 1, 0, 0); bool(s, 2, true); });
+    sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); });
+  });
+  const refs = new Map();
+  for (const im of pg.images || []) if (!refs.has(im.ref)) refs.set(im.ref, im.file);
+  if (refs.size) block(out, 0x0E, 3, 3, b => sub(b, 1, s => {
+    s.vu(refs.size);
+    let ts = IMG_BASE;
+    for (const [ref, file] of refs) {
+      const t = ts++;
+      sub(s, 0, e => {
+        e.bytes(hexBytes(ref));
+        lwwString(e, 1, 1, t, file);
+        sub(e, 2, l => { id(l, 1, 0, 0); sub(l, 2, v => bool(v, 1, false)); });
+      });
+    }
+  }));
+  block(out, 0x01, 1, 1, b => { id(b, 1, 0, 11); id(b, 2, 0, 0); bool(b, 3, true); sub(b, 4, s => id(s, 1, 0, 1)); });
+  if (nLines) block(out, 0x07, 1, 1, b => rootText(b, chars));
+  block(out, 0x02, 1, 2, b => { id(b, 1, 0, 1); lwwString(b, 2, 0, 0, ''); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
+  block(out, 0x02, 1, 2, b => { id(b, 1, 0, 11); lwwString(b, 2, 0, 12, 'Layer 1'); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
+  block(out, 0x04, 1, 1, b => { id(b, 1, 0, 1); id(b, 2, 0, 13); id(b, 3, 0, 0); id(b, 4, 0, 0); int4(b, 5, 0); sub(b, 6, s => { s.u8(2); id(s, 2, 0, 11); }); });
+  let next = 14, nextTs = IMG_BASE + 10000, prev = -1;
+  for (const im of pg.images || []) {
+    const itemId = next++, left = prev, tsRef = nextTs++, tsGeo = nextTs++;
+    im.key = '1:' + itemId;
+    block(out, 0x0F, 2, 2, b => {
+      id(b, 1, 0, 11); id(b, 2, 1, itemId); id(b, 3, left < 0 ? 0 : 1, left < 0 ? 0 : left); id(b, 4, 0, 0); int4(b, 5, 0);
+      sub(b, 6, s => {
+        s.u8(7);
+        sub(s, 1, a => { id(a, 1, 1, tsRef); sub(a, 2, u => u.bytes(hexBytes(im.ref))); });
+        id(s, 2, 1, tsGeo);
+        sub(s, 3, v => { v.vu(16); const uv = [0, 0, 1, 0, 1, 1, 0, 1]; for (let k = 0; k < 4; k++) { v.f32(im.q[k * 2]); v.f32(im.q[k * 2 + 1]); v.f32(uv[k * 2]); v.f32(uv[k * 2 + 1]); } });
+        sub(s, 4, ix => { ix.vu(6); for (const k of [0, 1, 2, 2, 3, 0]) ix.u32(k); });
+        id(s, 5, 1, itemId);
+      });
+    });
+    prev = itemId;
+  }
+  for (const ln of pg.lines || []) {
+    const itemId = next++, left = prev;
+    ln.key = '1:' + itemId;
+    block(out, 0x05, 2, 2, b => {
+      id(b, 1, 0, 11); id(b, 2, 1, itemId); id(b, 3, left < 0 ? 0 : 1, left < 0 ? 0 : left); id(b, 4, 0, 0); int4(b, 5, 0);
+      sub(b, 6, s => {
+        s.u8(3);
+        int4(s, 1, ln.tool); int4(s, 2, ln.color); double8(s, 3, ln.thick || 2); float4(s, 4, 0);
+        sub(s, 5, p => {
+          for (const q of ln.pts) {
+            p.f32(q[0]); p.f32(q[1]);
+            p.u16(Math.max(0, Math.min(65535, Math.round(q[2] || 0))));
+            p.u16(Math.max(1, Math.min(65535, Math.round((q[3] || 2) * 4))));
+            p.u8(q[4] || 0); p.u8(Math.max(0, Math.min(255, Math.round((q[5] === undefined ? 0.5 : q[5]) * 255))));
+          }
+        });
+        id(s, 6, 0, 1);
+        if (ln.argb !== undefined && ln.argb !== null) int4(s, 8, ln.argb);
+      });
+    });
+    prev = itemId;
+  }
+  return out.out();
+}
+
+// texto digitado do reMarkable (um bloco por página, sem formatação), na posição padrão dele
+function rootText(b, chars) {
+  id(b, 1, 0, 0);
+  sub(b, 2, s => {
+    sub(s, 1, s1 => sub(s1, 1, s2 => {
+      s2.vu(1);
+      sub(s2, 0, o => {
+        id(o, 2, 1, TEXT_BASE); id(o, 3, 0, 0); id(o, 4, 0, 0); int4(o, 5, 0);
+        const bs = utf8enc(chars.join(''));
+        sub(o, 6, st => { st.vu(bs.length); st.u8(1); st.bytes(bs); });
+      });
+    }));
+    const nls = []; chars.forEach((c, i) => { if (c === '\n') nls.push(i); });
+    sub(s, 2, s1 => sub(s1, 1, s2 => {
+      s2.vu(nls.length + 1);
+      for (let i = 0; i <= nls.length; i++) {
+        if (i === 0) { s2.u8(0); s2.vu(0); } else { s2.u8(1); s2.vu(TEXT_BASE + nls[i - 1]); }
+        id(s2, 1, 1, 1);
+        sub(s2, 2, f => { f.u8(17); f.u8(1); });
+      }
+    }));
+  });
+  sub(b, 3, s => { s.f64(-468); s.f64(234); });
+  float4(b, 4, 936);
+}
+
+// ---------------- leitura do .rm (traços, figuras, texto) ----------------
+class Rd {
+  constructor(u8, i = 0, end = u8.length) { this.u = u8; this.i = i; this.end = end; this.dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); }
+  u8() { return this.u[this.i++]; }
+  vu() { let r = 0, sh = 0; for (;;) { const c = this.u[this.i++]; r += (c & 0x7f) * Math.pow(2, sh); sh += 7; if (c < 0x80 || this.i >= this.end) return r; } }
+  u32() { const v = this.dv.getUint32(this.i, true); this.i += 4; return v; }
+  fields() {
+    const out = [];
+    while (this.i < this.end) {
+      const t = this.vu(), idx = Math.floor(t / 16), typ = t & 15;
+      let v;
+      if (typ === 1) v = this.u8();
+      else if (typ === 4) { v = { i: this.dv.getInt32(this.i, true), f: this.dv.getFloat32(this.i, true) }; this.i += 4; }
+      else if (typ === 8) { v = this.dv.getFloat64(this.i, true); this.i += 8; }
+      else if (typ === 0xC) { const n = this.u32(); v = { s: this.i, e: this.i + n }; this.i += n; }
+      else if (typ === 0xF) { const a = this.u8(); v = a + ':' + this.vu(); }
+      else throw new Error('campo desconhecido ' + typ);
+      out.push({ idx, typ, v });
+    }
+    return out;
+  }
+}
+const get = (fs, idx, typ) => { const f = fs.find(x => x.idx === idx && (typ === undefined || x.typ === typ)); return f ? f.v : undefined; };
+
+export function readPage(u8) {
+  const out = { lines: [], images: [], text: '' };
+  let head = ''; for (let i = 0; i < 33 && i < u8.length; i++) head += String.fromCharCode(u8[i]);
+  if (!head.startsWith('reMarkable .lines file, version=6')) throw new Error('não é um arquivo .rm versão 6');
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const files = new Map();
+  const textItems = [];
+  const hidden = new Set();       // camadas escondidas no reMarkable (nó -> visível?)
+  const groupOf = new Map();      // item de grupo (camada) -> nó
+  let p = 43;
+  while (p + 8 <= u8.length) {
+    const len = dv.getUint32(p, true), ver = u8[p + 6], type = u8[p + 7];
+    const s = p + 8, e = Math.min(u8.length, s + len);
+    p = s + len;
+    try {
+      if (type === 0x02) {                                 // nó: nome e se está visível
+        const fs = new Rd(u8, s, e).fields();
+        const node = get(fs, 1, 0xF), vis = get(fs, 3, 0xC);
+        if (node && vis) { const vf = new Rd(u8, vis.s, vis.e).fields(); if (get(vf, 2, 1) === 0) hidden.add(node); }
+      } else if (type === 0x04) {
+        const fs = new Rd(u8, s, e).fields();
+        const val = get(fs, 6, 0xC);
+        if (val) { const vf = new Rd(u8, val.s + 1, val.e).fields(); groupOf.set(get(fs, 2, 0xF), get(vf, 2, 0xF)); }
+      } else if (type === 0x05) {
+        const fs = new Rd(u8, s, e).fields();
+        const item = get(fs, 2, 0xF), parent = get(fs, 1, 0xF), val = get(fs, 6, 0xC);
+        if (!val || u8[val.s] !== 3) continue;
+        const vf = new Rd(u8, val.s + 1, val.e).fields();
+        const tool = (get(vf, 1, 4) || {}).i, color = (get(vf, 2, 4) || {}).i, thick = get(vf, 3, 8);
+        const argbF = get(vf, 8, 4), pts = get(vf, 5, 0xC);
+        const list = [];
+        if (pts) {
+          const size = ver >= 2 ? 14 : 24;
+          for (let q = pts.s; q + size <= pts.e; q += size) {
+            if (size === 14) list.push([dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getUint16(q + 10, true) / 4, u8[q + 13] / 255]);
+            else list.push([dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 16, true), dv.getFloat32(q + 20, true)]);
+          }
+        }
+        if (list.length) out.lines.push({ key: item, parent, tool, color, argb: argbF ? argbF.i >>> 0 : null, thick, pts: list });
+      } else if (type === 0x0E) {                          // registro das figuras: id -> PNG
+        const fs = new Rd(u8, s, e).fields();
+        const top = get(fs, 1, 0xC);
+        if (!top) continue;
+        const r = new Rd(u8, top.s, top.e);
+        const n = r.vu();
+        for (let k = 0; k < n && r.i < top.e; k++) {
+          r.vu(); const ln = r.u32(); const es = r.i, ee = r.i + ln; r.i = ee;
+          const ref = bytesHex(u8.subarray(es, es + 16));
+          const ef = new Rd(u8, es + 16, ee).fields();
+          const lww = get(ef, 1, 0xC);
+          if (!lww) continue;
+          const lf = new Rd(u8, lww.s, lww.e).fields();
+          const st = get(lf, 2, 0xC);
+          if (!st) continue;
+          const sr = new Rd(u8, st.s, st.e); const bl = sr.vu(); sr.u8();
+          files.set(ref, utf8dec(u8.subarray(sr.i, Math.min(sr.i + bl, st.e))));
+        }
+      } else if (type === 0x0F) {                          // figura
+        const fs = new Rd(u8, s, e).fields();
+        const item = get(fs, 2, 0xF), parent = get(fs, 1, 0xF), val = get(fs, 6, 0xC);
+        if (!val || u8[val.s] !== 7) continue;
+        const vf = new Rd(u8, val.s + 1, val.e).fields();
+        const r1 = get(vf, 1, 0xC), geo = get(vf, 3, 0xC);
+        if (!r1 || !geo) continue;
+        const rf = new Rd(u8, r1.s, r1.e).fields();
+        const rr = get(rf, 2, 0xC);
+        if (!rr) continue;
+        const ref = bytesHex(u8.subarray(rr.s, rr.s + 16));
+        const g = new Rd(u8, geo.s, geo.e); const n = g.vu();
+        if (n < 16) continue;
+        const v = []; for (let k = 0; k < n; k++) { v.push(dv.getFloat32(g.i, true)); g.i += 4; }
+        const q = new Array(8).fill(0);
+        for (let k = 0; k < 4; k++) {
+          const tu = v[k * 4 + 2], tv = v[k * 4 + 3];
+          const c = tv < 0.5 ? (tu < 0.5 ? 0 : 1) : (tu < 0.5 ? 3 : 2);
+          q[c * 2] = v[k * 4]; q[c * 2 + 1] = v[k * 4 + 1];
+        }
+        out.images.push({ key: item, parent, ref, q });
+      } else if (type === 0x07) {                          // texto digitado
+        const fs = new Rd(u8, s, e).fields();
+        const t = get(fs, 2, 0xC);
+        if (!t) continue;
+        const f2 = new Rd(u8, t.s, t.e).fields();
+        const a = get(f2, 1, 0xC); if (!a) continue;
+        const f3 = new Rd(u8, a.s, a.e).fields();
+        const b = get(f3, 1, 0xC); if (!b) continue;
+        const r = new Rd(u8, b.s, b.e);
+        const n = r.vu();
+        for (let k = 0; k < n && r.i < b.e; k++) {
+          r.vu(); const ln = r.u32(); const is = r.i, ie = r.i + ln; r.i = ie;
+          const itf = new Rd(u8, is, ie).fields();
+          const st = get(itf, 2, 0xF), left = get(itf, 3, 0xF), del = (get(itf, 5, 4) || { i: 0 }).i, v = get(itf, 6, 0xC);
+          if (!st) continue;
+          let chars = [], len = del;
+          if (v) {
+            const vr = new Rd(u8, v.s, v.e); const bl = vr.vu(); vr.u8();
+            const str = utf8dec(u8.subarray(vr.i, Math.min(vr.i + bl, v.e)));
+            chars = Array.from(str);
+            len = Math.max(1, chars.length);             // item de formatação ocupa 1 posição
+          }
+          const [pa, pc] = st.split(':').map(Number);
+          textItems.push({ a: pa, c: pc, left: left || '0:0', len, chars: v ? chars : null });
+        }
+      }
+    } catch (x) { /* bloco que não entendemos: pula */ }
+  }
+  // figuras: nome do arquivo; tira o que está em camada escondida
+  const layerOf = par => groupOf.has(par) ? groupOf.get(par) : par;
+  out.images = out.images.filter(im => !hidden.has(layerOf(im.parent))).map(im => Object.assign(im, { file: files.get(im.ref) || '' })).filter(im => im.file);
+  out.lines = out.lines.filter(l => !hidden.has(layerOf(l.parent)));
+  out.text = orderText(textItems);
+  return out;
+}
+
+// ordem do texto (lista CRDT: cada trecho fica à direita do caractere "left"; irmãos: o mais novo primeiro)
+function orderText(items) {
+  if (!items.length) return '';
+  const kids = new Map();
+  for (const it of items) { if (!kids.has(it.left)) kids.set(it.left, []); kids.get(it.left).push(it); }
+  for (const l of kids.values()) l.sort((x, y) => (y.c - x.c) || (y.a - x.a));
+  let out = '';
+  const st = [{ list: kids.get('0:0') || [], i: 0 }];
+  let guard = 0;
+  while (st.length && guard++ < 2000000) {
+    const f = st[st.length - 1];
+    if (f.list) {
+      if (f.i >= f.list.length) { st.pop(); continue; }
+      st.push({ it: f.list[f.i++], k: 0 });
+    } else {
+      const it = f.it;
+      if (f.k >= it.len) { st.pop(); continue; }
+      const k = f.k++;
+      if (it.chars && k < it.chars.length) out += it.chars[k];
+      const ch = kids.get(it.a + ':' + (it.c + k));
+      if (ch) st.push({ list: ch, i: 0 });
+    }
+  }
+  return out;
+}
+
+// ---------------- cores e canetas ----------------
+const RM_PAL = [[0, '#16191D'], [1, '#7F7F7F'], [6, '#3B6FD8'], [7, '#D33B3B'], [10, '#5BB85B'], [12, '#C04FC0'], [13, '#F2D33B']];
+function rgbOf(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); const v = m ? parseInt(m[1], 16) : 0x16191D; return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+function nearestRm(hex) {
+  const [r, g, b] = rgbOf(hex);
+  let best = 0, bd = 1e9;
+  for (const [c, h] of RM_PAL) { const [r2, g2, b2] = rgbOf(h); const d = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2; if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+const PALETTE = { 0: '#16191D', 1: '#7F7F7F', 2: '#FFFFFF', 3: '#FBE84B', 4: '#8BD17C', 5: '#F48FB1', 6: '#3B6FD8', 7: '#D33B3B', 8: '#9E9E9E', 10: '#5BB85B', 11: '#4FC3D9', 12: '#C04FC0', 13: '#F2D33B' };
+const HL_PALETTE = { 3: '#FBE84B', 4: '#A6E3A1', 5: '#F7A8C8', 8: '#C8C8C8', 9: '#FBE84B' };
+const MARKERS = new Set([5, 18]);
+function rmToHex(color, argb, hl) {
+  if (argb !== null && argb !== undefined && (argb >>> 24) > 0) return '#' + (argb & 0xffffff).toString(16).padStart(6, '0').toUpperCase();
+  return (hl ? HL_PALETTE[color] : PALETTE[color]) || (hl ? '#FBE84B' : '#16191D');
+}
+
+// ---------------- Leitor -> reMarkable ----------------
+const EXPORTABLE = a => (a.kind === 'ink' && Array.isArray(a.pts) && a.pts.length) || (a.kind === 'img' && a.fileId) || (a.kind === 'tbox' && (a.md || '').trim());
+
+function inkToLine(a) {
+  const hl = a.tool === 'marker';
+  const pts = [];
+  const src = a.pts;
+  for (let i = 0; i < src.length; i++) {
+    const q = src[i], pr = q[2] > 0 ? q[2] : 0.5;
+    const w = hl ? a.width : a.width * (0.55 + 0.9 * pr);
+    let dx = 0, dy = 0;
+    if (i > 0) { dx = q[0] - src[i - 1][0]; dy = q[1] - src[i - 1][1]; } else if (src.length > 1) { dx = src[1][0] - q[0]; dy = src[1][1] - q[1]; }
+    const dir = Math.round(((Math.atan2(dy, dx) + 2 * Math.PI) % (2 * Math.PI)) * 255 / (2 * Math.PI)) & 255;
+    pts.push([q[0] * K - RW / 2, q[1] * K, Math.hypot(dx, dy) * K * 4, Math.max(0.5, w * K), dir, pr]);
+  }
+  if (hl) {
+    const [r, g, b] = rgbOf(a.color);
+    return { ann: a.id, tool: 18, color: 9, argb: (b | (g << 8) | (r << 16) | (0xFF << 24)) >>> 0, thick: 2, pts };
+  }
+  return { ann: a.id, tool: 17, color: nearestRm(a.color), thick: 2, pts };
+}
+
+// forma preenchida (vinda do reMarkable ou das formas do app): o contorno vira traço
+function fillToLines(a) {
+  return (a.fill || []).filter(pl => pl.length > 1).map(pl => ({ ann: a.id, tool: 17, color: nearestRm(a.color), thick: 2,
+    pts: pl.concat([pl[0]]).map(q => [q[0] * K - RW / 2, q[1] * K, 0, 2, 0, 0.5]) }));
+}
+
+async function pngOf(blob) {
+  if (blob.type === 'image/png') return new Uint8Array(await blob.arrayBuffer());
+  const u = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('imagem')); i.src = u; });
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    const b = await new Promise(r => c.toBlob(r, 'image/png'));
+    return new Uint8Array(await b.arrayBuffer());
+  } finally { URL.revokeObjectURL(u); }
+}
+
+// cantos (Leitor) de um retângulo girado
+function corners(x, y, w, h, rot) {
+  const cx = x + w / 2, cy = y + h / 2, t = (rot || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].flatMap(([px, py]) => [cx + px * c - py * s, cy + px * s + py * c]);
+}
+const toRmQ = q => q.map((v, i) => i % 2 === 0 ? v * K - RW / 2 : v * K);
+
+const NB_TPL = { blank: 'Blank', lined: 'P Lines medium', grid: 'P Grid medium', dots: 'P Dots S', cornell: 'P Cornell' };
+const RM_TPL = t => { t = String(t || '').toLowerCase(); return t.includes('cornell') ? 'cornell' : t.includes('dot') ? 'dots' : t.includes('grid') ? 'grid' : t.includes('line') || t.includes('margin') ? 'lined' : 'blank'; };
+
+function q(s) { return JSON.stringify(String(s)); }
+function pageIdx(i) { let c = ''; for (let k = 0; k < 3; k++) { c = String.fromCharCode(97 + i % 26) + c; i = Math.floor(i / 26); } return 'b' + c; }
+
+// monta o pacote de um caderno do Leitor; devolve { text, items, pages }
+export async function buildPack(doc, anns, modified) {
+  const NB = await import('./notebook.js');
+  const link = doc.rmNb;
+  const rmId = link.rmId, author = uuidFrom(doc.id + '/autor');
+  const pagesMap = Object.assign({}, link.pages || {});
+  const files = [];
+  const items = {};
+  const pageEntries = [];
+  const num = NB.numbering ? NB.numbering(doc, anns) : null;
+  let order = 0;
+  for (const p of doc.pages || []) {
+    if (p.tpl === 'cover') continue;
+    const rp = pagesMap[p.id] || (pagesMap[p.id] = uuidFrom(doc.id + '/pagina/' + p.id));
+    const mine = anns.filter(a => a.pageKey === 'n' + p.id && EXPORTABLE(a));
+    const pg = { lines: [], images: [], text: '' };
+    const texts = [];
+    for (const a of mine) {
+      if (a.kind === 'ink') { if (a.fill) pg.lines.push(...fillToLines(a)); else pg.lines.push(inkToLine(a)); }
+      else if (a.kind === 'tbox' && a.rmText) texts.push(a);
+      else if (a.kind === 'img' || a.kind === 'tbox') {
+        let png, w = a.w, hh = a.h;
+        try {
+          if (a.kind === 'img') png = await pngOf(await S.audioBlob(a.fileId));
+          else { const r = await NB.rasterBox(NB.renderBoxHtml(a, num), a.w, 3); png = r.png; hh = r.h; }
+        } catch (e) { continue; }
+        if (!png) continue;
+        const ref = hex32(a.id + '/' + (a.updated || 0) + '/' + rmId);
+        const file = uuidFrom(ref) + '.png';
+        files.push([rmId + '/' + rp + '/' + file, png]);
+        pg.images.push({ ann: a.id, ref, file, q: toRmQ(corners(a.x, a.y, w, hh, a.rot)) });
+      }
+    }
+    if (texts.length) { pg.text = texts.map(a => a.md).join('\n\n'); }
+    const bytes = writePage(pg, author);
+    files.push([rmId + '/' + rp + '.rm', bytes]);
+    const m = {};
+    for (const it of pg.lines.concat(pg.images)) if (it.key) m[it.key] = it.ann;
+    for (const a of texts) m['texto'] = a.id;
+    items[rp] = m;
+    pageEntries.push({ id: rp, idx: pageIdx(order++), tpl: NB_TPL[p.tpl] || 'Blank' });
+  }
+  if (!pageEntries.length) {         // caderno só com capa: uma página em branco
+    const rp = uuidFrom(doc.id + '/pagina/vazia');
+    files.push([rmId + '/' + rp + '.rm', writePage({}, author)]);
+    pageEntries.push({ id: rp, idx: pageIdx(0), tpl: 'Blank' });
+  }
+  const content = '{\n    "cPages": {\n        "lastOpened": { "timestamp": "1:1", "value": ' + q(pageEntries[0].id) + ' },\n'
+    + '        "original": { "timestamp": "0:0", "value": -1 },\n        "pages": [\n'
+    + pageEntries.map(e => '            {\n                "id": ' + q(e.id) + ',\n                "idx": { "timestamp": "1:2", "value": ' + q(e.idx) + ' },\n                "template": { "timestamp": "1:1", "value": ' + q(e.tpl) + ' }\n            }').join(',\n')
+    + '\n        ],\n        "uuids": [ { "first": ' + q(author) + ', "second": 1 } ]\n    },\n'
+    + '    "coverPageNumber": 0,\n    "customZoomCenterX": 0,\n    "customZoomCenterY": 936,\n    "customZoomOrientation": "portrait",\n'
+    + '    "customZoomPageHeight": 1872,\n    "customZoomPageWidth": 1404,\n    "customZoomScale": 1,\n    "documentMetadata": {},\n    "extraMetadata": {},\n'
+    + '    "fileType": "notebook",\n    "fontName": "",\n    "formatVersion": 2,\n    "lineHeight": -1,\n    "orientation": "portrait",\n'
+    + '    "pageCount": ' + pageEntries.length + ',\n    "pageTags": [],\n    "sizeInBytes": "0",\n    "tags": [],\n    "textAlignment": "justify",\n    "textScale": 1,\n    "zoomMode": "bestFit"\n}\n';
+  const meta = '{\n    "createdTime": ' + q(String(doc.added || modified)) + ',\n    "lastModified": ' + q(String(modified)) + ',\n    "lastOpened": ' + q(String(modified)) + ',\n'
+    + '    "lastOpenedPage": 0,\n    "parent": "",\n    "pinned": false,\n    "type": "DocumentType",\n    "visibleName": ' + q(doc.name || 'Caderno') + '\n}\n';
+  files.unshift([rmId + '.metadata', utf8enc(meta)]);
+  files.unshift([rmId + '.content', utf8enc(content)]);
+  const lines = files.map(([path, u8], i) => (i ? ',' : '') + '[' + q(path) + ',"' + u8ToB64(u8) + '"]');
+  const text = '{"app":"leitor-pesquisa","kind":"rm-notebook","v":1,"id":' + q(rmId) + ',"modified":' + modified + ',"name":' + q(doc.name || 'Caderno') + ',"origem":"leitor","files":[\n'
+    + lines.join('\n') + '\n]}\n';
+  return { text, items, pages: pagesMap };
+}
+
+// ---------------- reMarkable -> Leitor ----------------
+export function parsePack(text) {
+  let o; try { o = JSON.parse(text); } catch (e) { return null; }
+  if (!o || o.kind !== 'rm-notebook' || !o.id || !Array.isArray(o.files)) return null;
+  o.map = new Map(o.files.map(([p, b]) => [p, b]));
+  return o;
+}
+
+function pageOrder(o) {
+  const c = o.map.get(o.id + '.content');
+  let content = {};
+  try { content = JSON.parse(utf8dec(b64ToU8(c))); } catch (e) { }
+  const out = [];
+  const cp = content.cPages;
+  if (cp && Array.isArray(cp.pages)) {
+    for (const p of cp.pages) {
+      if (p.deleted && p.deleted.value) continue;
+      out.push({ id: p.id, idx: (p.idx && p.idx.value) || '', tpl: (p.template && p.template.value) || 'Blank' });
+    }
+    out.sort((a, b) => a.idx < b.idx ? -1 : a.idx > b.idx ? 1 : 0);
+  } else if (Array.isArray(content.pages)) content.pages.forEach(id => out.push({ id, idx: '', tpl: 'Blank' }));
+  let name = '';
+  try { name = JSON.parse(utf8dec(b64ToU8(o.map.get(o.id + '.metadata')))).visibleName || ''; } catch (e) { }
+  return { pages: out, name };
+}
+
+function lineToInk(l, docId, pageKey, idv) {
+  const hl = MARKERS.has(l.tool);
+  const pts = l.pts.map(p => [Math.round((p[0] + RW / 2) / K * 100) / 100, Math.round(p[1] / K * 100) / 100, Math.round((p[3] || 0.5) * 100) / 100]);
+  const avgW = l.pts.reduce((s, p) => s + (p[2] || 0), 0) / l.pts.length / K;
+  const avgP = pts.reduce((s, p) => s + p[2], 0) / pts.length;
+  const width = hl ? Math.max(6, avgW || 12) : Math.max(0.3, (avgW || 1.5) / (0.55 + 0.9 * avgP));
+  return { id: idv, kind: 'ink', tool: hl ? 'marker' : 'pen', docId, pageKey, color: rmToHex(l.color, l.argb, hl), width: Math.round(width * 100) / 100, pts };
+}
+
+// junta a versão do reMarkable ao caderno do Leitor (cria o caderno se for novo)
+export async function applyPack(o) {
+  const NB = await import('./notebook.js');
+  const { pages: rmPages, name } = pageOrder(o);
+  let doc = (await S.allDocs()).find(d => d.rmNb && d.rmNb.rmId === o.id);
+  const out = { doc: null, added: 0, removed: 0, created: false };
+  if (doc && doc.rmNb.recv === o.modified) { out.doc = doc; return out; }
+  if (!doc) {
+    doc = { id: 'rmnb' + hex32(o.id).slice(0, 16), kind: 'notebook', name: name || o.name || 'Caderno do reMarkable', added: Date.now(), opened: 0,
+      lastKey: '', lastY: 0, meta: {}, projects: [], bookmarks: [], blanks: [], margins: {}, briefing: '', pages: [], tpl: 'lined', coverColor: '',
+      rmNb: { rmId: o.id, origin: 'remarkable', pages: {}, items: {} } };
+    const ex = await S.getDoc(doc.id);
+    if (ex) doc = ex;
+    out.created = !ex;
+  }
+  const link = doc.rmNb;
+  link.pages = link.pages || {}; link.items = link.items || {};
+  const rev = new Map(Object.entries(link.pages).map(([lp, rp]) => [rp, lp]));
+  const anns = await S.annots(doc.id);
+  const byId = new Map(anns.map(a => [a.id, a]));
+  const puts = [], dels = [];
+  const seenPages = new Set();
+  let prevIdx = -1;
+  for (const rp of rmPages) {
+    const b64 = o.map.get(o.id + '/' + rp.id + '.rm');
+    let parsed = { lines: [], images: [], text: '' };
+    if (b64) { try { parsed = readPage(b64ToU8(b64)); } catch (e) { console.warn(e); } }
+    let lp = rev.get(rp.id);
+    let page = lp ? doc.pages.find(p => p.id === lp) : null;
+    // altura: a página do reMarkable pode crescer para baixo
+    let maxY = 0;
+    for (const l of parsed.lines) for (const p of l.pts) maxY = Math.max(maxY, p[1]);
+    for (const im of parsed.images) for (let k = 1; k < 8; k += 2) maxY = Math.max(maxY, im.q[k]);
+    const needH = Math.max(PH, maxY / K + 30);
+    if (!page) {
+      page = NB.newPage(RM_TPL(rp.tpl), PW, needH);
+      page.id = 'r' + hex32(o.id + '/' + rp.id).slice(0, 12);
+      if (doc.pages.some(p => p.id === page.id)) page = doc.pages.find(p => p.id === page.id);
+      else doc.pages.splice(prevIdx + 1, 0, page);
+      link.pages[page.id] = rp.id;
+    } else if (page.h < needH) page.h = Math.ceil(needH);
+    prevIdx = doc.pages.indexOf(page);
+    seenPages.add(page.id);
+    const pageKey = 'n' + page.id;
+    const map = Object.assign({}, link.items[rp.id] || {});
+    const present = new Set();
+    // traços
+    for (const l of parsed.lines) {
+      present.add(l.key);
+      if (map[l.key]) continue;
+      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + l.key);
+      map[l.key] = idv;
+      if (!byId.has(idv)) { puts.push(lineToInk(l, doc.id, pageKey, idv)); out.added++; }
+    }
+    // figuras
+    for (const im of parsed.images) {
+      present.add(im.key);
+      if (map[im.key]) continue;
+      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + im.key);
+      map[im.key] = idv;
+      if (byId.has(idv)) continue;
+      const pb = o.map.get(o.id + '/' + rp.id + '/' + im.file);
+      if (!pb) continue;
+      try {
+        const st = await NB.storeImage(new Blob([b64ToU8(pb)], { type: 'image/png' }));
+        const qq = im.q.map((v, i) => i % 2 === 0 ? (v + RW / 2) / K : v / K);
+        const cx = (qq[0] + qq[2] + qq[4] + qq[6]) / 4, cy = (qq[1] + qq[3] + qq[5] + qq[7]) / 4;
+        const w = Math.hypot(qq[2] - qq[0], qq[3] - qq[1]), hh = Math.hypot(qq[6] - qq[0], qq[7] - qq[1]);
+        const rot = Math.round(Math.atan2(qq[3] - qq[1], qq[2] - qq[0]) * 180 / Math.PI * 10) / 10;
+        const a = { id: idv, kind: 'img', docId: doc.id, pageKey, fileId: st.fileId, x: cx - w / 2, y: cy - hh / 2, w, h: hh };
+        if (Math.abs(rot) > 0.05) a.rot = rot;
+        puts.push(a); out.added++;
+      } catch (e) { console.warn(e); }
+    }
+    // texto digitado no reMarkable -> caixa de texto (atualiza a mesma caixa)
+    if (parsed.text.trim()) {
+      present.add('texto');
+      const idv = map['texto'] || ('rn' + hash(o.id + '/' + rp.id + '/texto'));
+      map['texto'] = idv;
+      const old = byId.get(idv);
+      if (!old || old.md !== parsed.text) {
+        puts.push(Object.assign({}, old || { id: idv, kind: 'tbox', docId: doc.id, pageKey, x: 234 / K, y: 234 / K, w: 936 / K }, { md: parsed.text, rmText: true }));
+        if (!old) out.added++;
+      }
+    }
+    // o que saiu daqui e foi apagado lá
+    for (const [key, annId] of Object.entries(map)) {
+      if (present.has(key)) continue;
+      const a = byId.get(annId);
+      if (a) { dels.push(a); out.removed++; }
+      delete map[key];
+    }
+    link.items[rp.id] = map;
+  }
+  // páginas apagadas lá: somem daqui se só tinham o que foi para o reMarkable
+  const rmSet = new Set(rmPages.map(p => p.id));
+  for (const [lp, rp] of Object.entries(link.pages)) {
+    if (rmSet.has(rp)) continue;
+    const page = doc.pages.find(p => p.id === lp);
+    if (!page) { delete link.pages[lp]; continue; }
+    const sent = new Set(Object.values(link.items[rp] || {}));
+    const extra = anns.filter(a => a.pageKey === 'n' + lp && !sent.has(a.id));
+    if (extra.length) continue;           // tem nota de voz, link etc.: fica
+    for (const a of anns.filter(x => x.pageKey === 'n' + lp)) dels.push(a);
+    doc.pages.splice(doc.pages.indexOf(page), 1);
+    delete link.pages[lp]; delete link.items[rp];
+  }
+  if (!doc.pages.length) doc.pages.push(NB.newPage('lined'));
+  if (name && link.origin === 'remarkable') doc.name = name;
+  if (!doc.lastKey || !doc.pages.some(p => 'n' + p.id === doc.lastKey)) doc.lastKey = 'n' + doc.pages[0].id;
+  link.recv = o.modified;
+  link.recvAt = Date.now();
+  await S.saveDoc(doc, { noUndo: true });
+  if (dels.length) await S.delAnnots(dels, { noUndo: true });
+  if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
+  // o que acabou de vir não precisa voltar ao reMarkable
+  link.sentSig = await signature(doc);
+  await S.saveDoc(doc, { noUndo: true });
+  out.doc = doc;
+  return out;
+}
+
+// assinatura do que vai ao reMarkable (só manda de novo quando muda)
+export async function signature(doc) {
+  const anns = (await S.annots(doc.id)).filter(EXPORTABLE);
+  return hash(JSON.stringify([doc.name, (doc.pages || []).map(p => [p.id, p.tpl]), anns.map(a => [a.id, a.pageKey, a.updated || 0]).sort()]));
+}
+
+// ---------------- ligar / desligar, enviar ----------------
+export function isLinked(doc) { return !!(doc && doc.kind === 'notebook' && doc.rmNb && !doc.rmNb.off); }
+
+export async function setLinked(doc, on) {
+  if (on) {
+    doc.rmNb = Object.assign({ rmId: uuidFrom(doc.id + '/caderno'), origin: 'leitor', pages: {}, items: {} }, doc.rmNb || {}, { off: false });
+    delete doc.rmNb.sentSig;
+  } else if (doc.rmNb) doc.rmNb.off = true;
+  await S.saveDoc(doc, { noUndo: true });
+  if (on) return exportNotebook(doc.id, { force: true });
+  return true;
+}
+
+let warned = false;
+export async function exportNotebook(docId, opts = {}) {
+  const doc = await S.getDoc(docId);
+  if (!isLinked(doc)) return false;
+  const sig = await signature(doc);
+  if (!opts.force && sig === doc.rmNb.sentSig) return true;
+  const RS = await import('./rmsync.js');
+  if (!(await RS.rmSyncFolderName())) { if (opts.force) toast('Escolha antes a pasta do reMarkable (Configurações ▸ reMarkable).', 6000); return false; }
+  const modified = Date.now();
+  const anns = await S.annots(docId);
+  const pack = await buildPack(doc, anns, modified);
+  try {
+    await RS.writeSyncFile('app-nb-' + doc.rmNb.rmId + '.json', pack.text, { interactive: !!opts.force });
+  } catch (e) {
+    if (!warned || opts.force) { warned = true; toast('Não consegui gravar o caderno na pasta do reMarkable: ' + e.message, 7000); }
+    return false;
+  }
+  const fresh = await S.getDoc(docId);
+  if (!fresh || !fresh.rmNb) return false;
+  fresh.rmNb.items = pack.items;
+  fresh.rmNb.pages = pack.pages;
+  fresh.rmNb.sentSig = sig;
+  fresh.rmNb.sent = modified;
+  await S.saveDoc(fresh, { noUndo: true });
+  if (opts.force) toast('Caderno na pasta do reMarkable. Ponha a tela do reMarkable para dormir e acorde para ele chegar lá.', 7000);
+  return true;
+}
+
+// depois de cada mudança num caderno ligado, manda a nova versão (alguns segundos depois)
+const pending = new Map();
+let autoStarted = false;
+export function startAutoExport() {
+  if (autoStarted) return;
+  autoStarted = true;
+  const later = async id => {
+    if (!id) return;
+    clearTimeout(pending.get(id));
+    pending.set(id, setTimeout(async () => {
+      pending.delete(id);
+      try { await exportNotebook(id); } catch (e) { console.warn(e); }
+    }, 5000));
+  };
+  S.on('annots', ev => { if (ev && ev.docId) S.getDoc(ev.docId).then(d => { if (isLinked(d)) later(d.id); }); });
+  S.on('docs', d => { if (isLinked(d)) later(d.id); });
+}

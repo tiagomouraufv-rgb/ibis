@@ -12,6 +12,12 @@ X=/home/root/.local/share/remarkable/xochitl
 SRC=/home/root/timarkable-sync/para-remarkable
 VOLTA=/home/root/timarkable-sync/para-celular
 LOG=$BASE/sync.log
+# Leitor de Pesquisa: mesma pasta do Syncthing das notas; um "pacote" de texto por caderno
+#   app-nb-<id>.json (Leitor -> reMarkable) e leitor-nb-<id>.json (reMarkable -> Leitor)
+#   vão para o Leitor os cadernos com a etiqueta "Leitor" e os que vieram de lá
+LS=/home/root/leitor-sync
+LB=$BASE/leitor
+mkdir -p "$LB/estado" "$LB/enviado"
 mkdir -p "$BASE/compartilhados" "$BASE/enviado" "$BASE/estado" "$BASE/copias" "$VOLTA"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 lm_of() { sed -n 's/.*"lastModified": *"\([0-9]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
@@ -59,6 +65,79 @@ recibos() {
     [ -f "$X/$id.metadata" ] || continue
     grep -q '"type": *"CollectionType"' "$X/$id.metadata" && continue
     [ "$(cat "$e")" = "$(cat "$VOLTA/$id.recebido" 2>/dev/null)" ] || cp "$e" "$VOLTA/$id.recebido"
+  done
+}
+
+# ---------- Leitor ----------
+temb64() { command -v base64 >/dev/null 2>&1; }
+
+exportar_leitor() {
+  [ -d "$LS" ] || return 0
+  temb64 || { log "Leitor: falta o comando base64"; return 0; }
+  lista=$( { ls "$LB/estado" 2>/dev/null
+             grep -il '"name": *"leitor"' "$X"/*.content 2>/dev/null | sed 's:.*/::; s:\.content$::'
+           } | sort -u)
+  for id in $lista; do
+    [ -f "$X/$id.metadata" ] && [ -f "$X/$id.content" ] || continue
+    grep -q '"type": *"CollectionType"' "$X/$id.metadata" && continue
+    grep -q '"fileType": *"notebook"' "$X/$id.content" || continue
+    grep -q '"deleted": *true' "$X/$id.metadata" && continue
+    lm=$(lm_of "$X/$id.metadata")
+    [ -n "$lm" ] || continue
+    [ "$lm" = "$(cat "$LB/enviado/$id" 2>/dev/null)" ] && continue
+    tmp="$LS/.syncthing.leitor-nb-$id.json.tmp"
+    {
+      printf '{"app":"rm2","kind":"rm-notebook","v":1,"id":"%s","modified":%s,"origem":"remarkable","files":[\n' "$id" "$lm"
+      sep=''
+      for f in "$X/$id.content" "$X/$id.metadata" "$X/$id"/*.rm "$X/$id"/*/*.png; do
+        [ -f "$f" ] || continue
+        printf '%s["%s","' "$sep" "${f#$X/}"
+        base64 "$f" | tr -d '\n'
+        printf '"]\n'
+        sep=','
+      done
+      printf ']}\n'
+    } > "$tmp" && mv "$tmp" "$LS/leitor-nb-$id.json"
+    echo "$lm" > "$LB/enviado/$id"
+    log "enviado ao Leitor: $id"
+  done
+}
+
+pendentes_leitor() {
+  [ -d "$LS" ] || return 0
+  for f in "$LS"/app-nb-*.json; do
+    [ -f "$f" ] || continue
+    id=${f##*/app-nb-}; id=${id%.json}
+    case "$id" in *[!0-9a-f-]*|'') continue ;; esac
+    mod=$(sed -n '1s/.*"modified": *\([0-9]*\).*/\1/p' "$f")
+    [ -n "$mod" ] || continue
+    [ "$mod" = "$(cat "$LB/estado/$id" 2>/dev/null)" ] && continue
+    grep -q '^\]}' "$f" || continue          # ainda chegando pelo Syncthing
+    echo "$id"
+  done
+}
+
+importar_leitor() {
+  temb64 || { log "Leitor: falta o comando base64"; return 0; }
+  for id in $1; do
+    f="$LS/app-nb-$id.json"
+    if [ -e "$X/$id.content" ]; then
+      d="$BASE/copias/$id-$(date +%Y%m%d-%H%M%S)"
+      mkdir -p "$d"
+      cp -a "$X/$id".* "$d/" 2>/dev/null
+      [ -d "$X/$id" ] && cp -a "$X/$id" "$d/"
+    fi
+    rm -rf "$X/$id" "$X/$id.thumbnails" "$X/$id.pagedata" "$X/$id.highlights" "$X/$id.textconversion"
+    mkdir -p "$X/$id"
+    sed -n 's/^,\{0,1\}\["\([^"]*\)","\([^"]*\)"\]$/\1 \2/p' "$f" | while read -r path b64; do
+      case "$path" in *..*|/*) continue ;; esac
+      case "$path" in "$id".content|"$id".metadata|"$id"/*) ;; *) continue ;; esac
+      case "$path" in */*) mkdir -p "$X/${path%/*}" ;; esac
+      echo "$b64" | base64 -d > "$X/$path"
+    done
+    sed -n '1s/.*"modified": *\([0-9]*\).*/\1/p' "$f" > "$LB/estado/$id"
+    lm_of "$X/$id.metadata" > "$LB/enviado/$id"
+    log "recebido do Leitor: $id"
   done
 }
 
@@ -112,24 +191,30 @@ case "$1" in
     log "tela dormiu"
     exportar
     recibos
+    exportar_leitor
     ;;
   post)
     # tela acordou: se chegou caderno do app, para a interface, copia e religa (alguns segundos)
     log "tela acordou"
     novos=$(pendentes)
-    if [ -n "$novos" ]; then
-      log "recebendo do celular ao acordar"
+    doleitor=$(pendentes_leitor)
+    if [ -n "$novos$doleitor" ]; then
+      log "recebendo ao acordar"
       systemctl stop xochitl
-      importar "$novos"
+      [ -n "$novos" ] && importar "$novos"
+      [ -n "$doleitor" ] && importar_leitor "$doleitor"
       /home/root/xovi/start >> "$LOG" 2>&1
     fi
     ;;
   agora)
     exportar
+    exportar_leitor
     novos=$(pendentes)
-    if [ -n "$novos" ]; then
+    doleitor=$(pendentes_leitor)
+    if [ -n "$novos$doleitor" ]; then
       systemctl stop xochitl
-      importar "$novos"
+      [ -n "$novos" ] && importar "$novos"
+      [ -n "$doleitor" ] && importar_leitor "$doleitor"
       /home/root/xovi/start
     fi
     echo "Pronto. Registro: $LOG"; tail -n 8 "$LOG" 2>/dev/null

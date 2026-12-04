@@ -400,6 +400,21 @@ export async function receiveFromRm(opts = {}) {
     for (const f of files) {
       const hsh = hash(f.text);
       if (!opts.force && seenMap[f.name] === hsh) continue;
+      // caderno do reMarkable (etiqueta "Leitor" ou caderno que saiu daqui): junta ao caderno do app
+      if (/^leitor-nb-/.test(f.name)) {
+        try {
+          const RN = await import('./rmnb.js');
+          const pk = RN.parsePack(f.text);
+          if (pk) {
+            const r = await RN.applyPack(pk);
+            tot.nbAdded = (tot.nbAdded || 0) + r.added; tot.nbRemoved = (tot.nbRemoved || 0) + r.removed;
+            if (r.created) tot.nbNew = (tot.nbNew || 0) + 1;
+            if ((r.added || r.removed || r.created) && r.doc && !tot.docs.includes(r.doc.name)) tot.docs.push(r.doc.name);
+          }
+          seenMap[f.name] = hsh;
+        } catch (e) { console.error(e); }
+        continue;
+      }
       const ret = parseReturn(f.text);
       if (!ret) continue;
       tot.files++;
@@ -422,6 +437,8 @@ export async function receiveFromRm(opts = {}) {
     if (tot.digest) parts.push(tot.digest + ' trecho(s) do Digest');
     if (tot.ink) parts.push('escrita de ' + tot.ink + ' página(s)');
     if (tot.conflicts) parts.push(tot.conflicts + ' editada(s) dos dois lados (os dois textos ficaram)');
+    if (tot.nbNew) parts.push(tot.nbNew + ' caderno(s) novo(s)');
+    if (tot.nbAdded || tot.nbRemoved) parts.push('cadernos: ' + (tot.nbAdded || 0) + ' item(ns) novo(s), ' + (tot.nbRemoved || 0) + ' apagado(s)');
     if (parts.length) toast('Do reMarkable' + (tot.docs.length === 1 ? ' (' + tot.docs[0] + ')' : '') + ': ' + parts.join(', ') + '.', 7000);
     else if (!opts.quiet) toast(tot.missing ? 'Há arquivo(s) de documentos que não estão neste aparelho.' : 'Nada novo do reMarkable.', 4000);
     return tot;
@@ -564,6 +581,22 @@ export function appNotesFor(doc, list, anns, prevSent, gonePrev, nowMs, docNames
     gone.push(g);
   }
   return { obj: { app: 'leitor-pesquisa', kind: 'app-notes', v: 1, doc: { id: doc.id, name: doc.name }, notes, ink, gone: gone.map(g => { const c = Object.assign({}, g); delete c.at; return c; }) }, sent, gone };
+}
+
+// grava um arquivo de texto na pasta do Syncthing (Android: pela ponte; navegador: pela pasta escolhida)
+export async function writeSyncFile(name, text, opts = {}) {
+  if (ANDROID) {
+    if (typeof N.syncWriteFile !== 'function') throw new Error('atualize o app Android');
+    const w = await Promise.race([native('syncWriteFile', name, text), new Promise(res => setTimeout(() => res({ ok: false, msg: 'a pasta não respondeu' }), 60000))]);
+    if (!w.ok) throw new Error(w.msg);
+    return true;
+  }
+  const hnd = await dirHandleFor(true, !!opts.interactive);
+  if (!hnd) throw new Error('o navegador precisa de permissão para gravar na pasta (Configurações ▸ reMarkable ▸ Receber agora)');
+  const fh = await hnd.getFileHandle(name, { create: true });
+  const ws = await fh.createWritable();
+  await ws.write(text); await ws.close();
+  return true;
 }
 
 let writeWarned = false;
