@@ -18,9 +18,18 @@ import java.util.PriorityQueue;
 final class RmReader {
 
     static final class Result {
-        final ArrayList<Model.Stroke> strokes = new ArrayList<>();
-        String text = "";
+        /** camadas na ordem do reMarkable (de baixo para cima) */
+        final ArrayList<Model.Layer> layers = new ArrayList<>();
+        Model.RichText text = new Model.RichText();
     }
+
+    // estrutura lida do arquivo
+    private final HashMap<Id, Id> treeParent = new HashMap<>();
+    private final HashMap<Id, String> labels = new HashMap<>();
+    private final HashMap<Id, Boolean> visible = new HashMap<>();
+    private final ArrayList<Id> rootOrder = new ArrayList<>();
+    private final ArrayList<Id> lineParent = new ArrayList<>();
+    private final ArrayList<Model.Stroke> lines = new ArrayList<>();
 
     private static final class Id implements Comparable<Id> {
         final int a; final long b;
@@ -38,8 +47,9 @@ final class RmReader {
 
     /** caractere do texto (ou espaço ocupado por um apagado) com sua posição na sequência */
     private static final class Ch {
-        final Id id, left, right; final String c; final boolean deleted;
-        Ch(Id id, Id left, Id right, String c, boolean deleted) { this.id = id; this.left = left; this.right = right; this.c = c; this.deleted = deleted; }
+        final Id id, left, right; final String c; final boolean deleted; final int code;
+        Ch(Id id, Id left, Id right, String c, boolean deleted) { this(id, left, right, c, deleted, 0); }
+        Ch(Id id, Id left, Id right, String c, boolean deleted, int code) { this.id = id; this.left = left; this.right = right; this.c = c; this.deleted = deleted; this.code = code; }
     }
 
     private final ByteBuffer bb;
@@ -72,12 +82,16 @@ final class RmReader {
             try {
                 if (type == 0x05) readLine(end, curV, r);
                 else if (type == 0x07) readRootText(end, chars, styles);
+                else if (type == 0x01) readTree();
+                else if (type == 0x02) readNode(end);
+                else if (type == 0x04) readGroupItem();
             } catch (Exception ignored) {
                 // bloco que não entendemos: pula
             }
             bb.position(end);
         }
         r.text = buildText(chars, styles);
+        buildLayers(r);
         return r;
     }
 
@@ -114,8 +128,76 @@ final class RmReader {
 
     // ---------- traços ----------
 
+    private void readTree() {
+        Id tree = tagId(1);
+        tagId(2);
+        if (tag(3, 0x1)) bb.get();
+        int e = sub(4);
+        if (e < 0 || tree == null) return;
+        Id parent = tagId(1);
+        if (parent != null) treeParent.put(tree, parent);
+    }
+
+    private void readNode(int end) {
+        Id node = tagId(1);
+        if (node == null) return;
+        int e = sub(2);
+        if (e >= 0) {
+            tagId(1);
+            int e2 = sub(2);
+            if (e2 >= 0) {
+                int blen = (int) varuint();
+                bb.get();
+                byte[] bs = new byte[Math.max(0, Math.min(blen, e2 - bb.position()))];
+                bb.get(bs);
+                labels.put(node, new String(bs, StandardCharsets.UTF_8));
+            }
+            bb.position(e);
+        }
+        int e3 = sub(3);
+        if (e3 >= 0) {
+            tagId(1);
+            if (tag(2, 0x1)) visible.put(node, bb.get() != 0);
+            bb.position(e3);
+        }
+    }
+
+    private void readGroupItem() {
+        Id parent = tagId(1);
+        tagId(2); tagId(3); tagId(4); tagInt(5);
+        int e = sub(6);
+        if (e < 0 || parent == null) return;
+        bb.get();
+        Id value = tagId(2);
+        if (value != null && parent.a == 0 && parent.b == 1) rootOrder.add(value);
+    }
+
+    /** junta os traços por camada (grupos dentro de uma camada contam como a camada) */
+    private void buildLayers(Result r) {
+        final Id ROOT = new Id(0, 1);
+        ArrayList<Id> order = new ArrayList<>(rootOrder);
+        for (Id t : treeParent.keySet()) if (ROOT.equals(treeParent.get(t)) && !order.contains(t)) order.add(t);
+        if (order.isEmpty()) order.add(new Id(0, 11));
+        HashMap<Id, Model.Layer> byId = new HashMap<>();
+        for (Id t : order) {
+            String name = labels.get(t);
+            Model.Layer l = new Model.Layer(name == null || name.isEmpty() ? "Camada " + (r.layers.size() + 1) : name);
+            Boolean v = visible.get(t);
+            l.visible = v == null || v;
+            r.layers.add(l);
+            byId.put(t, l);
+        }
+        for (int i = 0; i < lines.size(); i++) {
+            Id g = lineParent.get(i);
+            int guard = 0;
+            while (g != null && !byId.containsKey(g) && guard++ < 20) g = treeParent.get(g);
+            Model.Layer l = g != null ? byId.get(g) : null;
+            (l != null ? l : r.layers.get(0)).strokes.add(lines.get(i));
+        }
+    }
+
     private void readLine(int end, int version, Result r) {
-        tagId(1);                        // grupo (camada)
+        Id parentGroup = tagId(1);       // grupo (camada)
         tagId(2);                        // id do item
         tagId(3);
         tagId(4);
@@ -160,7 +242,8 @@ final class RmReader {
         if (tool < 0) return;            // borracha e afins: não é traço visível
         int size = thick == null ? 1 : (int) Math.max(0, Math.min(2, Math.round(thick) - 1));
         int color = appColor(rmColor, rgba);
-        r.strokes.add(new Model.Stroke(tool, color, size, p));
+        lines.add(new Model.Stroke(tool, color, size, p));
+        lineParent.add(parentGroup);
     }
 
     static int appTool(int rm) {
@@ -246,7 +329,7 @@ final class RmReader {
                             l = cur; cur = next;
                         }
                     } else if (fmt != null) {
-                        chars.add(new Ch(id, left, right, "", true));
+                        chars.add(new Ch(id, left, right, "", true, fmt));
                     } else if (!val.isEmpty()) {
                         int[] cps = val.codePoints().toArray();
                         Id cur = id, l = left;
@@ -282,8 +365,8 @@ final class RmReader {
     }
 
     /** ordena os caracteres pela posição esquerda/direita (como a rmscene) e monta o texto com os estilos */
-    private static String buildText(List<Ch> chars, HashMap<Id, Integer> styles) {
-        if (chars.isEmpty()) return "";
+    private static Model.RichText buildText(List<Ch> chars, HashMap<Id, Integer> styles) {
+        if (chars.isEmpty()) return new Model.RichText();
         HashMap<Id, Ch> byId = new HashMap<>();
         for (Ch c : chars) byId.put(c.id, c);
         final Id START = new Id(-1, 0), END = new Id(-2, 0);
@@ -316,29 +399,40 @@ final class RmReader {
         // caracteres que ficaram de fora (ciclos): vão no fim, na ordem do arquivo
         for (Ch c : chars) if (!seen.contains(c.id)) ordered.add(c);
 
+        Model.RichText rt = new Model.RichText();
         StringBuilder out = new StringBuilder();
-        StringBuilder para = new StringBuilder();
         Integer st = styles.get(new Id(0, 0));
         int style = st == null ? Model.P_PLAIN : st;
+        int paraStart = 0;
+        boolean bold = false, ital = false;
+        int boldStart = 0, italStart = 0;
         for (Ch c : ordered) {
+            if (c.code != 0) {
+                int pos = out.length();
+                if (c.code == 1 && !bold) { bold = true; boldStart = pos; }
+                else if (c.code == 2 && bold) { bold = false; if (pos > boldStart) rt.spans.add(new Model.Span(boldStart, pos, Model.S_BOLD, 1)); }
+                else if (c.code == 3 && !ital) { ital = true; italStart = pos; }
+                else if (c.code == 4 && ital) { ital = false; if (pos > italStart) rt.spans.add(new Model.Span(italStart, pos, Model.S_ITALIC, 1)); }
+                continue;
+            }
             if (c.deleted) continue;
             if (c.c.equals("\n")) {
-                out.append(line(style, para.toString())).append('\n');
-                para.setLength(0);
-                Integer s = styles.get(c.id);
-                style = s == null ? Model.P_PLAIN : s;
+                if (style == 5) style = Model.P_BULLET;
+                if (style != Model.P_PLAIN && style != 0) rt.spans.add(new Model.Span(paraStart, out.length(), Model.S_PARA, style));
+                out.append('\n');
+                paraStart = out.length();
+                Integer s2 = styles.get(c.id);
+                style = s2 == null ? Model.P_PLAIN : s2;
             } else {
-                para.append(c.c);
+                out.append(c.c);
             }
         }
-        out.append(line(style, para.toString()));
-        return out.toString();
-    }
-
-    private static String line(int style, String t) {
-        if (style == Model.P_BOLD) return t.isEmpty() ? "" : "**" + t + "**";
-        if (style == 5) style = Model.P_BULLET;     // lista de 2º nível vira lista
-        return Model.prefix(style) + t;
+        if (bold && out.length() > boldStart) rt.spans.add(new Model.Span(boldStart, out.length(), Model.S_BOLD, 1));
+        if (ital && out.length() > italStart) rt.spans.add(new Model.Span(italStart, out.length(), Model.S_ITALIC, 1));
+        if (style == 5) style = Model.P_BULLET;
+        if (style != Model.P_PLAIN && style != 0) rt.spans.add(new Model.Span(paraStart, out.length(), Model.S_PARA, style));
+        rt.text = out.toString();
+        return rt;
     }
 
     private RmReader() { bb = null; }

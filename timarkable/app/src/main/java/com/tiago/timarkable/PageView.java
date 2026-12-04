@@ -35,9 +35,14 @@ public class PageView extends View {
         void onSwipePage(int dir);
         void onHistoryChanged();
         void onSelectionChanged(boolean has);
+        void onMatrixChanged();
+        void onTextTap(float x, float y);
+        void onLinkArea(float x, float y, float w, float h);
+        void onLinkTap(Model.Link l);
+        void onLinkLongPress(Model.Link l);
     }
 
-    static final int PEN = 0, ERASER = 1, ERASE_AREA = 2, LASSO = 3;
+    static final int PEN = 0, ERASER = 1, ERASE_AREA = 2, LASSO = 3, TEXT = 4, LINK = 5;
 
     private static final int BG = 0xFFE6E6E6;
 
@@ -46,6 +51,14 @@ public class PageView extends View {
 
     int tool = Pens.BALLPOINT, color = 0, size = 1;
     int mode = PEN;
+    /** camada em que se escreve (as outras ficam como estão) */
+    int layer = 0;
+    /** enquanto o texto é editado na caixa de edição, a folha não desenha o texto (para não aparecer duas vezes) */
+    boolean textHidden = false;
+    /** parte de baixo da tela coberta pelo teclado: a folha pode subir para o texto aparecer */
+    private int bottomInset = 0;
+    private final Paint linkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint linkText = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -86,10 +99,11 @@ public class PageView extends View {
     private float fingerDownX, fingerDownY, lastFX, lastFY;
     private boolean fingerMoved = false, scaling = false, multiFinger = false;
 
-    // desfazer/refazer: um histórico por página. Cada passo tira uns traços e põe outros.
-    private static final class Op {
+    // desfazer/refazer: um histórico por página. Cada passo tira uns traços e põe outros, numa camada.
+    private final class Op {
         final ArrayList<Model.Stroke> removed, added;
         final ArrayList<Integer> idx;
+        final Model.Layer lay = activeLayer();
         Op(ArrayList<Model.Stroke> removed, ArrayList<Integer> idx, ArrayList<Model.Stroke> added) {
             this.removed = removed != null ? removed : new ArrayList<>();
             this.idx = idx != null ? idx : new ArrayList<>();
@@ -113,6 +127,12 @@ public class PageView extends View {
         dashPaint.setPathEffect(new DashPathEffect(new float[]{14f, 10f}, 0f));
         handlePaint.setStyle(Paint.Style.FILL);
         handlePaint.setColor(0xFF000000);
+        linkPaint.setStyle(Paint.Style.STROKE);
+        linkPaint.setColor(0xFF2D62D3);
+        linkPaint.setStrokeWidth(3f);
+        linkPaint.setPathEffect(new DashPathEffect(new float[]{10f, 8f}, 0f));
+        linkText.setColor(0xFF2D62D3);
+        linkText.setTextSize(26f);
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScaleBegin(ScaleGestureDetector d) { scaling = true; return true; }
             @Override public boolean onScale(ScaleGestureDetector d) {
@@ -130,6 +150,20 @@ public class PageView extends View {
         });
         scaler.setQuickScaleEnabled(false);
         taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                tmp2[0] = e.getX(); tmp2[1] = e.getY();
+                inv.mapPoints(tmp2);
+                Model.Link l = linkAt(tmp2[0], tmp2[1]);
+                if (l != null && listener != null) { listener.onLinkTap(l); return true; }
+                if (mode == TEXT && listener != null) listener.onTextTap(tmp2[0], tmp2[1]);
+                return true;
+            }
+            @Override public void onLongPress(MotionEvent e) {
+                tmp2[0] = e.getX(); tmp2[1] = e.getY();
+                inv.mapPoints(tmp2);
+                Model.Link l = linkAt(tmp2[0], tmp2[1]);
+                if (l != null && listener != null) listener.onLinkLongPress(l);
+            }
             @Override public boolean onDoubleTap(MotionEvent e) {
                 if (zoom != 1f || panX != 0f || panY != 0f) {
                     zoom = 1f; panX = 0f; panY = 0f;
@@ -148,6 +182,7 @@ public class PageView extends View {
         cancelPen();
         clearSelection();
         page = p;
+        layer = Math.max(0, Math.min(layer, p.layers.size() - 1));
         zoom = 1f; panX = 0f; panY = 0f;
         updateMatrix();
         cacheValid = false;
@@ -164,6 +199,58 @@ public class PageView extends View {
         invalidate();
     }
 
+    void setLayer(int k) {
+        clearSelection();
+        layer = Math.max(0, Math.min(k, page.layers.size() - 1));
+        refresh();
+        if (listener != null) listener.onHistoryChanged();
+    }
+
+    Model.Layer activeLayer() {
+        if (page == null) return null;
+        layer = Math.max(0, Math.min(layer, page.layers.size() - 1));
+        return page.layers.get(layer);
+    }
+
+    private ArrayList<Model.Stroke> strokes() { return activeLayer().strokes; }
+
+    /** escala e deslocamento da folha na tela (para a caixa de texto acompanhar) */
+    void pageTransform(float[] out) {
+        float[] v = new float[9];
+        view.getValues(v);
+        out[0] = v[Matrix.MSCALE_X]; out[1] = v[Matrix.MTRANS_X]; out[2] = v[Matrix.MTRANS_Y];
+    }
+
+    void setBottomInset(int px) {
+        if (px == bottomInset) return;
+        bottomInset = Math.max(0, px);
+        updateMatrix();
+        invalidate();
+    }
+
+    /** move a folha para a linha y (medida da página) ficar visível acima do teclado */
+    void showPageY(float top, float bottom) {
+        float[] v = new float[9];
+        view.getValues(v);
+        float sc = v[Matrix.MSCALE_X], ty = v[Matrix.MTRANS_Y];
+        float hv = getHeight() - bottomInset, m = 24f * getResources().getDisplayMetrics().density;
+        float sb = ty + bottom * sc, st = ty + top * sc;
+        if (sb > hv - m) panY -= sb - (hv - m);
+        else if (st < m) panY += m - st;
+        else return;
+        updateMatrix();
+        invalidate();
+    }
+
+    Model.Link linkAt(float x, float y) {
+        if (page == null) return null;
+        for (int i = page.links.size() - 1; i >= 0; i--) {
+            Model.Link l = page.links.get(i);
+            if (x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h) return l;
+        }
+        return null;
+    }
+
     // ---------- geometria ----------
 
     private void updateMatrix() {
@@ -175,12 +262,14 @@ public class PageView extends View {
         float pw = Model.PAGE_W * sc, ph = Model.PAGE_H * sc;
         float tx = (w - pw) / 2f + panX, ty = (h - ph) / 2f + panY;
         if (pw > w) tx = Math.min(0f, Math.max(w - pw, tx)); else tx = (w - pw) / 2f;
-        if (ph > h) ty = Math.min(0f, Math.max(h - ph, ty)); else ty = (h - ph) / 2f;
+        float hv = h - bottomInset;
+        if (ph > hv) ty = Math.min(0f, Math.max(hv - ph, ty)); else ty = (h - ph) / 2f;
         panX = tx - (w - pw) / 2f;
         panY = ty - (h - ph) / 2f;
         view.setScale(sc, sc);
         view.postTranslate(tx, ty);
         view.invert(inv);
+        if (listener != null) listener.onMatrixChanged();
     }
 
     private float scale() {
@@ -206,8 +295,11 @@ public class PageView extends View {
         cc.concat(view);
         cc.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
         Templates.draw(cc, page.template, paint);
-        TextLayer.draw(cc, page, textPaint);
-        for (Model.Stroke s : page.strokes) if (!selSet.containsKey(s)) Pens.draw(cc, s, paint, path);
+        if (!textHidden) TextLayer.draw(cc, page, textPaint);
+        for (Model.Layer l : page.layers) {
+            if (!l.visible) continue;
+            for (Model.Stroke s : l.strokes) if (!selSet.containsKey(s)) Pens.draw(cc, s, paint, path);
+        }
         cc.restore();
         cacheM.set(view);
         cacheValid = true;
@@ -243,6 +335,24 @@ public class PageView extends View {
             dashPaint.setStrokeWidth(2.5f * k);
             canvas.drawRect(Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3]), dashPaint);
             canvas.drawCircle(r[2], r[3], 14f * k, handlePaint);
+            // alça de girar, acima do quadro
+            float cx = (selBox[0] + selBox[2]) / 2f, top = selBox[1] - 50f * k;
+            float[] h = {cx, top, cx, selBox[1]};
+            selM.mapPoints(h);
+            canvas.drawLine(h[0], h[1], h[2], h[3], dashPaint);
+            canvas.drawCircle(h[0], h[1], 12f * k, handlePaint);
+        }
+        // links da página
+        for (Model.Link l : page.links) {
+            float k = 1f / scale();
+            linkPaint.setStrokeWidth(3f * k);
+            canvas.drawRect(l.x, l.y, l.x + l.w, l.y + l.h, linkPaint);
+            linkText.setTextSize(Math.max(20f, 24f * k));
+            canvas.drawText("🔗 " + (l.label == null ? "" : l.label), l.x + 6f, l.y - 8f, linkText);
+        }
+        if (penAction == 7 && curN >= 2) {
+            float x0 = cur[0], y0 = cur[1], x1 = cur[Model.STRIDE], y1 = cur[Model.STRIDE + 1];
+            canvas.drawRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), linkPaint);
         }
         if (curN > 0) {
             if (penAction == 1) {
@@ -307,9 +417,22 @@ public class PageView extends View {
         inv.mapPoints(tmp2);
         float x = tmp2[0], y = tmp2[1];
 
+        if (mode == TEXT && !erasing) {
+            penAction = 6; dragX0 = x; dragY0 = y; return;
+        }
+        if (mode == LINK && !erasing) {
+            penAction = 7;
+            curN = 2;
+            cur[0] = x; cur[1] = y; cur[Model.STRIDE] = x; cur[Model.STRIDE + 1] = y;
+            return;
+        }
         if (!sel.isEmpty() && !erasing) {
             float k = 1f / scale();
             float hr = 40f * k;
+            float cxr = (selBox[0] + selBox[2]) / 2f, topr = selBox[1] - 50f * k;
+            if (Math.abs(x - cxr) < hr && Math.abs(y - topr) < hr) {
+                penAction = 8; dragX0 = x; dragY0 = y; selM.reset(); return;
+            }
             if (Math.abs(x - selBox[2]) < hr && Math.abs(y - selBox[3]) < hr) {
                 penAction = 5; dragX0 = x; dragY0 = y; selM.reset(); return;
             }
@@ -347,13 +470,24 @@ public class PageView extends View {
                 for (int h = 0; h < hs; h++) eraseAt(e.getHistoricalX(pi, h), e.getHistoricalY(pi, h));
                 eraseAt(e.getX(pi), e.getY(pi));
                 break;
+            case 7: {
+                tmp2[0] = e.getX(pi); tmp2[1] = e.getY(pi);
+                inv.mapPoints(tmp2);
+                cur[Model.STRIDE] = tmp2[0]; cur[Model.STRIDE + 1] = tmp2[1];
+                break;
+            }
             case 4:
-            case 5: {
+            case 5:
+            case 8: {
                 tmp2[0] = e.getX(pi); tmp2[1] = e.getY(pi);
                 inv.mapPoints(tmp2);
                 selM.reset();
                 if (penAction == 4) {
                     selM.setTranslate(tmp2[0] - dragX0, tmp2[1] - dragY0);
+                } else if (penAction == 8) {
+                    float cx = (selBox[0] + selBox[2]) / 2f, cy = (selBox[1] + selBox[3]) / 2f;
+                    double a0 = Math.atan2(dragY0 - cy, dragX0 - cx), a1 = Math.atan2(tmp2[1] - cy, tmp2[0] - cx);
+                    selM.setRotate((float) Math.toDegrees(a1 - a0), cx, cy);
                 } else {
                     float ax = selBox[0], ay = selBox[1];
                     float d0 = (float) Math.hypot(dragX0 - ax, dragY0 - ay);
@@ -383,8 +517,22 @@ public class PageView extends View {
                 break;
             case 4:
             case 5:
+            case 8:
                 applySelTransform();
                 break;
+            case 6:
+                if (listener != null) listener.onTextTap(dragX0, dragY0);
+                break;
+            case 7: {
+                float x0 = Math.min(cur[0], cur[Model.STRIDE]), y0 = Math.min(cur[1], cur[Model.STRIDE + 1]);
+                float w = Math.abs(cur[Model.STRIDE] - cur[0]), h = Math.abs(cur[Model.STRIDE + 1] - cur[1]);
+                if (w < 20f || h < 20f) { x0 -= 60f; y0 -= 30f; w = 120f; h = 60f; }
+                curN = 0;
+                penAction = 0;
+                invalidate();
+                if (listener != null) listener.onLinkArea(x0, y0, w, h);
+                return;
+            }
             default:
                 break;
         }
@@ -476,7 +624,8 @@ public class PageView extends View {
     private void commitStroke() {
         if (curN <= 0) return;
         Model.Stroke s = new Model.Stroke(tool, color, size, Arrays.copyOf(cur, curN * Model.STRIDE));
-        page.strokes.add(s);
+        if (!activeLayer().visible) { activeLayer().visible = true; cacheValid = false; }
+        strokes().add(s);
         ArrayList<Model.Stroke> one = new ArrayList<>();
         one.add(s);
         push(new Op(null, null, one));
@@ -496,7 +645,7 @@ public class PageView extends View {
 
     private void cancelPen() {
         if (penAction == 2) endErase();
-        if (penAction == 4 || penAction == 5) selM.reset();
+        if (penAction == 4 || penAction == 5 || penAction == 8) selM.reset();
         curN = 0;
         penId = -1;
         penAction = 0;
@@ -513,10 +662,11 @@ public class PageView extends View {
         eraseX = x; eraseY = y;
         float r = eraserRadius();
         boolean any = false;
-        for (int i = page.strokes.size() - 1; i >= 0; i--) {
-            Model.Stroke s = page.strokes.get(i);
+        ArrayList<Model.Stroke> st = strokes();
+        for (int i = st.size() - 1; i >= 0; i--) {
+            Model.Stroke s = st.get(i);
             if (hits(s, x, y, r)) {
-                page.strokes.remove(i);
+                st.remove(i);
                 erasedNow.add(s);
                 erasedIdx.add(i);
                 any = true;
@@ -565,12 +715,13 @@ public class PageView extends View {
 
     /** apaga a página inteira (pode ser desfeito) */
     void clearPage() {
-        if (page == null || page.strokes.isEmpty()) return;
+        if (page == null || strokes().isEmpty()) return;
         clearSelection();
         ArrayList<Model.Stroke> all = new ArrayList<>();
         ArrayList<Integer> idx = new ArrayList<>();
-        for (int i = page.strokes.size() - 1; i >= 0; i--) { all.add(page.strokes.get(i)); idx.add(i); }
-        page.strokes.clear();
+        ArrayList<Model.Stroke> st = strokes();
+        for (int i = st.size() - 1; i >= 0; i--) { all.add(st.get(i)); idx.add(i); }
+        st.clear();
         push(new Op(all, idx, null));
         cacheValid = false;
         invalidate();
@@ -585,7 +736,7 @@ public class PageView extends View {
         float[] poly = new float[curN * 2];
         for (int i = 0; i < curN; i++) { poly[i * 2] = cur[i * S]; poly[i * 2 + 1] = cur[i * S + 1]; }
         ArrayList<Model.Stroke> inside = new ArrayList<>();
-        for (Model.Stroke s : page.strokes) {
+        for (Model.Stroke s : strokes()) {
             int n = s.count(), in = 0;
             for (int i = 0; i < n; i++) if (pointInPoly(s.p[i * S], s.p[i * S + 1], poly)) in++;
             if (n > 0 && in * 2 >= n) inside.add(s);
@@ -674,11 +825,12 @@ public class PageView extends View {
         ArrayList<Integer> idx = new ArrayList<>();
         IdentityHashMap<Model.Stroke, Boolean> set = new IdentityHashMap<>();
         for (Model.Stroke s : rem) set.put(s, Boolean.TRUE);
-        for (int i = page.strokes.size() - 1; i >= 0; i--) {
-            Model.Stroke s = page.strokes.get(i);
-            if (set.containsKey(s)) { page.strokes.remove(i); removed.add(s); idx.add(i); }
+        ArrayList<Model.Stroke> st = strokes();
+        for (int i = st.size() - 1; i >= 0; i--) {
+            Model.Stroke s = st.get(i);
+            if (set.containsKey(s)) { st.remove(i); removed.add(s); idx.add(i); }
         }
-        if (add != null) page.strokes.addAll(add);
+        if (add != null) st.addAll(add);
         push(new Op(removed, idx, add));
         cacheValid = false;
         invalidate();
@@ -690,6 +842,20 @@ public class PageView extends View {
         Matrix m = new Matrix(selM);
         selM.reset();
         replaceSelection(m, -1, -1);
+    }
+
+    /** leva os traços selecionados para outra camada (dois passos de desfazer) */
+    void moveSelectionToLayer(int target) {
+        if (sel.isEmpty() || page == null) return;
+        target = Math.max(0, Math.min(target, page.layers.size() - 1));
+        if (target == layer) return;
+        ArrayList<Model.Stroke> moving = new ArrayList<>(sel);
+        clearSelection();
+        removeStrokes(moving, new ArrayList<>());
+        layer = target;
+        removeStrokes(new ArrayList<>(), moving);
+        select(moving);
+        if (listener != null) listener.onHistoryChanged();
     }
 
     void deleteSelection() {
@@ -758,10 +924,11 @@ public class PageView extends View {
         if (!canUndo()) return;
         clearSelection();
         Op op = list(undo).remove(list(undo).size() - 1);
-        for (Model.Stroke s : op.added) page.strokes.remove(s);
+        ArrayList<Model.Stroke> st = op.lay.strokes;
+        for (Model.Stroke s : op.added) st.remove(s);
         for (int k = op.removed.size() - 1; k >= 0; k--) {
-            int at = Math.min(op.idx.get(k), page.strokes.size());
-            page.strokes.add(at, op.removed.get(k));
+            int at = Math.min(op.idx.get(k), st.size());
+            st.add(at, op.removed.get(k));
         }
         list(redo).add(op);
         after();
@@ -771,8 +938,8 @@ public class PageView extends View {
         if (!canRedo()) return;
         clearSelection();
         Op op = list(redo).remove(list(redo).size() - 1);
-        for (Model.Stroke s : op.removed) page.strokes.remove(s);
-        page.strokes.addAll(op.added);
+        for (Model.Stroke s : op.removed) op.lay.strokes.remove(s);
+        op.lay.strokes.addAll(op.added);
         list(undo).add(op);
         after();
     }

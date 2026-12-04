@@ -77,6 +77,10 @@ final class Importer {
                         Store.save(c, in);
                         rep.conflicts++;
                     } else {
+                        // os links só existem no app: ficam nas mesmas páginas
+                        java.util.HashMap<String, Model.Page> old = new java.util.HashMap<>();
+                        for (Model.Page op : loc.pages) old.put(op.id, op);
+                        for (Model.Page np : in.pages) { Model.Page op = old.get(np.id); if (op != null) np.links.addAll(op.links); }
                         loc.pages.clear();
                         loc.pages.addAll(in.pages);
                         loc.name = in.name;
@@ -87,6 +91,7 @@ final class Importer {
                     }
                 } else {
                     in.created = System.currentTimeMillis();
+                    if (!in.parent.isEmpty() && Store.folder(c, in.parent) == null) in.parent = "";
                     Store.save(c, in);
                     sp.edit().putLong("exp_" + id, rmMod).apply();
                     rep.created++;
@@ -111,6 +116,8 @@ final class Importer {
         Model.Notebook n = new Model.Notebook();
         n.id = id;
         n.name = meta.optString("visibleName", "Caderno do reMarkable");
+        n.parent = meta.optString("parent", "");
+        if ("trash".equals(n.parent)) n.parent = "";
         n.created = n.modified = rmMod;
         ArrayList<PageRef> refs = new ArrayList<>();
         JSONObject cp = content.optJSONObject("cPages");
@@ -143,7 +150,7 @@ final class Importer {
             File f = new File(pdir, r.id + ".rm");
             if (f.exists()) {
                 RmReader.Result res = RmReader.read(readBytes(f));
-                pg.strokes.addAll(res.strokes);
+                if (!res.layers.isEmpty()) { pg.layers.clear(); pg.layers.addAll(res.layers); }
                 pg.text = res.text;
             }
             n.pages.add(pg);

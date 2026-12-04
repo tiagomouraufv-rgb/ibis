@@ -25,6 +25,7 @@ exportar() {
            } | sort -u)
   for id in $lista; do
     [ -f "$X/$id.metadata" ] && [ -f "$X/$id.content" ] || continue
+    grep -q '"type": *"CollectionType"' "$X/$id.metadata" && continue
     if ! grep -q '"fileType": *"notebook"' "$X/$id.content"; then log "pulado (não é caderno): $id"; continue; fi
     grep -q '"deleted": *true' "$X/$id.metadata" && continue
     lm=$(lm_of "$X/$id.metadata")
@@ -55,13 +56,23 @@ pendentes() {
     mod=$(mod_of "$m")
     [ -n "$mod" ] || continue
     [ "$mod" = "$(cat "$BASE/estado/$id" 2>/dev/null)" ] && continue
-    [ -f "$SRC/$id.content" ] && [ -f "$SRC/$id.metadata" ] && [ -d "$SRC/$id" ] || continue
-    echo "$id"
+    [ -f "$SRC/$id.content" ] && [ -f "$SRC/$id.metadata" ] || continue
+    if grep -q '"pasta"' "$m"; then echo "0:$id"; continue; fi     # pastas primeiro
+    [ -d "$SRC/$id" ] || continue
+    echo "1:$id"
   done
 }
 
 importar() {
-  for id in $1; do
+  for item in $(echo "$1" | tr ' ' '\n' | sort); do
+    id=${item#*:}
+    if [ "${item%%:*}" = "0" ]; then
+      # pasta do app: só os arquivos de descrição
+      cp "$SRC/$id.content" "$SRC/$id.metadata" "$X/"
+      mod_of "$SRC/$id.timarkable" > "$BASE/estado/$id"
+      log "pasta do celular: $id"
+      continue
+    fi
     if [ -e "$X/$id.content" ]; then
       d="$BASE/copias/$id-$(date +%Y%m%d-%H%M%S)"
       mkdir -p "$d"

@@ -90,12 +90,35 @@ final class Exporter {
         File[] old = pages.listFiles();
         if (old != null) for (File f : old) if (f.getName().endsWith(".rm") && !keep.contains(f.getName())) f.delete();
 
+        // pastas do app viram pastas no reMarkable (o caderno aparece dentro delas)
+        writeFolders(c, root);
         writeBytes(new File(root, n.id + ".content"), RmWriter.contentJson(n).getBytes(StandardCharsets.UTF_8));
         writeBytes(new File(root, n.id + ".metadata"), RmWriter.metadataJson(n).getBytes(StandardCharsets.UTF_8));
         // por último: o aviso de "caderno pronto" com a hora da versão (o script do reMarkable lê este)
         writeBytes(new File(root, n.id + ".timarkable"),
                 ("{\"modified\": " + n.modified + ", \"name\": " + RmWriter.q(n.name) + "}\n").getBytes(StandardCharsets.UTF_8));
         Importer.markExported(c, n.id, n.modified);
+    }
+
+    private static void writeFolders(Context c, File root) throws Exception {
+        for (Store.Folder f : Store.folders(c)) {
+            writeBytes(new File(root, f.id + ".metadata"), RmWriter.folderMetadataJson(f.name, f.parent, Math.max(1, f.modified)).getBytes(StandardCharsets.UTF_8));
+            writeBytes(new File(root, f.id + ".content"), "{}\n".getBytes(StandardCharsets.UTF_8));
+            writeBytes(new File(root, f.id + ".timarkable"), ("{\"modified\": " + Math.max(1, f.modified) + ", \"pasta\": 1, \"name\": " + RmWriter.q(f.name) + "}\n").getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** pastas criadas/renomeadas/movidas no app (sem caderno mudado junto) */
+    static synchronized void exportFolders(Context c) throws Exception {
+        if (!hasAccess() || !enabled(c)) return;
+        File root = folder();
+        if (!root.exists() && !root.mkdirs()) throw new Exception("não consegui criar a pasta " + root);
+        writeFolders(c, root);
+    }
+
+    /** pasta excluída no app: some da pasta de envio (no reMarkable ela fica, vazia, até ser apagada lá) */
+    static synchronized void removeFolder(String id) {
+        for (String ext : new String[]{".timarkable", ".metadata", ".content"}) new File(folder(), id + ext).delete();
     }
 
     private static void writeBytes(File f, byte[] data) throws Exception {

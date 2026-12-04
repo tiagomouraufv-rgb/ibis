@@ -8,9 +8,9 @@ import java.util.ArrayList;
 import java.util.UUID;
 
 /**
- * Cadernos, páginas e traços.
- * As coordenadas ficam nas MESMAS medidas da página do reMarkable (1404 x 1872), para a conversão
- * ao formato do reMarkable (etapa 2) ser direta. Cada ponto: x, y, pressão (0–1), inclinação (radianos).
+ * Cadernos, páginas, camadas, traços, texto digitado e links.
+ * As coordenadas ficam nas MESMAS medidas da página do reMarkable 2 (1404 x 1872).
+ * Cada ponto de traço: x, y, pressão (0–1), inclinação (radianos).
  */
 final class Model {
     static final float PAGE_W = 1404f;
@@ -40,74 +40,115 @@ final class Model {
         }
     }
 
-    static final class Page {
-        /** identificador da página no reMarkable (fica igual nas próximas exportações) */
-        String id = UUID.randomUUID().toString();
-        String template = "blank";
-        /** texto digitado da página (uma linha por parágrafo; "# " título, "**…**" negrito, "• " lista,
-         *  "[ ] " / "[x] " caixa de seleção), como o texto digitado do reMarkable */
-        String text = "";
+    /** camada, como no reMarkable: nome, visível ou não, e os seus traços */
+    static final class Layer {
+        String name;
+        boolean visible = true;
         final ArrayList<Stroke> strokes = new ArrayList<>();
+        Layer(String name) { this.name = name; }
     }
 
-    // ---------- parágrafos do texto digitado ----------
+    // ---------- texto digitado (texto + trechos com estilo) ----------
 
     /** estilos de parágrafo, com os mesmos números do formato do reMarkable */
     static final int P_PLAIN = 1, P_HEADING = 2, P_BOLD = 3, P_BULLET = 4, P_CHECK = 6, P_CHECKED = 7;
 
-    static final class Para {
-        final int style;
-        final String text;
-        Para(int style, String text) { this.style = style; this.text = text; }
+    /** tipos de trecho: negrito, itálico, sublinhado, tamanho (px na página), cor (ARGB), estilo de parágrafo */
+    static final int S_BOLD = 1, S_ITALIC = 2, S_UNDERLINE = 3, S_SIZE = 4, S_COLOR = 5, S_PARA = 6;
+
+    static final class Span {
+        final int start, end, type, value;
+        Span(int start, int end, int type, int value) { this.start = start; this.end = end; this.type = type; this.value = value; }
     }
 
-    static ArrayList<Para> paras(String text) {
-        ArrayList<Para> out = new ArrayList<>();
-        if (text == null || text.isEmpty()) return out;
-        String[] lines = text.split("\n", -1);
-        for (String l : lines) out.add(parseLine(l));
-        // tira linhas vazias do fim
-        while (!out.isEmpty() && out.get(out.size() - 1).text.isEmpty() && out.get(out.size() - 1).style == P_PLAIN) out.remove(out.size() - 1);
-        return out;
-    }
+    static final class RichText {
+        String text = "";
+        final ArrayList<Span> spans = new ArrayList<>();
+        boolean isEmpty() { return text == null || text.isEmpty(); }
 
-    static Para parseLine(String l) {
-        if (l.startsWith("# ")) return new Para(P_HEADING, l.substring(2));
-        if (l.startsWith("• ")) return new Para(P_BULLET, l.substring(2));
-        if (l.startsWith("[ ] ")) return new Para(P_CHECK, l.substring(4));
-        if (l.startsWith("[x] ") || l.startsWith("[X] ")) return new Para(P_CHECKED, l.substring(4));
-        if (l.length() >= 4 && l.startsWith("**") && l.endsWith("**")) return new Para(P_BOLD, l.substring(2, l.length() - 2));
-        return new Para(P_PLAIN, l);
-    }
-
-    /** prefixo de cada estilo, usado na caixa de edição */
-    static String prefix(int style) {
-        switch (style) {
-            case P_HEADING: return "# ";
-            case P_BULLET: return "• ";
-            case P_CHECK: return "[ ] ";
-            case P_CHECKED: return "[x] ";
-            default: return "";
+        /** estilo do parágrafo que começa na posição `pos` */
+        int paraStyleAt(int pos) {
+            for (Span s : spans) if (s.type == S_PARA && s.start <= pos && (pos < s.end || (s.start == s.end && s.start == pos))) return s.value;
+            return P_PLAIN;
         }
+
+        RichText copy() {
+            RichText r = new RichText();
+            r.text = text;
+            r.spans.addAll(spans);
+            return r;
+        }
+    }
+
+    // ---------- links ----------
+
+    static final class Link {
+        float x, y, w, h;               // área na página
+        String kind;                    // "caderno", "url" ou "arquivo"
+        String target;                  // id do caderno, endereço, ou endereço do arquivo no celular
+        int page;                       // página de destino (caderno), a partir de 0
+        String label;                   // nome mostrado
+    }
+
+    static final class Page {
+        /** identificador da página no reMarkable (fica igual nas próximas exportações) */
+        String id = UUID.randomUUID().toString();
+        String template = "blank";
+        RichText text = new RichText();
+        final ArrayList<Layer> layers = new ArrayList<>();
+        final ArrayList<Link> links = new ArrayList<>();
+
+        Page() { layers.add(new Layer("Camada 1")); }
+
+        /** todos os traços das camadas visíveis, de baixo para cima */
+        ArrayList<Stroke> visibleStrokes() {
+            ArrayList<Stroke> out = new ArrayList<>();
+            for (Layer l : layers) if (l.visible) out.addAll(l.strokes);
+            return out;
+        }
+
+        boolean isEmpty() {
+            for (Layer l : layers) if (!l.strokes.isEmpty()) return false;
+            return text.isEmpty();
+        }
+
+        Page copy() {
+            Page p = new Page();
+            p.layers.clear();
+            p.template = template;
+            p.text = text.copy();
+            for (Layer l : layers) {
+                Layer c = new Layer(l.name);
+                c.visible = l.visible;
+                c.strokes.addAll(l.strokes);
+                p.layers.add(c);
+            }
+            for (Link k : links) p.links.add(copyLink(k));
+            return p;
+        }
+    }
+
+    static Link copyLink(Link k) {
+        Link c = new Link();
+        c.x = k.x; c.y = k.y; c.w = k.w; c.h = k.h; c.kind = k.kind; c.target = k.target; c.page = k.page; c.label = k.label;
+        return c;
     }
 
     static final class Notebook {
         String id, name;
+        String parent = "";             // pasta ("" = raiz)
         long created, modified;
         /** "autor" dos traços no formato do reMarkable (um por caderno, fixo) */
         String author = UUID.randomUUID().toString();
         final ArrayList<Page> pages = new ArrayList<>();
 
-        /** cópia rasa (traços são imutáveis): gravar em segundo plano sem disputar com quem escreve */
+        /** cópia (traços são imutáveis): gravar em segundo plano sem disputar com quem escreve */
         Notebook snapshot() {
             Notebook n = new Notebook();
-            n.id = id; n.name = name; n.created = created; n.modified = modified; n.author = author;
+            n.id = id; n.name = name; n.parent = parent; n.created = created; n.modified = modified; n.author = author;
             for (Page pg : pages) {
-                Page c = new Page();
+                Page c = pg.copy();
                 c.id = pg.id;
-                c.text = pg.text;
-                c.template = pg.template;
-                c.strokes.addAll(pg.strokes);
                 n.pages.add(c);
             }
             return n;
@@ -125,13 +166,38 @@ final class Model {
         }
     }
 
+    // ---------- compatibilidade: texto antigo com marcas ("# ", "• ", "[ ] ", "**…**") ----------
+
+    static RichText fromMarked(String marked) {
+        RichText r = new RichText();
+        if (marked == null || marked.isEmpty()) return r;
+        StringBuilder sb = new StringBuilder();
+        String[] lines = marked.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i];
+            int style = P_PLAIN;
+            if (l.startsWith("# ")) { style = P_HEADING; l = l.substring(2); }
+            else if (l.startsWith("• ")) { style = P_BULLET; l = l.substring(2); }
+            else if (l.startsWith("[ ] ")) { style = P_CHECK; l = l.substring(4); }
+            else if (l.startsWith("[x] ") || l.startsWith("[X] ")) { style = P_CHECKED; l = l.substring(4); }
+            else if (l.length() >= 4 && l.startsWith("**") && l.endsWith("**")) { style = P_BOLD; l = l.substring(2, l.length() - 2); }
+            int start = sb.length();
+            sb.append(l);
+            if (style != P_PLAIN) r.spans.add(new Span(start, sb.length(), S_PARA, style));
+            if (i < lines.length - 1) sb.append('\n');
+        }
+        r.text = sb.toString();
+        return r;
+    }
+
     // ---------- JSON ----------
 
     static JSONObject toJson(Notebook n) throws JSONException {
         JSONObject o = new JSONObject();
-        o.put("format", "timarkable-1");
+        o.put("format", "timarkable-2");
         o.put("id", n.id);
         o.put("name", n.name);
+        o.put("parent", n.parent == null ? "" : n.parent);
         o.put("created", n.created);
         o.put("modified", n.modified);
         o.put("author", n.author);
@@ -140,35 +206,80 @@ final class Model {
             JSONObject po = new JSONObject();
             po.put("id", pg.id);
             po.put("template", pg.template);
-            if (pg.text != null && !pg.text.isEmpty()) po.put("text", pg.text);
-            JSONArray ss = new JSONArray();
-            for (Stroke s : pg.strokes) {
-                JSONObject so = new JSONObject();
-                so.put("t", s.tool);
-                so.put("c", s.color);
-                so.put("s", s.size);
-                JSONArray pts = new JSONArray();
-                for (int i = 0; i < s.p.length; i++) {
-                    // 2 casas para x/y, 3 para pressão e inclinação: arquivo menor sem perder precisão visível
-                    float v = s.p[i];
-                    int k = i % STRIDE;
-                    double r = (k < 2) ? Math.round(v * 100.0) / 100.0 : Math.round(v * 1000.0) / 1000.0;
-                    pts.put(r);
+            if (!pg.text.isEmpty()) {
+                JSONObject t = new JSONObject();
+                t.put("t", pg.text.text);
+                JSONArray sp = new JSONArray();
+                for (Span s : pg.text.spans) {
+                    JSONArray a = new JSONArray();
+                    a.put(s.start); a.put(s.end); a.put(s.type); a.put(s.value);
+                    sp.put(a);
                 }
-                so.put("p", pts);
-                ss.put(so);
+                t.put("s", sp);
+                po.put("rich", t);
             }
-            po.put("strokes", ss);
+            JSONArray ls = new JSONArray();
+            for (Layer l : pg.layers) {
+                JSONObject lo = new JSONObject();
+                lo.put("name", l.name);
+                lo.put("visible", l.visible);
+                lo.put("strokes", strokesJson(l.strokes));
+                ls.put(lo);
+            }
+            po.put("layers", ls);
+            if (!pg.links.isEmpty()) {
+                JSONArray ks = new JSONArray();
+                for (Link k : pg.links) {
+                    JSONObject ko = new JSONObject();
+                    ko.put("x", (double) k.x); ko.put("y", (double) k.y); ko.put("w", (double) k.w); ko.put("h", (double) k.h);
+                    ko.put("kind", k.kind); ko.put("target", k.target); ko.put("page", k.page);
+                    ko.put("label", k.label == null ? "" : k.label);
+                    ks.put(ko);
+                }
+                po.put("links", ks);
+            }
             pages.put(po);
         }
         o.put("pages", pages);
         return o;
     }
 
+    private static JSONArray strokesJson(ArrayList<Stroke> strokes) throws JSONException {
+        JSONArray ss = new JSONArray();
+        for (Stroke s : strokes) {
+            JSONObject so = new JSONObject();
+            so.put("t", s.tool);
+            so.put("c", s.color);
+            so.put("s", s.size);
+            JSONArray pts = new JSONArray();
+            for (int i = 0; i < s.p.length; i++) {
+                float v = s.p[i];
+                int k = i % STRIDE;
+                double r = (k < 2) ? Math.round(v * 100.0) / 100.0 : Math.round(v * 1000.0) / 1000.0;
+                pts.put(r);
+            }
+            so.put("p", pts);
+            ss.put(so);
+        }
+        return ss;
+    }
+
+    private static void readStrokes(JSONArray ss, ArrayList<Stroke> out) throws JSONException {
+        if (ss == null) return;
+        for (int j = 0; j < ss.length(); j++) {
+            JSONObject so = ss.getJSONObject(j);
+            JSONArray pts = so.getJSONArray("p");
+            float[] p = new float[pts.length() - pts.length() % STRIDE];
+            for (int k = 0; k < p.length; k++) p[k] = (float) pts.getDouble(k);
+            if (p.length >= STRIDE) out.add(new Stroke(so.optInt("t"), so.optInt("c"), so.optInt("s", 1), p));
+        }
+    }
+
     static Notebook fromJson(JSONObject o) throws JSONException {
         Notebook n = new Notebook();
         n.id = o.getString("id");
         n.name = o.optString("name", "Caderno");
+        n.parent = o.optString("parent", "");
         n.created = o.optLong("created", System.currentTimeMillis());
         n.modified = o.optLong("modified", n.created);
         String au = o.optString("author", "");
@@ -179,18 +290,41 @@ final class Model {
                 JSONObject po = pages.getJSONObject(i);
                 Page pg = new Page();
                 pg.template = po.optString("template", "blank");
-                pg.text = po.optString("text", "");
                 String pid = po.optString("id", "");
                 if (!pid.isEmpty()) pg.id = pid;
-                JSONArray ss = po.optJSONArray("strokes");
-                if (ss != null) {
-                    for (int j = 0; j < ss.length(); j++) {
-                        JSONObject so = ss.getJSONObject(j);
-                        JSONArray pts = so.getJSONArray("p");
-                        float[] p = new float[pts.length() - pts.length() % STRIDE];
-                        for (int k = 0; k < p.length; k++) p[k] = (float) pts.getDouble(k);
-                        if (p.length >= STRIDE) pg.strokes.add(new Stroke(so.optInt("t"), so.optInt("c"), so.optInt("s", 1), p));
+                JSONObject rich = po.optJSONObject("rich");
+                if (rich != null) {
+                    pg.text.text = rich.optString("t", "");
+                    JSONArray sp = rich.optJSONArray("s");
+                    if (sp != null) for (int k = 0; k < sp.length(); k++) {
+                        JSONArray a = sp.getJSONArray(k);
+                        pg.text.spans.add(new Span(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3)));
                     }
+                } else {
+                    pg.text = fromMarked(po.optString("text", ""));      // versões antigas
+                }
+                JSONArray ls = po.optJSONArray("layers");
+                if (ls != null && ls.length() > 0) {
+                    pg.layers.clear();
+                    for (int k = 0; k < ls.length(); k++) {
+                        JSONObject lo = ls.getJSONObject(k);
+                        Layer l = new Layer(lo.optString("name", "Camada " + (k + 1)));
+                        l.visible = lo.optBoolean("visible", true);
+                        readStrokes(lo.optJSONArray("strokes"), l.strokes);
+                        pg.layers.add(l);
+                    }
+                } else {
+                    readStrokes(po.optJSONArray("strokes"), pg.layers.get(0).strokes);   // versões antigas
+                }
+                JSONArray ks = po.optJSONArray("links");
+                if (ks != null) for (int k = 0; k < ks.length(); k++) {
+                    JSONObject ko = ks.getJSONObject(k);
+                    Link l = new Link();
+                    l.x = (float) ko.optDouble("x", 0); l.y = (float) ko.optDouble("y", 0);
+                    l.w = (float) ko.optDouble("w", 100); l.h = (float) ko.optDouble("h", 60);
+                    l.kind = ko.optString("kind", "url"); l.target = ko.optString("target", "");
+                    l.page = ko.optInt("page", 0); l.label = ko.optString("label", "");
+                    pg.links.add(l);
                 }
                 n.pages.add(pg);
             }

@@ -2,6 +2,7 @@ package com.tiago.timarkable;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -56,13 +57,48 @@ final class RmWriter {
     /** id do 1º caractere do texto digitado (os seguintes são sequenciais); longe dos ids dos traços */
     static final long TEXT_BASE = 1_000_000L;
 
+    /** um "átomo" do texto: um caractere ou um código de formatação (1/2 negrito, 3/4 itálico) */
+    private static final class Atom {
+        final String ch; final int code;
+        Atom(String ch, int code) { this.ch = ch; this.code = code; }
+    }
+
     static byte[] page(Model.Page pg, String authorUuid) {
-        final List<Model.Stroke> strokes = pg.strokes;
-        final List<Model.Para> paras = Model.paras(pg.text);
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < paras.size(); i++) { if (i > 0) sb.append('\n'); sb.append(paras.get(i).text); }
-        final String text = sb.toString();
-        final int lines = paras.size();
+        final Model.RichText rt = pg.text;
+        final String text = rt.text == null ? "" : rt.text;
+        // parágrafos e átomos (caracteres + códigos de negrito/itálico, como o reMarkable grava)
+        final ArrayList<Integer> paraStyles = new ArrayList<>();
+        final ArrayList<Atom> atoms = new ArrayList<>();
+        final ArrayList<Integer> newlineAtom = new ArrayList<>();     // índice do átomo de cada "\n"
+        if (!text.isEmpty()) {
+            paraStyles.add(rt.paraStyleAt(0));
+            boolean bold = false, ital = false;
+            int i = 0;
+            while (i < text.length()) {
+                int cp = text.codePointAt(i);
+                int n = Character.charCount(cp);
+                if (cp == '\n') {
+                    if (bold) { atoms.add(new Atom(null, 2)); bold = false; }
+                    if (ital) { atoms.add(new Atom(null, 4)); ital = false; }
+                    newlineAtom.add(atoms.size());
+                    atoms.add(new Atom("\n", 0));
+                    paraStyles.add(rt.paraStyleAt(i + 1));
+                } else {
+                    boolean b = has(rt, Model.S_BOLD, i), it = has(rt, Model.S_ITALIC, i);
+                    if (b != bold) { atoms.add(new Atom(null, b ? 1 : 2)); bold = b; }
+                    if (it != ital) { atoms.add(new Atom(null, it ? 3 : 4)); ital = it; }
+                    atoms.add(new Atom(new String(Character.toChars(cp)), 0));
+                }
+                i += n;
+            }
+            if (bold) atoms.add(new Atom(null, 2));
+            if (ital) atoms.add(new Atom(null, 4));
+        }
+        final int lines = paraStyles.size();
+        final int chars = text.codePointCount(0, text.length());
+        final List<Model.Layer> layers = pg.layers;
+        final int nl = Math.max(1, layers.size());
+
         Buf out = new Buf();
         out.bytes(HEADER);
 
@@ -85,7 +121,7 @@ final class RmWriter {
         block(out, 0x0A, 0, 1, b -> {
             int4(b, 1, 1);
             int4(b, 2, 0);
-            int4(b, 3, lines > 0 ? text.length() + 1 : 0);
+            int4(b, 3, lines > 0 ? chars + 1 : 0);
             int4(b, 4, lines);
             int4(b, 5, 0);
         });
@@ -95,87 +131,127 @@ final class RmWriter {
             sub(b, 2, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
             sub(b, 3, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
         });
-        // 5. árvore: a camada (0,11) pendurada na raiz (0,1)
-        block(out, 0x01, 1, 1, b -> {
-            id(b, 1, 0, 11);
-            id(b, 2, 0, 0);
-            bool(b, 3, true);
-            sub(b, 4, s -> id(s, 1, 0, 1));
-        });
+        // 5. árvore: cada camada pendurada na raiz (0,1)
+        for (int L = 0; L < nl; L++) {
+            final int part = layerPart(L); final long node = layerNode(L);
+            block(out, 0x01, 1, 1, b -> {
+                id(b, 1, part, node);
+                id(b, 2, 0, 0);
+                bool(b, 3, true);
+                sub(b, 4, s -> id(s, 1, 0, 1));
+            });
+        }
         // 5b. texto digitado (um bloco de texto por página, como no reMarkable)
-        if (lines > 0) block(out, 0x07, 1, 1, b -> rootText(b, text, paras));
+        if (lines > 0) block(out, 0x07, 1, 1, b -> rootText(b, atoms, paraStyles, newlineAtom));
         // 6. nó raiz
         block(out, 0x02, 1, 2, b -> {
             id(b, 1, 0, 1);
             lwwString(b, 2, 0, 0, "");
             sub(b, 3, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
         });
-        // 7. nó da camada "Layer 1"
-        block(out, 0x02, 1, 2, b -> {
-            id(b, 1, 0, 11);
-            lwwString(b, 2, 0, 12, "Layer 1");
-            sub(b, 3, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
-        });
-        // 8. a camada como item da raiz
-        block(out, 0x04, 1, 1, b -> {
-            id(b, 1, 0, 1);
-            id(b, 2, 0, 13);
-            id(b, 3, 0, 0);
-            id(b, 4, 0, 0);
-            int4(b, 5, 0);
-            sub(b, 6, s -> { s.u8(2); id(s, 2, 0, 11); });
-        });
-        // 9. um item de linha por traço, encadeados (cada um "à direita" do anterior)
-        for (int k = 0; k < strokes.size(); k++) {
-            final Model.Stroke st = strokes.get(k);
-            final int itemId = 14 + k;
-            final int leftId = k == 0 ? 0 : 13 + k;
-            final int leftPart = k == 0 ? 0 : 1;
-            block(out, 0x05, 2, 2, b -> {
-                id(b, 1, 0, 11);
-                id(b, 2, 1, itemId);
-                id(b, 3, leftPart, leftId);
+        // 7. um nó por camada (nome e se está visível)
+        for (int L = 0; L < nl; L++) {
+            final int part = layerPart(L); final long node = layerNode(L);
+            final String name = L < layers.size() ? layers.get(L).name : "Layer 1";
+            final boolean vis = L >= layers.size() || layers.get(L).visible;
+            block(out, 0x02, 1, 2, b -> {
+                id(b, 1, part, node);
+                lwwString(b, 2, part, node + 1, name == null || name.isEmpty() ? "Layer" : name);
+                sub(b, 3, s -> { id(s, 1, 0, 0); bool(s, 2, vis); });
+            });
+        }
+        // 8. cada camada como item da raiz, em ordem (de baixo para cima)
+        for (int L = 0; L < nl; L++) {
+            final int part = layerPart(L); final long node = layerNode(L);
+            final int lpart = L == 0 ? 0 : layerPart(L - 1);
+            final long left = L == 0 ? 0 : layerNode(L - 1) + 2;
+            block(out, 0x04, 1, 1, b -> {
+                id(b, 1, 0, 1);
+                id(b, 2, part, node + 2);
+                id(b, 3, lpart, left);
                 id(b, 4, 0, 0);
                 int4(b, 5, 0);
-                sub(b, 6, s -> {
-                    s.u8(3);
-                    line(s, st);
-                });
+                sub(b, 6, s -> { s.u8(2); id(s, 2, part, node); });
             });
+        }
+        // 9. um item de linha por traço; em cada camada, encadeados (cada um "à direita" do anterior)
+        long next = 14;
+        for (int L = 0; L < layers.size(); L++) {
+            final int part = layerPart(L); final long node = layerNode(L);
+            long prev = -1;
+            for (final Model.Stroke st : layers.get(L).strokes) {
+                final long itemId = next++;
+                final long leftId = prev < 0 ? 0 : prev;
+                final int leftPart = prev < 0 ? 0 : 1;
+                block(out, 0x05, 2, 2, b -> {
+                    id(b, 1, part, node);
+                    id(b, 2, 1, itemId);
+                    id(b, 3, leftPart, leftId);
+                    id(b, 4, 0, 0);
+                    int4(b, 5, 0);
+                    sub(b, 6, s -> {
+                        s.u8(3);
+                        line(s, st);
+                    });
+                });
+                prev = itemId;
+            }
         }
         return out.toByteArray();
     }
 
-    private static void rootText(Buf b, String text, List<Model.Para> paras) {
+    /** ids das camadas: a 1ª é a (0,11) de sempre; as outras ficam em (2, 100 + 10k) */
+    static int layerPart(int L) { return L == 0 ? 0 : 2; }
+    static long layerNode(int L) { return L == 0 ? 11 : 100 + 10L * L; }
+
+    private static boolean has(Model.RichText rt, int type, int pos) {
+        for (Model.Span s : rt.spans) if (s.type == type && s.start <= pos && pos < s.end) return true;
+        return false;
+    }
+
+    private static void rootText(Buf b, List<Atom> atoms, List<Integer> paraStyles, List<Integer> newlineAtom) {
         id(b, 1, 0, 0);
         sub(b, 2, s -> {
-            // o texto inteiro como um item só: o caractere k tem o id (1, TEXT_BASE + k)
+            // itens: trechos de caracteres seguidos viram um item; cada código de formatação é um item.
+            // O átomo k tem o id (1, TEXT_BASE + k); cada item fica "à direita" do anterior.
+            final ArrayList<int[]> items = new ArrayList<>();          // {início, fim} em átomos
+            int k = 0;
+            while (k < atoms.size()) {
+                int e = k + 1;
+                if (atoms.get(k).ch != null) while (e < atoms.size() && atoms.get(e).ch != null) e++;
+                items.add(new int[]{k, e});
+                k = e;
+            }
             sub(s, 1, s1 -> sub(s1, 1, s2 -> {
-                s2.varuint(1);
-                sub(s2, 0, it -> {
-                    id(it, 2, 1, TEXT_BASE);
-                    id(it, 3, 0, 0);
-                    id(it, 4, 0, 0);
-                    int4(it, 5, 0);
-                    sub(it, 6, st -> {
-                        byte[] bs = text.getBytes(StandardCharsets.UTF_8);
-                        st.varuint(bs.length);
-                        st.u8(1);
-                        st.bytes(bs);
+                s2.varuint(items.size());
+                for (int[] it : items) {
+                    sub(s2, 0, o -> {
+                        id(o, 2, 1, TEXT_BASE + it[0]);
+                        if (it[0] == 0) id(o, 3, 0, 0); else id(o, 3, 1, TEXT_BASE + it[0] - 1);
+                        id(o, 4, 0, 0);
+                        int4(o, 5, 0);
+                        Atom a0 = atoms.get(it[0]);
+                        if (a0.ch == null) {
+                            // código de formatação: texto vazio + o código
+                            sub(o, 6, st -> { st.varuint(0); st.u8(1); int4(st, 2, a0.code); });
+                        } else {
+                            StringBuilder sb = new StringBuilder();
+                            for (int j = it[0]; j < it[1]; j++) sb.append(atoms.get(j).ch);
+                            byte[] bs = sb.toString().getBytes(StandardCharsets.UTF_8);
+                            sub(o, 6, st -> { st.varuint(bs.length); st.u8(1); st.bytes(bs); });
+                        }
                     });
-                });
+                }
             }));
             // estilo de cada parágrafo: o 1º fica no id (0,0); os outros no id da quebra de linha que os precede
             sub(s, 2, s1 -> sub(s1, 1, s2 -> {
-                s2.varuint(paras.size());
-                int pos = 0;
-                for (int i = 0; i < paras.size(); i++) {
+                s2.varuint(paraStyles.size());
+                for (int i = 0; i < paraStyles.size(); i++) {
                     if (i == 0) { s2.u8(0); s2.varuint(0); }
-                    else { s2.u8(1); s2.varuint(TEXT_BASE + pos - 1); }
+                    else { s2.u8(1); s2.varuint(TEXT_BASE + newlineAtom.get(i - 1)); }
                     id(s2, 1, 1, 1);
-                    final int style = paras.get(i).style;
+                    final int style = paraStyles.get(i);
                     sub(s2, 2, f -> { f.u8(17); f.u8(style); });
-                    pos += paras.get(i).text.length() + 1;
                 }
             }));
         });
@@ -285,10 +361,22 @@ final class RmWriter {
                 + "    \"lastModified\": " + q(Long.toString(n.modified)) + ",\n"
                 + "    \"lastOpened\": " + q(Long.toString(n.modified)) + ",\n"
                 + "    \"lastOpenedPage\": 0,\n"
-                + "    \"parent\": \"\",\n"
+                + "    \"parent\": " + q(n.parent == null ? "" : n.parent) + ",\n"
                 + "    \"pinned\": false,\n"
                 + "    \"type\": \"DocumentType\",\n"
                 + "    \"visibleName\": " + q(n.name) + "\n"
+                + "}\n";
+    }
+
+    /** pasta do app como pasta do reMarkable (CollectionType) */
+    static String folderMetadataJson(String name, String parent, long modified) {
+        return "{\n"
+                + "    \"createdTime\": " + q(Long.toString(modified)) + ",\n"
+                + "    \"lastModified\": " + q(Long.toString(modified)) + ",\n"
+                + "    \"parent\": " + q(parent == null ? "" : parent) + ",\n"
+                + "    \"pinned\": false,\n"
+                + "    \"type\": \"CollectionType\",\n"
+                + "    \"visibleName\": " + q(name) + "\n"
                 + "}\n";
     }
 
