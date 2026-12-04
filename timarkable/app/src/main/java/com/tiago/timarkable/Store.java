@@ -77,7 +77,7 @@ final class Store {
         m.put("pages", n.pages.size());
         m.put("parent", n.parent == null ? "" : n.parent);
         write(new File(d, "meta.json"), m.toString());
-        saveThumb(new File(d, "capa.png"), n.pages.get(0));
+        saveThumb(c, new File(d, "capa.png"), n.pages.get(0));
     }
 
     static void rename(Context c, String id, String name) throws Exception {
@@ -148,7 +148,7 @@ final class Store {
         f.delete();
     }
 
-    private static void saveThumb(File f, Model.Page page) {
+    private static void saveThumb(Context c, File f, Model.Page page) {
         try {
             int w = 312, h = (int) (w * Model.PAGE_H / Model.PAGE_W);
             Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -157,6 +157,8 @@ final class Store {
             cv.scale(s, s);
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             Templates.draw(cv, page.template, paint);
+            Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
+            for (Model.Layer l : page.layers) if (l.visible) for (Model.Image im : l.images) Figures.draw(cv, c, im, bp);
             TextLayer.draw(cv, page, new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG));
             Path path = new Path();
             for (Model.Stroke st : page.visibleStrokes()) Pens.draw(cv, st, paint, path);

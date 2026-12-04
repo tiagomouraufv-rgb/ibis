@@ -131,6 +131,23 @@ final class RmWriter {
             sub(b, 2, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
             sub(b, 3, s -> { id(s, 1, 0, 0); bool(s, 2, true); });
         });
+        // 4b. registro das figuras da página (id → arquivo PNG na pasta da página), como no reMarkable 3.28+
+        final java.util.LinkedHashMap<String, String> refs = new java.util.LinkedHashMap<>();
+        for (Model.Layer l : layers) for (Model.Image im : l.images) if (!refs.containsKey(im.ref)) refs.put(im.ref, im.file);
+        if (!refs.isEmpty()) {
+            block(out, 0x0E, 3, 3, b -> sub(b, 1, s -> {
+                s.varuint(refs.size());
+                long ts = IMG_BASE;
+                for (java.util.Map.Entry<String, String> en : refs.entrySet()) {
+                    final long t = ts++;
+                    sub(s, 0, e -> {
+                        e.bytes(hex16(en.getKey()));
+                        lwwString(e, 1, 1, t, en.getValue());
+                        sub(e, 2, l -> { id(l, 1, 0, 0); sub(l, 2, v -> bool(v, 1, false)); });
+                    });
+                }
+            }));
+        }
         // 5. árvore: cada camada pendurada na raiz (0,1)
         for (int L = 0; L < nl; L++) {
             final int part = layerPart(L); final long node = layerNode(L);
@@ -174,11 +191,44 @@ final class RmWriter {
                 sub(b, 6, s -> { s.u8(2); id(s, 2, part, node); });
             });
         }
-        // 9. um item de linha por traço; em cada camada, encadeados (cada um "à direita" do anterior)
+        // 9. em cada camada: primeiro as figuras, depois um item de linha por traço,
+        //    encadeados (cada um "à direita" do anterior)
         long next = 14;
+        long nextImg = IMG_BASE + 10_000;
         for (int L = 0; L < layers.size(); L++) {
             final int part = layerPart(L); final long node = layerNode(L);
             long prev = -1;
+            for (final Model.Image im : layers.get(L).images) {
+                final long itemId = next++;
+                final long leftId = prev < 0 ? 0 : prev;
+                final int leftPart = prev < 0 ? 0 : 1;
+                final long tsRef = nextImg++, tsGeo = nextImg++;
+                block(out, 0x0F, 2, 2, b -> {
+                    id(b, 1, part, node);
+                    id(b, 2, 1, itemId);
+                    id(b, 3, leftPart, leftId);
+                    id(b, 4, 0, 0);
+                    int4(b, 5, 0);
+                    sub(b, 6, s -> {
+                        s.u8(7);
+                        sub(s, 1, a -> { id(a, 1, 1, tsRef); sub(a, 2, u -> u.bytes(hex16(im.ref))); });
+                        id(s, 2, 1, tsGeo);
+                        sub(s, 3, v -> {
+                            v.varuint(16);
+                            float[] uv = {0, 0, 1, 0, 1, 1, 0, 1};
+                            for (int k = 0; k < 4; k++) {
+                                v.f32(im.q[k * 2] - Model.PAGE_W / 2f);
+                                v.f32(im.q[k * 2 + 1]);
+                                v.f32(uv[k * 2]);
+                                v.f32(uv[k * 2 + 1]);
+                            }
+                        });
+                        sub(s, 4, ix -> { ix.varuint(6); for (int k : new int[]{0, 1, 2, 2, 3, 0}) ix.u32(k); });
+                        id(s, 5, 1, itemId);
+                    });
+                });
+                prev = itemId;
+            }
             for (final Model.Stroke st : layers.get(L).strokes) {
                 final long itemId = next++;
                 final long leftId = prev < 0 ? 0 : prev;
@@ -198,6 +248,21 @@ final class RmWriter {
             }
         }
         return out.toByteArray();
+    }
+
+    /** ids dos registros e das marcas de tempo das figuras (longe dos traços e do texto) */
+    static final long IMG_BASE = 2_000_000L;
+
+    static byte[] hex16(String h) {
+        byte[] b = new byte[16];
+        for (int i = 0; i < 16 && i * 2 + 1 < h.length(); i++) b[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+        return b;
+    }
+
+    static String toHex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02x", x & 0xFF));
+        return sb.toString();
     }
 
     /** ids das camadas: a 1ª é a (0,11) de sempre; as outras ficam em (2, 100 + 10k) */

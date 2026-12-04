@@ -60,6 +60,7 @@ import java.util.concurrent.Executors;
 public class EditorActivity extends Activity implements PageView.Listener {
 
     private static final int REQ_FILE = 41;
+    private static final int REQ_IMAGE = 42;
     private static final int[] TEXT_SIZES = {20, 26, 34, 42, 52, 64, 80};
 
     private Model.Notebook nb;
@@ -70,7 +71,7 @@ public class EditorActivity extends Activity implements PageView.Listener {
     private View barLine, barScroll;
     private HorizontalScrollView selBar, fmtBar;
     private TextView btnPen, btnEraser, btnLasso, btnText, btnLayers, btnLink, btnUndo, btnRedo, pageLabel, btnShow;
-    private TextView fBold, fItal, fUnder, fSize;
+    private TextView fBold, fItal, fUnder, fSize, selFormula;
     private final TextView[] fPara = new TextView[6];
     private SharedPreferences prefs;
     private Dialog sheet;
@@ -240,6 +241,7 @@ public class EditorActivity extends Activity implements PageView.Listener {
         });
         btnLink.setTextSize(kind == 0 ? 18 : 20);
         l.addView(btnLink, sq());
+        l.addView(button("🖼", v -> showInsertMenu()), sq());
         btnUndo = button("↶", v -> { if (textMode) textUndo(false); else pv.undo(); });
         l.addView(btnUndo, sq());
         btnRedo = button("↷", v -> { if (textMode) textUndo(true); else pv.redo(); });
@@ -330,6 +332,11 @@ public class EditorActivity extends Activity implements PageView.Listener {
         l.addView(chipBtn("Cor", v -> showSelectionColorMenu()), chipLp());
         l.addView(chipBtn("Espessura", v -> showSelectionSizeMenu()), chipLp());
         l.addView(chipBtn("Mover p/ camada", v -> showMoveToLayer()), chipLp());
+        selFormula = chipBtn("Editar fórmula", v -> {
+            Model.Image im = pv.selectedImage();
+            if (im != null && im.latex != null) showFormulaEditor(im);
+        });
+        l.addView(selFormula, chipLp());
         l.addView(chipBtn("✕", v -> pv.clearSelection()), chipLp());
         hs.addView(l);
         hs.setElevation(dp(6));
@@ -358,6 +365,10 @@ public class EditorActivity extends Activity implements PageView.Listener {
     @Override
     public void onSelectionChanged(boolean has) {
         if (selBar != null) selBar.setVisibility(has ? View.VISIBLE : View.GONE);
+        if (selFormula != null) {
+            Model.Image im = has ? pv.selectedImage() : null;
+            selFormula.setVisibility(im != null && im.latex != null ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void showSelectionColorMenu() {
@@ -586,7 +597,7 @@ public class EditorActivity extends Activity implements PageView.Listener {
                 showLayersMenu();
             });
             r.addView(eye, chipLp());
-            TextView name = chip(L.name + "  (" + L.strokes.size() + ")", k == pv.layer);
+            TextView name = chip(L.name + "  (" + L.strokes.size() + (L.images.isEmpty() ? "" : " + " + L.images.size() + " fig.") + ")", k == pv.layer);
             name.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             name.setOnClickListener(v -> {
                 if (!L.visible) { L.visible = true; edited(); }
@@ -640,10 +651,12 @@ public class EditorActivity extends Activity implements PageView.Listener {
                         Model.Layer c = new Model.Layer(L.name + " (cópia)");
                         c.visible = L.visible;
                         c.strokes.addAll(L.strokes);
+                        for (Model.Image im : L.images) c.images.add(im.copy());
                         pg.layers.add(k + 1, c);
                     } else if (w == 4) {
                         if (k == 0) { toast("Não há camada embaixo desta"); showLayersMenu(); return; }
                         pg.layers.get(k - 1).strokes.addAll(L.strokes);
+                        pg.layers.get(k - 1).images.addAll(L.images);
                         pg.layers.remove(k);
                         if (pv.layer >= k) pv.layer = Math.max(0, pv.layer - 1);
                     } else {
@@ -1015,6 +1028,172 @@ public class EditorActivity extends Activity implements PageView.Listener {
         return super.dispatchKeyEvent(ev);
     }
 
+    // ---------- figuras e fórmulas ----------
+
+    private void showInsertMenu() {
+        if (textMode) setTool(PageView.PEN);
+        LinearLayout box = panel();
+        box.addView(title("Inserir"));
+        box.addView(hint("A figura entra na camada marcada e vai ao reMarkable como imagem (dá para mover lá também)."));
+        box.addView(chipGrid(new String[]{"Figura do celular", "Fórmula (LaTeX)"}, -1, k -> {
+            closeSheet();
+            if (k == 0) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                try { startActivityForResult(i, REQ_IMAGE); } catch (Exception e) { toast("Não consegui abrir o seletor de figuras"); }
+            } else {
+                showFormulaEditor(null);
+            }
+        }));
+        showSheet(box);
+    }
+
+    private void insertPicture(Uri u) {
+        toast("Preparando a figura…");
+        io.execute(() -> {
+            try {
+                android.graphics.Bitmap b = Figures.decode(getApplicationContext(), u);
+                String name = Figures.save(getApplicationContext(), b);
+                int w = b.getWidth(), h = b.getHeight();
+                ui.post(() -> placeImage(Figures.place(name, w, h, 1f, pv.visibleCenter()[0], pv.visibleCenter()[1])));
+            } catch (Exception e) {
+                ui.post(() -> toast("Não consegui abrir a figura: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void placeImage(Model.Image im) {
+        setTool(PageView.LASSO);
+        pv.addImage(im);
+        updateButtons();
+        toast("Arraste para mover; a bolinha do canto muda o tamanho; a de cima gira");
+    }
+
+    /** editor de fórmula: texto com $...$, $$...$$, \( \), \[ \]; mostra a prévia enquanto se digita */
+    private void showFormulaEditor(final Model.Image editing) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView help = hint("Como no LaTeX: texto com $x^2$ no meio; $$...$$ ou \\[...\\] para a fórmula destacada; "
+                + "\\(...\\) também vale. Sem nenhum $, tudo vira uma fórmula só.");
+        box.addView(help);
+        final EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        in.setTypeface(Typeface.MONOSPACE);
+        in.setMinLines(3);
+        in.setGravity(Gravity.TOP | Gravity.START);
+        in.setText(editing != null && editing.latex != null ? editing.latex : "A área é $A = \\pi r^2$\n$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$");
+        box.addView(in, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int[] color = {editing != null ? editing.latexColor : 0xFF000000};
+        final int[] colors = {0xFF000000, Pens.COLORS[3], Pens.COLORS[4], Pens.COLORS[5]};
+        LinearLayout cr = new LinearLayout(this);
+        cr.setOrientation(LinearLayout.HORIZONTAL);
+        cr.setPadding(0, dp(6), 0, dp(6));
+        final TextView[] cs = new TextView[colors.length];
+        final ImageView prev = new ImageView(this);
+        final TextView err = new TextView(this);
+        err.setTextColor(0xFFB00020);
+        final Runnable[] update = new Runnable[1];
+        for (int i = 0; i < colors.length; i++) {
+            final int k = i;
+            cs[i] = new TextView(this);
+            cs[i].setBackground(round(colors[i], colors[i] == color[0] ? 0xFF000000 : 0xFFBBBBBB));
+            cs[i].setText(colors[i] == color[0] ? "✓" : "");
+            cs[i].setTextColor(Color.WHITE);
+            cs[i].setGravity(Gravity.CENTER);
+            cs[i].setOnClickListener(v -> {
+                color[0] = colors[k];
+                for (int j = 0; j < colors.length; j++) {
+                    cs[j].setBackground(round(colors[j], j == k ? 0xFF000000 : 0xFFBBBBBB));
+                    cs[j].setText(j == k ? "✓" : "");
+                }
+                update[0].run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            lp.setMargins(0, 0, dp(8), 0);
+            cr.addView(cs[i], lp);
+        }
+        box.addView(cr);
+        prev.setAdjustViewBounds(true);
+        prev.setScaleType(ImageView.ScaleType.FIT_START);
+        prev.setMaxHeight(dp(220));
+        GradientDrawable pb = new GradientDrawable();
+        pb.setColor(Color.WHITE);
+        pb.setStroke(dp(1), 0xFFCCCCCC);
+        prev.setBackground(pb);
+        prev.setPadding(dp(6), dp(6), dp(6), dp(6));
+        box.addView(prev, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(err);
+        final android.graphics.Bitmap[] last = new android.graphics.Bitmap[1];
+        final Runnable render = () -> {
+            try {
+                android.graphics.Bitmap b = Latex.render(this, in.getText().toString(), color[0]);
+                last[0] = b;
+                prev.setImageBitmap(b);
+                err.setText("");
+            } catch (Throwable e) {
+                last[0] = null;
+                err.setText(e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+        };
+        update[0] = () -> { ui.removeCallbacks(render); ui.postDelayed(render, 350); };
+        in.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { update[0].run(); }
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(editing == null ? "Fórmula (LaTeX)" : "Editar fórmula")
+                .setView(sv)
+                .setPositiveButton(editing == null ? "Inserir" : "Salvar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            ui.removeCallbacks(render);
+            render.run();
+            if (last[0] == null) return;                 // erro: fica aberto e mostra o motivo
+            String src = in.getText().toString();
+            try {
+                android.graphics.Bitmap b = last[0];
+                String name = Figures.save(this, b);
+                if (editing == null) {
+                    float[] c = pv.visibleCenter();
+                    Model.Image im = Figures.place(name, b.getWidth(), b.getHeight(), Latex.PAGE_SCALE, c[0], c[1]);
+                    im.latex = src;
+                    im.latexColor = color[0];
+                    d.dismiss();
+                    placeImage(im);
+                } else {
+                    // mesma posição e giro; o tamanho acompanha o novo desenho
+                    Model.Image now = editing.copy();
+                    now.ref = Model.Image.newRef();
+                    now.file = name;
+                    now.latex = src;
+                    now.latexColor = color[0];
+                    android.graphics.Bitmap ob = Figures.get(this, editing.file);
+                    if (ob != null) {
+                        float sx = (float) b.getWidth() / ob.getWidth(), sy = (float) b.getHeight() / ob.getHeight();
+                        float[] q = editing.q;
+                        float ux = q[2] - q[0], uy = q[3] - q[1], vx = q[6] - q[0], vy = q[7] - q[1];
+                        now.q[2] = q[0] + ux * sx; now.q[3] = q[1] + uy * sx;
+                        now.q[6] = q[0] + vx * sy; now.q[7] = q[1] + vy * sy;
+                        now.q[4] = q[0] + ux * sx + vx * sy; now.q[5] = q[1] + uy * sx + vy * sy;
+                    }
+                    d.dismiss();
+                    pv.replaceImage(editing, now);
+                }
+            } catch (Exception e) {
+                err.setText("Não consegui gravar: " + e.getMessage());
+            }
+        }));
+        if (d.getWindow() != null) d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        d.show();
+        render.run();
+    }
+
     // ---------- links ----------
 
     @Override
@@ -1070,6 +1249,10 @@ public class EditorActivity extends Activity implements PageView.Listener {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_IMAGE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) insertPicture(data.getData());
+            return;
+        }
         if (req != REQ_FILE || pendingLink == null) return;
         float[] r = pendingLink;
         pendingLink = null;
@@ -1303,6 +1486,8 @@ public class EditorActivity extends Activity implements PageView.Listener {
             c.scale(s, s);
             Model.Page pg = nb.pages.get(i);
             Templates.draw(c, pg.template, paint);
+            Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
+            for (Model.Layer ly : pg.layers) if (ly.visible) for (Model.Image im : ly.images) Figures.draw(c, this, im, bp);
             TextLayer.draw(c, pg, tp);
             for (Model.Stroke st : pg.visibleStrokes()) Pens.draw(c, st, paint, path);
             LinearLayout cell = new LinearLayout(this);

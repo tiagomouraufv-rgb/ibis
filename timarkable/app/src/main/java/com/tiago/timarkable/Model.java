@@ -45,7 +45,53 @@ final class Model {
         String name;
         boolean visible = true;
         final ArrayList<Stroke> strokes = new ArrayList<>();
+        /** figuras e fórmulas (ficam por baixo dos traços da camada) */
+        final ArrayList<Image> images = new ArrayList<>();
         Layer(String name) { this.name = name; }
+    }
+
+    /**
+     * Figura na página (igual às imagens do reMarkable 3.28+): um PNG e os 4 cantos na página
+     * (sup-esq, sup-dir, inf-dir, inf-esq), o que permite mover, mudar o tamanho e girar.
+     * Fórmulas LaTeX também são figuras; guardam o texto de origem para editar depois.
+     */
+    static final class Image {
+        /** id da figura no registro da página do reMarkable (16 bytes em hexadecimal) */
+        String ref;
+        /** nome do arquivo PNG (na pasta de figuras do app; no reMarkable, na pasta da página) */
+        String file;
+        final float[] q = new float[8];
+        String latex;
+        int latexColor = 0xFF000000;
+
+        Image copy() {
+            Image c = new Image();
+            c.ref = ref; c.file = file; c.latex = latex; c.latexColor = latexColor;
+            System.arraycopy(q, 0, c.q, 0, 8);
+            return c;
+        }
+
+        void bounds(float[] out) {
+            float a = Float.MAX_VALUE, b = Float.MAX_VALUE, c = -Float.MAX_VALUE, d = -Float.MAX_VALUE;
+            for (int i = 0; i < 4; i++) {
+                a = Math.min(a, q[i * 2]); c = Math.max(c, q[i * 2]);
+                b = Math.min(b, q[i * 2 + 1]); d = Math.max(d, q[i * 2 + 1]);
+            }
+            out[0] = a; out[1] = b; out[2] = c; out[3] = d;
+        }
+
+        float cx() { return (q[0] + q[2] + q[4] + q[6]) / 4f; }
+        float cy() { return (q[1] + q[3] + q[5] + q[7]) / 4f; }
+
+        /** retângulo reto em (x, y) com largura w e altura h */
+        void setRect(float x, float y, float w, float h) {
+            q[0] = x; q[1] = y; q[2] = x + w; q[3] = y; q[4] = x + w; q[5] = y + h; q[6] = x; q[7] = y + h;
+        }
+
+        static String newRef() {
+            java.util.UUID u = java.util.UUID.randomUUID();
+            return String.format("%016x%016x", u.getMostSignificantBits(), u.getLeastSignificantBits());
+        }
     }
 
     // ---------- texto digitado (texto + trechos com estilo) ----------
@@ -108,7 +154,7 @@ final class Model {
         }
 
         boolean isEmpty() {
-            for (Layer l : layers) if (!l.strokes.isEmpty()) return false;
+            for (Layer l : layers) if (!l.strokes.isEmpty() || !l.images.isEmpty()) return false;
             return text.isEmpty();
         }
 
@@ -121,6 +167,7 @@ final class Model {
                 Layer c = new Layer(l.name);
                 c.visible = l.visible;
                 c.strokes.addAll(l.strokes);
+                for (Image im : l.images) c.images.add(im.copy());
                 p.layers.add(c);
             }
             for (Link k : links) p.links.add(copyLink(k));
@@ -224,6 +271,20 @@ final class Model {
                 lo.put("name", l.name);
                 lo.put("visible", l.visible);
                 lo.put("strokes", strokesJson(l.strokes));
+                if (!l.images.isEmpty()) {
+                    JSONArray ia = new JSONArray();
+                    for (Image im : l.images) {
+                        JSONObject io = new JSONObject();
+                        io.put("ref", im.ref);
+                        io.put("file", im.file);
+                        JSONArray qa = new JSONArray();
+                        for (float v : im.q) qa.put((double) v);
+                        io.put("q", qa);
+                        if (im.latex != null) { io.put("latex", im.latex); io.put("cor", im.latexColor); }
+                        ia.put(io);
+                    }
+                    lo.put("images", ia);
+                }
                 ls.put(lo);
             }
             po.put("layers", ls);
@@ -311,6 +372,17 @@ final class Model {
                         Layer l = new Layer(lo.optString("name", "Camada " + (k + 1)));
                         l.visible = lo.optBoolean("visible", true);
                         readStrokes(lo.optJSONArray("strokes"), l.strokes);
+                        JSONArray ia = lo.optJSONArray("images");
+                        if (ia != null) for (int m = 0; m < ia.length(); m++) {
+                            JSONObject io = ia.getJSONObject(m);
+                            Image im = new Image();
+                            im.ref = io.optString("ref", Image.newRef());
+                            im.file = io.optString("file", "");
+                            JSONArray qa = io.optJSONArray("q");
+                            if (qa != null) for (int z = 0; z < 8 && z < qa.length(); z++) im.q[z] = (float) qa.getDouble(z);
+                            String lx = io.optString("latex", ""); if (!lx.isEmpty()) { im.latex = lx; im.latexColor = io.optInt("cor", 0xFF000000); }
+                            if (!im.file.isEmpty()) l.images.add(im);
+                        }
                         pg.layers.add(l);
                     }
                 } else {

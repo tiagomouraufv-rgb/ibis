@@ -34,6 +34,8 @@ exportar() {
     rm -rf "$VOLTA/$id"
     mkdir -p "$VOLTA/$id"
     cp "$X/$id"/*.rm "$VOLTA/$id/" 2>/dev/null
+    # figuras (reMarkable 3.28+): ficam numa subpasta por página
+    for d in "$X/$id"/*/; do [ -d "$d" ] && cp -r "${d%/}" "$VOLTA/$id/"; done
     cp "$X/$id.content" "$X/$id.metadata" "$VOLTA/"
     printf '{"modified": %s, "origem": "remarkable"}\n' "$lm" > "$VOLTA/$id.timarkable"
     echo "$lm" > "$BASE/enviado/$id"
@@ -82,6 +84,7 @@ importar() {
     rm -rf "$X/$id" "$X/$id.thumbnails" "$X/$id.pagedata" "$X/$id.highlights" "$X/$id.textconversion"
     mkdir -p "$X/$id"
     cp "$SRC/$id"/*.rm "$X/$id/" 2>/dev/null
+    for d in "$SRC/$id"/*/; do [ -d "$d" ] && cp -r "${d%/}" "$X/$id/"; done
     cp "$SRC/$id.content" "$SRC/$id.metadata" "$X/"
     mod_of "$SRC/$id.timarkable" > "$BASE/estado/$id"
     # o que acabou de chegar do celular não volta para ele

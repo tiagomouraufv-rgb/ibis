@@ -64,7 +64,7 @@ final class Importer {
                     sp.edit().putLong("rm_" + id, rmMod).apply();
                     continue;
                 }
-                Model.Notebook in = build(dir, id, rmMod);
+                Model.Notebook in = build(c, dir, id, rmMod);
                 File localJson = new File(Store.dir(c, id), "caderno.json");
                 if (localJson.exists()) {
                     Model.Notebook loc = Store.load(c, id);
@@ -110,7 +110,7 @@ final class Importer {
     }
 
     /** monta o caderno a partir dos arquivos do reMarkable */
-    static Model.Notebook build(File dir, String id, long rmMod) throws Exception {
+    static Model.Notebook build(Context c, File dir, String id, long rmMod) throws Exception {
         JSONObject meta = new JSONObject(Store.read(new File(dir, id + ".metadata")));
         JSONObject content = new JSONObject(Store.read(new File(dir, id + ".content")));
         Model.Notebook n = new Model.Notebook();
@@ -150,6 +150,17 @@ final class Importer {
             File f = new File(pdir, r.id + ".rm");
             if (f.exists()) {
                 RmReader.Result res = RmReader.read(readBytes(f));
+                // figuras: o PNG fica em <caderno>/<página>/; vai para a pasta de figuras do app
+                for (Model.Layer l : res.layers) {
+                    for (int k = l.images.size() - 1; k >= 0; k--) {
+                        Model.Image im = l.images.get(k);
+                        File src = new File(new File(pdir, r.id), im.file), dst = Figures.file(c, im.file);
+                        try {
+                            if (!dst.exists() && src.exists()) Figures.copy(src, dst);
+                        } catch (Exception ignored) { }
+                        if (!dst.exists()) l.images.remove(k);
+                    }
+                }
                 if (!res.layers.isEmpty()) { pg.layers.clear(); pg.layers.addAll(res.layers); }
                 pg.text = res.text;
             }

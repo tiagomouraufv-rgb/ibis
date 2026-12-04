@@ -84,11 +84,30 @@ final class Exporter {
         for (Model.Page pg : n.pages) {
             String name = pg.id + ".rm";
             keep.add(name);
+            // figuras da página: PNGs numa subpasta com o id da página (como o reMarkable 3.28+)
+            HashSet<String> files = new HashSet<>();
+            for (Model.Layer l : pg.layers) for (Model.Image im : l.images) files.add(im.file);
+            File pd = new File(pages, pg.id);
+            if (!files.isEmpty()) {
+                keep.add(pg.id);
+                if (!pd.exists() && !pd.mkdirs()) throw new Exception("não consegui criar a pasta " + pd);
+                for (String fn : files) {
+                    File src = Figures.file(c, fn), dst = new File(pd, fn);
+                    if (src.exists() && (!dst.exists() || dst.length() != src.length())) Figures.copy(src, dst);
+                }
+            }
+            File[] olds = pd.listFiles();
+            if (olds != null) for (File f : olds) if (!files.contains(f.getName())) f.delete();
+            if (files.isEmpty()) pd.delete();
             writeBytes(new File(pages, name), RmWriter.page(pg, n.author));
         }
         // páginas excluídas no celular saem da pasta também
         File[] old = pages.listFiles();
-        if (old != null) for (File f : old) if (f.getName().endsWith(".rm") && !keep.contains(f.getName())) f.delete();
+        if (old != null) for (File f : old) {
+            if (keep.contains(f.getName())) continue;
+            if (f.getName().endsWith(".rm")) f.delete();
+            else if (f.isDirectory()) { File[] in = f.listFiles(); if (in != null) for (File x : in) x.delete(); f.delete(); }
+        }
 
         // pastas do app viram pastas no reMarkable (o caderno aparece dentro delas)
         writeFolders(c, root);

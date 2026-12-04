@@ -30,6 +30,10 @@ final class RmReader {
     private final ArrayList<Id> rootOrder = new ArrayList<>();
     private final ArrayList<Id> lineParent = new ArrayList<>();
     private final ArrayList<Model.Stroke> lines = new ArrayList<>();
+    private final ArrayList<Id> imageParent = new ArrayList<>();
+    private final ArrayList<Model.Image> images = new ArrayList<>();
+    /** registro de figuras da página: id (hex) → nome do PNG */
+    private final HashMap<String, String> imageFiles = new HashMap<>();
 
     private static final class Id implements Comparable<Id> {
         final int a; final long b;
@@ -85,6 +89,8 @@ final class RmReader {
                 else if (type == 0x01) readTree();
                 else if (type == 0x02) readNode(end);
                 else if (type == 0x04) readGroupItem();
+                else if (type == 0x0E) readImageRegistry();
+                else if (type == 0x0F) readImage();
             } catch (Exception ignored) {
                 // bloco que não entendemos: pula
             }
@@ -194,6 +200,77 @@ final class RmReader {
             Model.Layer l = g != null ? byId.get(g) : null;
             (l != null ? l : r.layers.get(0)).strokes.add(lines.get(i));
         }
+        for (int i = 0; i < images.size(); i++) {
+            Model.Image im = images.get(i);
+            String f = imageFiles.get(im.ref);
+            if (f == null || f.isEmpty()) continue;
+            im.file = f;
+            Id g = imageParent.get(i);
+            int guard = 0;
+            while (g != null && !byId.containsKey(g) && guard++ < 20) g = treeParent.get(g);
+            Model.Layer l = g != null ? byId.get(g) : null;
+            (l != null ? l : r.layers.get(0)).images.add(im);
+        }
+    }
+
+    // ---------- figuras (reMarkable 3.28+) ----------
+
+    private void readImageRegistry() {
+        int e = sub(1);
+        if (e < 0) return;
+        long n = varuint();
+        for (long i = 0; i < n && bb.position() < e; i++) {
+            int ee = sub(0);
+            if (ee < 0) return;
+            byte[] u = new byte[16];
+            bb.get(u);
+            int e1 = sub(1);
+            if (e1 >= 0) {
+                tagId(1);
+                int e2 = sub(2);
+                if (e2 >= 0) {
+                    int blen = (int) varuint();
+                    bb.get();
+                    byte[] bs = new byte[Math.max(0, Math.min(blen, e2 - bb.position()))];
+                    bb.get(bs);
+                    imageFiles.put(RmWriter.toHex(u), new String(bs, StandardCharsets.UTF_8));
+                }
+            }
+            bb.position(ee);
+        }
+    }
+
+    private void readImage() {
+        Id parent = tagId(1);
+        tagId(2); tagId(3); tagId(4); tagInt(5);
+        int vEnd = sub(6);
+        if (vEnd < 0 || parent == null) return;     // figura apagada
+        if ((bb.get() & 0xFF) != 7) return;
+        int e1 = sub(1);
+        if (e1 < 0) return;
+        tagId(1);
+        int e2 = sub(2);
+        if (e2 < 0) return;
+        byte[] u = new byte[16];
+        bb.get(u);
+        bb.position(e1);
+        tagId(2);
+        int e3 = sub(3);
+        if (e3 < 0) return;
+        long n = varuint();
+        if (n < 16) return;
+        float[] v = new float[(int) n];
+        for (int i = 0; i < n; i++) v[i] = bb.getFloat();
+        Model.Image im = new Model.Image();
+        im.ref = RmWriter.toHex(u);
+        // 4 vértices (x, y, u, v): guarda cada canto pela coordenada de textura
+        for (int k = 0; k < 4; k++) {
+            float x = v[k * 4] + Model.PAGE_W / 2f, y = v[k * 4 + 1], tu = v[k * 4 + 2], tv = v[k * 4 + 3];
+            int c = tv < 0.5f ? (tu < 0.5f ? 0 : 1) : (tu < 0.5f ? 3 : 2);
+            im.q[c * 2] = x; im.q[c * 2 + 1] = y;
+        }
+        images.add(im);
+        imageParent.add(parent);
     }
 
     private void readLine(int end, int version, Result r) {

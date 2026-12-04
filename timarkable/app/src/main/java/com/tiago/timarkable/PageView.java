@@ -91,6 +91,9 @@ public class PageView extends View {
     private final Matrix selM = new Matrix();
     private float dragX0, dragY0;
     private static final ArrayList<Model.Stroke> clipboard = new ArrayList<>();
+    private final ArrayList<Model.Image> selImg = new ArrayList<>();
+    private final IdentityHashMap<Model.Image, Boolean> selImgSet = new IdentityHashMap<>();
+    private static final ArrayList<Model.Image> clipImg = new ArrayList<>();
     private int pasteCount = 0;
 
     // gestos de dedo
@@ -104,6 +107,8 @@ public class PageView extends View {
         final ArrayList<Model.Stroke> removed, added;
         final ArrayList<Integer> idx;
         final Model.Layer lay = activeLayer();
+        final ArrayList<Model.Image> imgRemoved = new ArrayList<>(), imgAdded = new ArrayList<>();
+        final ArrayList<Integer> imgIdx = new ArrayList<>();
         Op(ArrayList<Model.Stroke> removed, ArrayList<Integer> idx, ArrayList<Model.Stroke> added) {
             this.removed = removed != null ? removed : new ArrayList<>();
             this.idx = idx != null ? idx : new ArrayList<>();
@@ -221,6 +226,15 @@ public class PageView extends View {
         out[0] = v[Matrix.MSCALE_X]; out[1] = v[Matrix.MTRANS_X]; out[2] = v[Matrix.MTRANS_Y];
     }
 
+    /** centro da parte visível da folha (medidas da página) */
+    float[] visibleCenter() {
+        float[] p = {getWidth() / 2f, (getHeight() - bottomInset) / 2f};
+        inv.mapPoints(p);
+        p[0] = Math.max(0f, Math.min(Model.PAGE_W, p[0]));
+        p[1] = Math.max(0f, Math.min(Model.PAGE_H, p[1]));
+        return p;
+    }
+
     void setBottomInset(int px) {
         if (px == bottomInset) return;
         bottomInset = Math.max(0, px);
@@ -298,6 +312,7 @@ public class PageView extends View {
         if (!textHidden) TextLayer.draw(cc, page, textPaint);
         for (Model.Layer l : page.layers) {
             if (!l.visible) continue;
+            for (Model.Image im : l.images) if (!selImgSet.containsKey(im)) Figures.draw(cc, getContext(), im, bmpPaint);
             for (Model.Stroke s : l.strokes) if (!selSet.containsKey(s)) Pens.draw(cc, s, paint, path);
         }
         cc.restore();
@@ -324,9 +339,10 @@ public class PageView extends View {
         canvas.concat(view);
         canvas.clipRect(0, 0, Model.PAGE_W, Model.PAGE_H);
         // seleção (com o deslocamento/tamanho em andamento)
-        if (!sel.isEmpty()) {
+        if (hasSelection()) {
             canvas.save();
             canvas.concat(selM);
+            for (Model.Image im : selImg) Figures.draw(canvas, getContext(), im, bmpPaint);
             for (Model.Stroke s : sel) Pens.draw(canvas, s, paint, path);
             canvas.restore();
             float[] r = {selBox[0], selBox[1], selBox[2], selBox[3]};
@@ -426,7 +442,7 @@ public class PageView extends View {
             cur[0] = x; cur[1] = y; cur[Model.STRIDE] = x; cur[Model.STRIDE + 1] = y;
             return;
         }
-        if (!sel.isEmpty() && !erasing) {
+        if (hasSelection() && !erasing) {
             float k = 1f / scale();
             float hr = 40f * k;
             float cxr = (selBox[0] + selBox[2]) / 2f, topr = selBox[1] - 50f * k;
@@ -713,39 +729,54 @@ public class PageView extends View {
         return dx * dx + dy * dy;
     }
 
-    /** apaga a página inteira (pode ser desfeito) */
+    /** apaga a camada inteira desta página (pode ser desfeito) */
     void clearPage() {
-        if (page == null || strokes().isEmpty()) return;
+        if (page == null) return;
+        Model.Layer L = activeLayer();
+        if (L.strokes.isEmpty() && L.images.isEmpty()) return;
         clearSelection();
-        ArrayList<Model.Stroke> all = new ArrayList<>();
-        ArrayList<Integer> idx = new ArrayList<>();
-        ArrayList<Model.Stroke> st = strokes();
-        for (int i = st.size() - 1; i >= 0; i--) { all.add(st.get(i)); idx.add(i); }
-        st.clear();
-        push(new Op(all, idx, null));
-        cacheValid = false;
-        invalidate();
-        if (listener != null) listener.onPageEdited();
+        removeItems(new ArrayList<>(L.strokes), null, new ArrayList<>(L.images), null);
     }
 
     // ---------- laço e seleção ----------
 
     private void finishLasso() {
-        if (curN < 3) return;
         final int S = Model.STRIDE;
+        if (curN < 1) return;
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (int i = 0; i < curN; i++) {
+            minX = Math.min(minX, cur[i * S]); maxX = Math.max(maxX, cur[i * S]);
+            minY = Math.min(minY, cur[i * S + 1]); maxY = Math.max(maxY, cur[i * S + 1]);
+        }
+        // toque curto (sem desenhar o laço): seleciona a figura tocada
+        if (curN < 3 || (maxX - minX < 24f && maxY - minY < 24f)) {
+            if (mode != LASSO) return;
+            ArrayList<Model.Image> imgs = activeLayer().images;
+            for (int i = imgs.size() - 1; i >= 0; i--) {
+                if (pointInPoly(cur[0], cur[1], imgs.get(i).q)) {
+                    ArrayList<Model.Image> one = new ArrayList<>();
+                    one.add(imgs.get(i));
+                    select(new ArrayList<>(), one);
+                    return;
+                }
+            }
+            return;
+        }
         float[] poly = new float[curN * 2];
         for (int i = 0; i < curN; i++) { poly[i * 2] = cur[i * S]; poly[i * 2 + 1] = cur[i * S + 1]; }
         ArrayList<Model.Stroke> inside = new ArrayList<>();
-        for (Model.Stroke s : strokes()) {
-            int n = s.count(), in = 0;
-            for (int i = 0; i < n; i++) if (pointInPoly(s.p[i * S], s.p[i * S + 1], poly)) in++;
-            if (n > 0 && in * 2 >= n) inside.add(s);
+        for (Model.Stroke st : strokes()) {
+            int n = st.count(), in = 0;
+            for (int i = 0; i < n; i++) if (pointInPoly(st.p[i * S], st.p[i * S + 1], poly)) in++;
+            if (n > 0 && in * 2 >= n) inside.add(st);
         }
-        if (inside.isEmpty()) return;
+        ArrayList<Model.Image> insideImg = new ArrayList<>();
+        for (Model.Image im : activeLayer().images) if (pointInPoly(im.cx(), im.cy(), poly)) insideImg.add(im);
+        if (inside.isEmpty() && insideImg.isEmpty()) return;
         if (mode == ERASE_AREA) {
-            removeStrokes(inside, null);
+            removeItems(inside, null, insideImg, null);
         } else {
-            select(inside);
+            select(inside, insideImg);
         }
     }
 
@@ -759,43 +790,59 @@ public class PageView extends View {
         return in;
     }
 
-    private void select(ArrayList<Model.Stroke> strokes) {
+    private void select(ArrayList<Model.Stroke> strokes) { select(strokes, new ArrayList<>()); }
+
+    private void select(ArrayList<Model.Stroke> strokes, ArrayList<Model.Image> imgs) {
         sel.clear();
         selSet.clear();
+        selImg.clear();
+        selImgSet.clear();
         sel.addAll(strokes);
-        for (Model.Stroke s : strokes) selSet.put(s, Boolean.TRUE);
+        for (Model.Stroke st : strokes) selSet.put(st, Boolean.TRUE);
+        selImg.addAll(imgs);
+        for (Model.Image im : imgs) selImgSet.put(im, Boolean.TRUE);
         updateSelBox();
         selM.reset();
         cacheValid = false;
         invalidate();
-        if (listener != null) listener.onSelectionChanged(!sel.isEmpty());
+        if (listener != null) listener.onSelectionChanged(hasSelection());
     }
 
     void clearSelection() {
-        if (sel.isEmpty()) return;
+        if (!hasSelection()) return;
         sel.clear();
         selSet.clear();
+        selImg.clear();
+        selImgSet.clear();
         selM.reset();
         cacheValid = false;
         invalidate();
         if (listener != null) listener.onSelectionChanged(false);
     }
 
-    boolean hasSelection() { return !sel.isEmpty(); }
+    boolean hasSelection() { return !sel.isEmpty() || !selImg.isEmpty(); }
+
+    /** a única coisa selecionada, se for uma figura (para editar a fórmula) */
+    Model.Image selectedImage() { return sel.isEmpty() && selImg.size() == 1 ? selImg.get(0) : null; }
 
     private void updateSelBox() {
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-        for (Model.Stroke s : sel) {
-            s.bounds(box);
-            float w = Pens.base(s.tool, s.size);
+        for (Model.Stroke st : sel) {
+            st.bounds(box);
+            float w = Pens.base(st.tool, st.size);
             minX = Math.min(minX, box[0] - w); minY = Math.min(minY, box[1] - w);
             maxX = Math.max(maxX, box[2] + w); maxY = Math.max(maxY, box[3] + w);
+        }
+        for (Model.Image im : selImg) {
+            im.bounds(box);
+            minX = Math.min(minX, box[0]); minY = Math.min(minY, box[1]);
+            maxX = Math.max(maxX, box[2]); maxY = Math.max(maxY, box[3]);
         }
         selBox[0] = minX; selBox[1] = minY; selBox[2] = maxX; selBox[3] = maxY;
     }
 
-    private static Model.Stroke transformed(Model.Stroke s, Matrix m, int tool, int color, int size) {
-        float[] p = Arrays.copyOf(s.p, s.p.length);
+    private static Model.Stroke transformed(Model.Stroke st, Matrix m, int tool, int color, int size) {
+        float[] p = Arrays.copyOf(st.p, st.p.length);
         if (m != null) {
             float[] xy = new float[2];
             for (int i = 0; i < p.length; i += Model.STRIDE) {
@@ -807,31 +854,59 @@ public class PageView extends View {
         return new Model.Stroke(tool, color, size, p);
     }
 
-    /** troca os traços selecionados por novos (movidos, com outra cor, etc.), num passo só de desfazer */
-    private void replaceSelection(Matrix m, int newColor, int newSize) {
-        if (sel.isEmpty()) return;
-        ArrayList<Model.Stroke> added = new ArrayList<>();
-        for (Model.Stroke s : sel) {
-            added.add(transformed(s, m, s.tool, newColor < 0 ? s.color : newColor, newSize < 0 ? s.size : newSize));
-        }
-        ArrayList<Model.Stroke> old = new ArrayList<>(sel);
-        removeStrokes(old, added);
-        select(added);
+    private static Model.Image transformed(Model.Image im, Matrix m) {
+        Model.Image c = im.copy();
+        if (m != null) m.mapPoints(c.q);
+        return c;
     }
 
-    /** tira `rem` da página (guardando onde estavam) e acrescenta `add` no fim; registra para desfazer */
+    private static ArrayList<Model.Image> transformedImgs(ArrayList<Model.Image> src, Matrix m) {
+        ArrayList<Model.Image> out = new ArrayList<>();
+        for (Model.Image im : src) out.add(transformed(im, m));
+        return out;
+    }
+
+    /** troca a seleção por uma nova (movida, com outra cor, etc.), num passo só de desfazer */
+    private void replaceSelection(Matrix m, int newColor, int newSize) {
+        if (!hasSelection()) return;
+        if (m == null && sel.isEmpty()) return;          // cor/espessura não valem para figuras
+        ArrayList<Model.Stroke> added = new ArrayList<>();
+        for (Model.Stroke st : sel) {
+            added.add(transformed(st, m, st.tool, newColor < 0 ? st.color : newColor, newSize < 0 ? st.size : newSize));
+        }
+        ArrayList<Model.Image> remI = null, addI = null;
+        if (m != null && !selImg.isEmpty()) { remI = new ArrayList<>(selImg); addI = transformedImgs(selImg, m); }
+        ArrayList<Model.Image> keep = addI != null ? addI : new ArrayList<>(selImg);
+        removeItems(new ArrayList<>(sel), added, remI, addI);
+        select(added, keep);
+    }
+
     private void removeStrokes(ArrayList<Model.Stroke> rem, ArrayList<Model.Stroke> add) {
+        removeItems(rem, add, null, null);
+    }
+
+    /** tira traços/figuras da camada (guardando onde estavam) e acrescenta outros no fim; registra para desfazer */
+    private void removeItems(ArrayList<Model.Stroke> rem, ArrayList<Model.Stroke> add,
+                             ArrayList<Model.Image> remI, ArrayList<Model.Image> addI) {
         ArrayList<Model.Stroke> removed = new ArrayList<>();
         ArrayList<Integer> idx = new ArrayList<>();
-        IdentityHashMap<Model.Stroke, Boolean> set = new IdentityHashMap<>();
-        for (Model.Stroke s : rem) set.put(s, Boolean.TRUE);
+        IdentityHashMap<Object, Boolean> set = new IdentityHashMap<>();
+        if (rem != null) for (Model.Stroke st : rem) set.put(st, Boolean.TRUE);
         ArrayList<Model.Stroke> st = strokes();
         for (int i = st.size() - 1; i >= 0; i--) {
-            Model.Stroke s = st.get(i);
-            if (set.containsKey(s)) { st.remove(i); removed.add(s); idx.add(i); }
+            Model.Stroke x = st.get(i);
+            if (set.containsKey(x)) { st.remove(i); removed.add(x); idx.add(i); }
         }
         if (add != null) st.addAll(add);
-        push(new Op(removed, idx, add));
+        Op op = new Op(removed, idx, add);
+        if (remI != null) for (Model.Image im : remI) set.put(im, Boolean.TRUE);
+        ArrayList<Model.Image> imgs = activeLayer().images;
+        for (int i = imgs.size() - 1; i >= 0; i--) {
+            Model.Image x = imgs.get(i);
+            if (set.containsKey(x)) { imgs.remove(i); op.imgRemoved.add(x); op.imgIdx.add(i); }
+        }
+        if (addI != null) { imgs.addAll(addI); op.imgAdded.addAll(addI); }
+        push(op);
         cacheValid = false;
         invalidate();
         if (listener != null) listener.onPageEdited();
@@ -844,25 +919,47 @@ public class PageView extends View {
         replaceSelection(m, -1, -1);
     }
 
-    /** leva os traços selecionados para outra camada (dois passos de desfazer) */
+    /** põe uma figura na camada marcada e deixa selecionada (para mover, mudar o tamanho, girar) */
+    void addImage(Model.Image im) {
+        if (page == null) return;
+        clearSelection();
+        ArrayList<Model.Image> one = new ArrayList<>();
+        one.add(im);
+        removeItems(new ArrayList<>(), null, null, one);
+        select(new ArrayList<>(), one);
+    }
+
+    /** troca uma figura por outra no mesmo lugar (fórmula editada) */
+    void replaceImage(Model.Image old, Model.Image now) {
+        if (page == null) return;
+        clearSelection();
+        ArrayList<Model.Image> a = new ArrayList<>(), b = new ArrayList<>();
+        a.add(old); b.add(now);
+        removeItems(new ArrayList<>(), null, a, b);
+        select(new ArrayList<>(), b);
+    }
+
+    /** leva a seleção para outra camada (dois passos de desfazer) */
     void moveSelectionToLayer(int target) {
-        if (sel.isEmpty() || page == null) return;
+        if (!hasSelection() || page == null) return;
         target = Math.max(0, Math.min(target, page.layers.size() - 1));
         if (target == layer) return;
         ArrayList<Model.Stroke> moving = new ArrayList<>(sel);
+        ArrayList<Model.Image> movingI = new ArrayList<>(selImg);
         clearSelection();
-        removeStrokes(moving, new ArrayList<>());
+        removeItems(moving, null, movingI, null);
         layer = target;
-        removeStrokes(new ArrayList<>(), moving);
-        select(moving);
+        removeItems(new ArrayList<>(), moving, null, movingI);
+        select(moving, movingI);
         if (listener != null) listener.onHistoryChanged();
     }
 
     void deleteSelection() {
-        if (sel.isEmpty()) return;
+        if (!hasSelection()) return;
         ArrayList<Model.Stroke> old = new ArrayList<>(sel);
+        ArrayList<Model.Image> oldI = new ArrayList<>(selImg);
         clearSelection();
-        removeStrokes(old, null);
+        removeItems(old, null, oldI, null);
     }
 
     void recolorSelection(int colorIdx) { replaceSelection(null, colorIdx, -1); }
@@ -870,37 +967,41 @@ public class PageView extends View {
     void resizeSelectionThickness(int sizeIdx) { replaceSelection(null, -1, sizeIdx); }
 
     void copySelection() {
-        if (sel.isEmpty()) return;
+        if (!hasSelection()) return;
         clipboard.clear();
-        for (Model.Stroke s : sel) clipboard.add(transformed(s, null, s.tool, s.color, s.size));
+        clipImg.clear();
+        for (Model.Stroke st : sel) clipboard.add(transformed(st, null, st.tool, st.color, st.size));
+        for (Model.Image im : selImg) clipImg.add(im.copy());
         pasteCount = 0;
     }
 
     void cutSelection() { copySelection(); deleteSelection(); }
 
     void duplicateSelection() {
-        if (sel.isEmpty()) return;
+        if (!hasSelection()) return;
         Matrix m = new Matrix();
         m.setTranslate(40f, 40f);
         ArrayList<Model.Stroke> add = new ArrayList<>();
-        for (Model.Stroke s : sel) add.add(transformed(s, m, s.tool, s.color, s.size));
+        for (Model.Stroke st : sel) add.add(transformed(st, m, st.tool, st.color, st.size));
+        ArrayList<Model.Image> addI = transformedImgs(selImg, m);
         clearSelection();
-        removeStrokes(new ArrayList<>(), add);
-        select(add);
+        removeItems(new ArrayList<>(), add, null, addI);
+        select(add, addI);
     }
 
-    static boolean canPaste() { return !clipboard.isEmpty(); }
+    static boolean canPaste() { return !clipboard.isEmpty() || !clipImg.isEmpty(); }
 
     void paste() {
-        if (clipboard.isEmpty() || page == null) return;
+        if (!canPaste() || page == null) return;
         pasteCount++;
         Matrix m = new Matrix();
         m.setTranslate(30f * pasteCount, 30f * pasteCount);
         ArrayList<Model.Stroke> add = new ArrayList<>();
-        for (Model.Stroke s : clipboard) add.add(transformed(s, m, s.tool, s.color, s.size));
+        for (Model.Stroke st : clipboard) add.add(transformed(st, m, st.tool, st.color, st.size));
+        ArrayList<Model.Image> addI = transformedImgs(clipImg, m);
         clearSelection();
-        removeStrokes(new ArrayList<>(), add);
-        select(add);
+        removeItems(new ArrayList<>(), add, null, addI);
+        select(add, addI);
     }
 
     // ---------- desfazer / refazer ----------
@@ -925,10 +1026,16 @@ public class PageView extends View {
         clearSelection();
         Op op = list(undo).remove(list(undo).size() - 1);
         ArrayList<Model.Stroke> st = op.lay.strokes;
-        for (Model.Stroke s : op.added) st.remove(s);
+        for (Model.Stroke x : op.added) st.remove(x);
         for (int k = op.removed.size() - 1; k >= 0; k--) {
             int at = Math.min(op.idx.get(k), st.size());
             st.add(at, op.removed.get(k));
+        }
+        ArrayList<Model.Image> im = op.lay.images;
+        for (Model.Image x : op.imgAdded) im.remove(x);
+        for (int k = op.imgRemoved.size() - 1; k >= 0; k--) {
+            int at = Math.min(op.imgIdx.get(k), im.size());
+            im.add(at, op.imgRemoved.get(k));
         }
         list(redo).add(op);
         after();
@@ -938,8 +1045,10 @@ public class PageView extends View {
         if (!canRedo()) return;
         clearSelection();
         Op op = list(redo).remove(list(redo).size() - 1);
-        for (Model.Stroke s : op.removed) op.lay.strokes.remove(s);
+        for (Model.Stroke x : op.removed) op.lay.strokes.remove(x);
         op.lay.strokes.addAll(op.added);
+        for (Model.Image x : op.imgRemoved) op.lay.images.remove(x);
+        op.lay.images.addAll(op.imgAdded);
         list(undo).add(op);
         after();
     }
