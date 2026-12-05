@@ -13,7 +13,7 @@
 //   app-nb-<uuid>.json    Leitor -> reMarkable
 //   leitor-nb-<uuid>.json reMarkable -> Leitor (gravado pelo script do reMarkable)
 import * as S from './store.js';
-import { toast } from './util.js';
+import { toast, confirmBox } from './util.js';
 
 const PW = 595.28, PH = 841.89;            // página do caderno do Leitor (A4, em pontos)
 const RW = 1404;                            // largura da página do reMarkable 2
@@ -668,6 +668,23 @@ export async function setLinked(doc, on) {
   await S.saveDoc(doc, { noUndo: true });
   if (on) return exportNotebook(doc.id, { force: true });
   return true;
+}
+
+// liga ou desliga, perguntando antes (menu ⋯ da Biblioteca e do caderno aberto)
+export async function toggleDialog(d) {
+  if (isLinked(d)) {
+    if (await confirmBox('Parar de sincronizar', 'O caderno “' + d.name + '” deixa de ir e voltar do reMarkable. A cópia que está lá continua lá.', 'Parar')) { await setLinked(d, false); toast('Sincronização do caderno desligada.'); }
+    return;
+  }
+  if (!(await confirmBox('Sincronizar com o reMarkable', 'O caderno vai ao reMarkable numa versão simples: escrita à mão, figuras e as caixas de texto (como imagens, no mesmo lugar). Notas de voz, vídeos, áudios e links ficam só aqui.\n\nO que você escrever ou apagar no reMarkable volta para este caderno, sem mexer no resto.\n\nNo reMarkable, o caderno chega quando a tela dele dorme e acorda.', 'Sincronizar'))) return;
+  try { await setLinked(d, true); } catch (e) { toast('Não consegui: ' + e.message, 6000); }
+}
+
+// manda os cadernos ligados que mudaram (botão ⟳)
+export async function exportAll() {
+  let n = 0;
+  for (const d of await S.allDocs()) if (isLinked(d)) { try { if (await exportNotebook(d.id)) n++; } catch (e) { console.warn(e); } }
+  return n;
 }
 
 let warned = false;

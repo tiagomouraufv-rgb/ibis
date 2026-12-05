@@ -413,15 +413,7 @@ export class Library {
       d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },
       d.kind === 'notebook' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
-      d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => {
-        const RN = await import('./rmnb.js');
-        if (RN.isLinked(d)) {
-          if (await confirmBox('Parar de sincronizar', 'O caderno “' + d.name + '” deixa de ir e voltar do reMarkable. A cópia que está lá continua lá.', 'Parar')) { await RN.setLinked(d, false); toast('Sincronização do caderno desligada.'); }
-          return;
-        }
-        if (!(await confirmBox('Sincronizar com o reMarkable', 'O caderno vai ao reMarkable numa versão simples: escrita à mão, figuras e as caixas de texto (como imagens, no mesmo lugar). Notas de voz, vídeos, áudios e links ficam só aqui.\n\nO que você escrever ou apagar no reMarkable volta para este caderno, sem mexer no resto.\n\nNo reMarkable, o caderno chega quando a tela dele dorme e acorda.', 'Sincronizar'))) return;
-        try { await RN.setLinked(d, true); } catch (e) { toast('Não consegui: ' + e.message, 6000); }
-      } } : null,
+      d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => (await import('./rmnb.js')).toggleDialog(d) } : null,
       d.kind === 'notebook' ? { icon: 'notebook', label: 'Capa…', onclick: () => this.app.reader.coverMenu(d, x - 220, y, () => this.renderMain()) } : null,
       { icon: 'ai', label: 'Resumo das anotações (IA)', onclick: () => openBriefing([d], S.docTitle(d)) },
       d.kind ? null : { icon: 'ai', label: 'Resumo por capítulo/seção (IA)', onclick: async () => { const { openSectionBriefing } = await import('./dialogs.js'); openSectionBriefing(d); } },

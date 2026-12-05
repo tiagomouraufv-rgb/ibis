@@ -683,6 +683,7 @@ export async function syncRmNow() {
   const links = await db.kvGet('rmLinks', {});
   let ok = true;
   for (const id of Object.keys(links)) { try { await writeAppFile(id, { interactive: true, force: true }); } catch (e) { ok = false; } }
+  try { await (await import('./rmnb.js')).exportAll(); } catch (e) { ok = false; }
   if (r && !(r.added + r.updated + r.removed + r.conflicts + r.digest + (r.ink || 0))) toast(ok ? 'Sincronizado: nada novo do reMarkable; o que mudou aqui já está na pasta.' : 'Recebido; não consegui gravar na pasta.', 4500);
   return r;
 }
