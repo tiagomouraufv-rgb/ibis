@@ -29,6 +29,12 @@ final class RmReader {
     private final HashMap<Id, Boolean> visible = new HashMap<>();
     private final ArrayList<Id> rootOrder = new ArrayList<>();
     private final ArrayList<Id> lineParent = new ArrayList<>();
+    /** grupos presos a um caractere do texto (a escrita acompanha o parágrafo): nó -> {caractere, x} */
+    private final HashMap<Id, Id> anchorChar = new HashMap<>();
+    private final HashMap<Id, Float> anchorX = new HashMap<>();
+    /** altura do parágrafo de cada caractere (como o rmc: 71 por linha normal, 150 título, ...) */
+    private final HashMap<Id, Float> anchorY = new HashMap<>();
+    private double textPosY = 234;
     private final ArrayList<Model.Stroke> lines = new ArrayList<>();
     private final ArrayList<Id> imageParent = new ArrayList<>();
     private final ArrayList<Model.Image> images = new ArrayList<>();
@@ -96,7 +102,7 @@ final class RmReader {
             }
             bb.position(end);
         }
-        r.text = buildText(chars, styles);
+        r.text = buildText(chars, styles, anchorY, (float) textPosY);
         buildLayers(r);
         return r;
     }
@@ -166,6 +172,21 @@ final class RmReader {
             if (tag(2, 0x1)) visible.put(node, bb.get() != 0);
             bb.position(e3);
         }
+        // âncora no texto (campo 7) e x da âncora (campo 10)
+        while (bb.position() < end) {
+            long t = varuint();
+            int idx = (int) (t >> 4), typ = (int) (t & 0xF);
+            if (typ == 0xC) {
+                int len = bb.getInt(), st = bb.position();
+                if (idx == 7) { tagId(1); Id a = tagId(2); if (a != null) anchorChar.put(node, a); }
+                else if (idx == 10) { tagId(1); Float f = tagFloat(2); if (f != null) anchorX.put(node, f); }
+                bb.position(st + len);
+            } else if (typ == 0xF) crdt();
+            else if (typ == 0x4) bb.getInt();
+            else if (typ == 0x8) bb.getDouble();
+            else if (typ == 0x1) bb.get();
+            else break;
+        }
     }
 
     private void readGroupItem() {
@@ -194,6 +215,17 @@ final class RmReader {
             byId.put(t, l);
         }
         for (int i = 0; i < lines.size(); i++) {
+            float[] off = offset(lineParent.get(i));
+            if (off[0] != 0f || off[1] != 0f) {
+                float[] p = lines.get(i).p;
+                for (int k = 0; k < p.length; k += Model.STRIDE) { p[k] += off[0]; p[k + 1] += off[1]; }
+            }
+        }
+        for (int i = 0; i < images.size(); i++) {
+            float[] off = offset(imageParent.get(i));
+            if (off[0] != 0f || off[1] != 0f) for (int k = 0; k < 8; k += 2) { images.get(i).q[k] += off[0]; images.get(i).q[k + 1] += off[1]; }
+        }
+        for (int i = 0; i < lines.size(); i++) {
             Id g = lineParent.get(i);
             int guard = 0;
             while (g != null && !byId.containsKey(g) && guard++ < 20) g = treeParent.get(g);
@@ -211,6 +243,25 @@ final class RmReader {
             Model.Layer l = g != null ? byId.get(g) : null;
             (l != null ? l : r.layers.get(0)).images.add(im);
         }
+    }
+
+    /** deslocamento dos grupos presos ao texto (nó do item e os de cima dele) */
+    private float[] offset(Id node) {
+        float dx = 0f, dy = 0f;
+        int guard = 0;
+        Id n = node;
+        while (n != null && guard++ < 30) {
+            Id a = anchorChar.get(n);
+            if (a != null) {
+                Float x = anchorX.get(n), y = anchorY.get(a);
+                dx += x == null ? 0f : x;
+                dy += y == null ? 0f : y;
+            }
+            Id up = treeParent.get(n);
+            if (up == null || up.equals(n)) break;
+            n = up;
+        }
+        return new float[]{dx, dy};
     }
 
     // ---------- figuras (reMarkable 3.28+) ----------
@@ -439,10 +490,12 @@ final class RmReader {
             bb.position(s22);
         }
         bb.position(s2);
+        int s3 = sub(3);
+        if (s3 >= 0 && s3 - bb.position() >= 16) { bb.getDouble(); textPosY = bb.getDouble(); }
     }
 
     /** ordena os caracteres pela posição esquerda/direita (como a rmscene) e monta o texto com os estilos */
-    private static Model.RichText buildText(List<Ch> chars, HashMap<Id, Integer> styles) {
+    private static Model.RichText buildText(List<Ch> chars, HashMap<Id, Integer> styles, HashMap<Id, Float> anchorY, float posY) {
         if (chars.isEmpty()) return new Model.RichText();
         HashMap<Id, Ch> byId = new HashMap<>();
         for (Ch c : chars) byId.put(c.id, c);
@@ -483,7 +536,16 @@ final class RmReader {
         int paraStart = 0;
         boolean bold = false, ital = false;
         int boldStart = 0, italStart = 0;
+        float ypos = posY - 88f;
+        anchorY.put(new Id(0, 0), ypos);
+        anchorY.put(new Id(0, 281474976710654L), 100f);
+        anchorY.put(new Id(0, 281474976710655L), 100f);
         for (Ch c : ordered) {
+            if (!"\n".equals(c.c)) anchorY.put(c.id, ypos);
+            else {
+                ypos += lineHeight(style);
+                anchorY.put(c.id, ypos);
+            }
             if (c.code != 0) {
                 int pos = out.length();
                 if (c.code == 1 && !bold) { bold = true; boldStart = pos; }
@@ -510,6 +572,16 @@ final class RmReader {
         if (style != Model.P_PLAIN && style != 0) rt.spans.add(new Model.Span(paraStart, out.length(), Model.S_PARA, style));
         rt.text = out.toString();
         return rt;
+    }
+
+    private static float lineHeight(int style) {
+        switch (style) {
+            case 1: return 71f;
+            case 2: return 150f;
+            case 3: return 70f;
+            case 4: case 5: case 6: case 7: return 35f;
+            default: return 70f;
+        }
     }
 
     private RmReader() { bb = null; }

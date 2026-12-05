@@ -399,7 +399,9 @@ export async function receiveFromRm(opts = {}) {
     const touched = new Set();
     for (const f of files) {
       const hsh = hash(f.text);
-      if (!opts.force && seenMap[f.name] === hsh) continue;
+      // cadernos: chave com versão (a 1.13.2 relê os que a 1.13.0 trouxe errado)
+      const seenKey = /^leitor-nb-/.test(f.name) ? 'v2:' + f.name : f.name;
+      if (!opts.force && seenMap[seenKey] === hsh) continue;
       // caderno do reMarkable (etiqueta "Leitor" ou caderno que saiu daqui): junta ao caderno do app
       if (/^leitor-nb-/.test(f.name)) {
         try {
@@ -411,7 +413,7 @@ export async function receiveFromRm(opts = {}) {
             if (r.created) tot.nbNew = (tot.nbNew || 0) + 1;
             if ((r.added || r.removed || r.created) && r.doc && !tot.docs.includes(r.doc.name)) tot.docs.push(r.doc.name);
           }
-          seenMap[f.name] = hsh;
+          seenMap[seenKey] = hsh;
         } catch (e) { console.error(e); }
         continue;
       }

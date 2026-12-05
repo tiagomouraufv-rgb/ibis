@@ -123,7 +123,7 @@ export function writePage(pg, author) {
     }
   }));
   block(out, 0x01, 1, 1, b => { id(b, 1, 0, 11); id(b, 2, 0, 0); bool(b, 3, true); sub(b, 4, s => id(s, 1, 0, 1)); });
-  if (nLines) block(out, 0x07, 1, 1, b => rootText(b, chars));
+  if (nLines) block(out, 0x07, 1, 1, b => rootText(b, chars, pg.styles || []));
   block(out, 0x02, 1, 2, b => { id(b, 1, 0, 1); lwwString(b, 2, 0, 0, ''); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
   block(out, 0x02, 1, 2, b => { id(b, 1, 0, 11); lwwString(b, 2, 0, 12, 'Layer 1'); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
   block(out, 0x04, 1, 1, b => { id(b, 1, 0, 1); id(b, 2, 0, 13); id(b, 3, 0, 0); id(b, 4, 0, 0); int4(b, 5, 0); sub(b, 6, s => { s.u8(2); id(s, 2, 0, 11); }); });
@@ -170,7 +170,7 @@ export function writePage(pg, author) {
 }
 
 // texto digitado do reMarkable (um bloco por página, sem formatação), na posição padrão dele
-function rootText(b, chars) {
+function rootText(b, chars, styles) {
   id(b, 1, 0, 0);
   sub(b, 2, s => {
     sub(s, 1, s1 => sub(s1, 1, s2 => {
@@ -187,7 +187,7 @@ function rootText(b, chars) {
       for (let i = 0; i <= nls.length; i++) {
         if (i === 0) { s2.u8(0); s2.vu(0); } else { s2.u8(1); s2.vu(TEXT_BASE + nls[i - 1]); }
         id(s2, 1, 1, 1);
-        sub(s2, 2, f => { f.u8(17); f.u8(1); });
+        sub(s2, 2, f => { f.u8(17); f.u8(styles[i] || 1); });
       }
     }));
   });
@@ -228,16 +228,30 @@ export function readPage(u8) {
   const textItems = [];
   const hidden = new Set();       // camadas escondidas no reMarkable (nó -> visível?)
   const groupOf = new Map();      // item de grupo (camada) -> nó
+  const anchors = new Map();      // nó preso a um caractere do texto -> { id do caractere, x }
+  const treeParent = new Map();
+  let textPos = [-468, 234];
+  const styles = new Map();       // estilo do parágrafo (chave: caractere que abre o parágrafo)
   let p = 43;
   while (p + 8 <= u8.length) {
     const len = dv.getUint32(p, true), ver = u8[p + 6], type = u8[p + 7];
     const s = p + 8, e = Math.min(u8.length, s + len);
     p = s + len;
     try {
-      if (type === 0x02) {                                 // nó: nome e se está visível
+      if (type === 0x02) {                                 // nó: visível? preso ao texto (âncora)?
         const fs = new Rd(u8, s, e).fields();
         const node = get(fs, 1, 0xF), vis = get(fs, 3, 0xC);
         if (node && vis) { const vf = new Rd(u8, vis.s, vis.e).fields(); if (get(vf, 2, 1) === 0) hidden.add(node); }
+        const an = get(fs, 7, 0xC), ax = get(fs, 10, 0xC);
+        if (node && an) {
+          const af = new Rd(u8, an.s, an.e).fields();
+          const xf = ax ? new Rd(u8, ax.s, ax.e).fields() : [];
+          anchors.set(node, { id: get(af, 2, 0xF), x: ((get(xf, 2, 4) || { f: 0 }).f) || 0 });
+        }
+      } else if (type === 0x01) {                          // árvore: nó -> nó de cima
+        const fs = new Rd(u8, s, e).fields();
+        const node = get(fs, 1, 0xF), par = get(fs, 4, 0xC);
+        if (node && par) treeParent.set(node, get(new Rd(u8, par.s, par.e).fields(), 1, 0xF));
       } else if (type === 0x04) {
         const fs = new Rd(u8, s, e).fields();
         const val = get(fs, 6, 0xC);
@@ -302,6 +316,25 @@ export function readPage(u8) {
         const t = get(fs, 2, 0xC);
         if (!t) continue;
         const f2 = new Rd(u8, t.s, t.e).fields();
+        const pos = get(fs, 3, 0xC);
+        if (pos && pos.e - pos.s >= 16) textPos = [dv.getFloat64(pos.s, true), dv.getFloat64(pos.s + 8, true)];
+        const sb = get(f2, 2, 0xC);
+        if (sb) {
+          try {
+            const sf = new Rd(u8, sb.s, sb.e).fields();
+            const s1 = get(sf, 1, 0xC);
+            if (s1) {
+              const r = new Rd(u8, s1.s, s1.e);
+              const n = r.vu();
+              for (let k = 0; k < n && r.i < s1.e; k++) {
+                const key = r.u8() + ':' + r.vu();
+                const t1 = r.vu(); if ((t1 & 15) === 0xF) { r.u8(); r.vu(); }
+                const t2 = r.vu(); const ln = r.u32(); const vs = r.i; r.i = vs + ln;
+                if ((t2 & 15) === 0xC && ln >= 2) styles.set(key, u8[vs + 1]);
+              }
+            }
+          } catch (x) { }
+        }
         const a = get(f2, 1, 0xC); if (!a) continue;
         const f3 = new Rd(u8, a.s, a.e).fields();
         const b = get(f3, 1, 0xC); if (!b) continue;
@@ -325,21 +358,63 @@ export function readPage(u8) {
       }
     } catch (x) { /* bloco que não entendemos: pula */ }
   }
-  // figuras: nome do arquivo; tira o que está em camada escondida
-  const layerOf = par => groupOf.has(par) ? groupOf.get(par) : par;
-  out.images = out.images.filter(im => !hidden.has(layerOf(im.parent))).map(im => Object.assign(im, { file: files.get(im.ref) || '' })).filter(im => im.file);
-  out.lines = out.lines.filter(l => !hidden.has(layerOf(l.parent)));
-  out.text = orderText(textItems);
+  // texto: parágrafos e a altura de cada um (como o rmc: 71 por linha normal, 150 título...)
+  const chars = orderText(textItems);
+  out.text = chars.map(c => c.ch).join('');
+  out.textPos = textPos;
+  const LH = { 1: 71, 2: 150, 3: 70, 4: 35, 5: 35, 6: 35, 7: 35 };
+  const anchorY = new Map([['0:281474976710654', 100], ['0:281474976710655', 100]]);
+  out.paras = [];
+  let ypos = textPos[1] - 88, startKey = '0:0', cur = [];
+  const flush = () => {
+    const st = styles.get(startKey) || 1;
+    anchorY.set(startKey, ypos);
+    for (const c of cur) anchorY.set(c.id, ypos);
+    out.paras.push({ text: cur.map(c => c.ch).join(''), style: st, y: ypos });
+    ypos += LH[st] || 70;
+  };
+  for (const c of chars) {
+    if (c.ch === '\n') { flush(); startKey = c.id; cur = []; anchorY.set(c.id, ypos); }
+    else cur.push(c);
+  }
+  if (chars.length) flush();
+  // camada de cada item e o deslocamento dos grupos presos ao texto
+  const nodeOf = par => groupOf.has(par) ? groupOf.get(par) : par;
+  const info = par => {
+    let n = nodeOf(par), dx = 0, dy = 0, hid = false, guard = 0;
+    while (n && guard++ < 30) {
+      if (hidden.has(n)) hid = true;
+      const an = anchors.get(n);
+      if (an) { dx += an.x; dy += anchorY.has(an.id) ? anchorY.get(an.id) : 0; }
+      const up = treeParent.get(n);
+      if (!up || up === '0:1' || up === n) break;
+      n = up;
+    }
+    return { dx, dy, hid };
+  };
+  out.lines = out.lines.filter(l => {
+    const f = info(l.parent);
+    if (f.hid) return false;
+    if (f.dx || f.dy) for (const p of l.pts) { p[0] += f.dx; p[1] += f.dy; }
+    return true;
+  });
+  out.images = out.images.filter(im => {
+    const f = info(im.parent);
+    if (f.hid) return false;
+    if (f.dx || f.dy) for (let k = 0; k < 8; k += 2) { im.q[k] += f.dx; im.q[k + 1] += f.dy; }
+    im.file = files.get(im.ref) || '';
+    return !!im.file;
+  });
   return out;
 }
 
 // ordem do texto (lista CRDT: cada trecho fica à direita do caractere "left"; irmãos: o mais novo primeiro)
 function orderText(items) {
-  if (!items.length) return '';
+  if (!items.length) return [];
   const kids = new Map();
   for (const it of items) { if (!kids.has(it.left)) kids.set(it.left, []); kids.get(it.left).push(it); }
   for (const l of kids.values()) l.sort((x, y) => (y.c - x.c) || (y.a - x.a));
-  let out = '';
+  const out = [];
   const st = [{ list: kids.get('0:0') || [], i: 0 }];
   let guard = 0;
   while (st.length && guard++ < 2000000) {
@@ -351,8 +426,9 @@ function orderText(items) {
       const it = f.it;
       if (f.k >= it.len) { st.pop(); continue; }
       const k = f.k++;
-      if (it.chars && k < it.chars.length) out += it.chars[k];
-      const ch = kids.get(it.a + ':' + (it.c + k));
+      const key = it.a + ':' + (it.c + k);
+      if (it.chars && k < it.chars.length) out.push({ ch: it.chars[k], id: key });
+      const ch = kids.get(key);
       if (ch) st.push({ list: ch, i: 0 });
     }
   }
@@ -379,7 +455,7 @@ function rmToHex(color, argb, hl) {
 // ---------------- Leitor -> reMarkable ----------------
 const EXPORTABLE = a => (a.kind === 'ink' && Array.isArray(a.pts) && a.pts.length) || (a.kind === 'img' && a.fileId) || (a.kind === 'tbox' && (a.md || '').trim());
 
-function inkToLine(a) {
+function inkToLine(a, ox = -RW / 2) {
   const hl = a.tool === 'marker';
   const pts = [];
   const src = a.pts;
@@ -389,7 +465,7 @@ function inkToLine(a) {
     let dx = 0, dy = 0;
     if (i > 0) { dx = q[0] - src[i - 1][0]; dy = q[1] - src[i - 1][1]; } else if (src.length > 1) { dx = src[1][0] - q[0]; dy = src[1][1] - q[1]; }
     const dir = Math.round(((Math.atan2(dy, dx) + 2 * Math.PI) % (2 * Math.PI)) * 255 / (2 * Math.PI)) & 255;
-    pts.push([q[0] * K - RW / 2, q[1] * K, Math.hypot(dx, dy) * K * 4, Math.max(0.5, w * K), dir, pr]);
+    pts.push([q[0] * K + ox, q[1] * K, Math.hypot(dx, dy) * K * 4, Math.max(0.5, w * K), dir, pr]);
   }
   if (hl) {
     const [r, g, b] = rgbOf(a.color);
@@ -399,9 +475,9 @@ function inkToLine(a) {
 }
 
 // forma preenchida (vinda do reMarkable ou das formas do app): o contorno vira traço
-function fillToLines(a) {
+function fillToLines(a, ox = -RW / 2) {
   return (a.fill || []).filter(pl => pl.length > 1).map(pl => ({ ann: a.id, tool: 17, color: nearestRm(a.color), thick: 2,
-    pts: pl.concat([pl[0]]).map(q => [q[0] * K - RW / 2, q[1] * K, 0, 2, 0, 0.5]) }));
+    pts: pl.concat([pl[0]]).map(q => [q[0] * K + ox, q[1] * K, 0, 2, 0, 0.5]) }));
 }
 
 async function pngOf(blob) {
@@ -421,7 +497,7 @@ function corners(x, y, w, h, rot) {
   const cx = x + w / 2, cy = y + h / 2, t = (rot || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
   return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].flatMap(([px, py]) => [cx + px * c - py * s, cy + px * s + py * c]);
 }
-const toRmQ = q => q.map((v, i) => i % 2 === 0 ? v * K - RW / 2 : v * K);
+const toRmQ = (q, ox = -RW / 2) => q.map((v, i) => i % 2 === 0 ? v * K + ox : v * K);
 
 const NB_TPL = { blank: 'Blank', lined: 'P Lines medium', grid: 'P Grid medium', dots: 'P Dots S', cornell: 'P Cornell' };
 const RM_TPL = t => { t = String(t || '').toLowerCase(); return t.includes('cornell') ? 'cornell' : t.includes('dot') ? 'dots' : t.includes('grid') ? 'grid' : t.includes('line') || t.includes('margin') ? 'lined' : 'blank'; };
@@ -443,11 +519,12 @@ export async function buildPack(doc, anns, modified) {
   for (const p of doc.pages || []) {
     if (p.tpl === 'cover') continue;
     const rp = pagesMap[p.id] || (pagesMap[p.id] = uuidFrom(doc.id + '/pagina/' + p.id));
+    const ox = (link.ox && link.ox[rp] !== undefined) ? link.ox[rp] : -RW / 2;
     const mine = anns.filter(a => a.pageKey === 'n' + p.id && EXPORTABLE(a));
     const pg = { lines: [], images: [], text: '' };
     const texts = [];
     for (const a of mine) {
-      if (a.kind === 'ink') { if (a.fill) pg.lines.push(...fillToLines(a)); else pg.lines.push(inkToLine(a)); }
+      if (a.kind === 'ink') { if (a.fill) pg.lines.push(...fillToLines(a, ox)); else pg.lines.push(inkToLine(a, ox)); }
       else if (a.kind === 'tbox' && a.rmText) texts.push(a);
       else if (a.kind === 'img' || a.kind === 'tbox') {
         let png, w = a.w, hh = a.h;
@@ -459,15 +536,19 @@ export async function buildPack(doc, anns, modified) {
         const ref = hex32(a.id + '/' + (a.updated || 0) + '/' + rmId);
         const file = uuidFrom(ref) + '.png';
         files.push([rmId + '/' + rp + '/' + file, png]);
-        pg.images.push({ ann: a.id, ref, file, q: toRmQ(corners(a.x, a.y, w, hh, a.rot)) });
+        pg.images.push({ ann: a.id, ref, file, q: toRmQ(corners(a.x, a.y, w, hh, a.rot), ox) });
       }
     }
-    if (texts.length) { pg.text = texts.map(a => a.md).join('\n\n'); }
+    if (texts.length) {
+      texts.sort((x, y) => x.y - y.y);
+      pg.text = texts.map(a => a.md === a.rmMd && a.rmPlain !== undefined ? a.rmPlain : plainOf(a.md)).join('\n');
+      pg.styles = []; for (const a of texts) { const n = (a.md === a.rmMd && a.rmPlain !== undefined ? a.rmPlain : plainOf(a.md)).split('\n').length; for (let k = 0; k < n; k++) pg.styles.push(a.md === a.rmMd ? (a.rmStyle || 1) : 1); }
+    }
     const bytes = writePage(pg, author);
     files.push([rmId + '/' + rp + '.rm', bytes]);
     const m = {};
     for (const it of pg.lines.concat(pg.images)) if (it.key) m[it.key] = it.ann;
-    for (const a of texts) m['texto'] = a.id;
+    texts.forEach((a, i) => { m['texto:' + i] = a.id; });
     items[rp] = m;
     pageEntries.push({ id: rp, idx: pageIdx(order++), tpl: NB_TPL[p.tpl] || 'Blank' });
   }
@@ -493,6 +574,12 @@ export async function buildPack(doc, anns, modified) {
     + lines.join('\n') + '\n]}\n';
   return { text, items, pages: pagesMap };
 }
+
+// Markdown simples de volta a texto puro (texto digitado no Leitor numa caixa que veio do reMarkable)
+function plainOf(md) {
+  return String(md || '').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*]\s+\[[ xX]\]\s+/gm, '').replace(/^\s*[-*]\s+/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/\*(.+?)\*/g, '$1');
+}
+const MD_OF = { 2: t => '## ' + t, 3: t => '**' + t + '**', 4: t => '- ' + t, 5: t => '  - ' + t, 6: t => '- [ ] ' + t, 7: t => '- [x] ' + t };
 
 // ---------------- reMarkable -> Leitor ----------------
 export function parsePack(text) {
@@ -520,9 +607,9 @@ function pageOrder(o) {
   return { pages: out, name };
 }
 
-function lineToInk(l, docId, pageKey, idv) {
+function lineToInk(l, docId, pageKey, idv, ox = -RW / 2) {
   const hl = MARKERS.has(l.tool);
-  const pts = l.pts.map(p => [Math.round((p[0] + RW / 2) / K * 100) / 100, Math.round(p[1] / K * 100) / 100, Math.round((p[3] || 0.5) * 100) / 100]);
+  const pts = l.pts.map(p => [Math.round((p[0] - ox) / K * 100) / 100, Math.round(p[1] / K * 100) / 100, Math.round((p[3] || 0.5) * 100) / 100]);
   const avgW = l.pts.reduce((s, p) => s + (p[2] || 0), 0) / l.pts.length / K;
   const avgP = pts.reduce((s, p) => s + p[2], 0) / pts.length;
   const width = hl ? Math.max(6, avgW || 12) : Math.max(0.3, (avgW || 1.5) / (0.55 + 0.9 * avgP));
@@ -535,7 +622,7 @@ export async function applyPack(o) {
   const { pages: rmPages, name } = pageOrder(o);
   let doc = (await S.allDocs()).find(d => d.rmNb && d.rmNb.rmId === o.id);
   const out = { doc: null, added: 0, removed: 0, created: false };
-  if (doc && doc.rmNb.recv === o.modified) { out.doc = doc; return out; }
+  if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) { out.doc = doc; return out; }
   if (!doc) {
     doc = { id: 'rmnb' + hex32(o.id).slice(0, 16), kind: 'notebook', name: name || o.name || 'Caderno do reMarkable', added: Date.now(), opened: 0,
       lastKey: '', lastY: 0, meta: {}, projects: [], bookmarks: [], blanks: [], margins: {}, briefing: '', pages: [], tpl: 'lined', coverColor: '',
@@ -545,7 +632,18 @@ export async function applyPack(o) {
     out.created = !ex;
   }
   const link = doc.rmNb;
-  link.pages = link.pages || {}; link.items = link.items || {};
+  link.pages = link.pages || {}; link.items = link.items || {}; link.ox = link.ox || {};
+  // cadernos trazidos pela versão 1 (sem as âncoras do texto nem a largura extra): refaz do zero
+  if (link.origin === 'remarkable' && (link.v || 1) < 2 && !out.created) {
+    const old = await S.annots(doc.id);
+    const mine = new Set([].concat(...Object.values(link.items).map(m => Object.values(m))));
+    const gone = old.filter(a => mine.has(a.id));
+    if (gone.length) await S.delAnnots(gone, { noUndo: true });
+    const pg = new Set(Object.keys(link.pages));
+    doc.pages = doc.pages.filter(p => !pg.has(p.id) || old.some(a => a.pageKey === 'n' + p.id && !mine.has(a.id)));
+    link.pages = {}; link.items = {}; link.ox = {}; delete link.recv;
+  }
+  link.v = 2;
   const rev = new Map(Object.entries(link.pages).map(([lp, rp]) => [rp, lp]));
   const anns = await S.annots(doc.id);
   const byId = new Map(anns.map(a => [a.id, a]));
@@ -558,18 +656,27 @@ export async function applyPack(o) {
     if (b64) { try { parsed = readPage(b64ToU8(b64)); } catch (e) { console.warn(e); } }
     let lp = rev.get(rp.id);
     let page = lp ? doc.pages.find(p => p.id === lp) : null;
-    // altura: a página do reMarkable pode crescer para baixo
-    let maxY = 0;
-    for (const l of parsed.lines) for (const p of l.pts) maxY = Math.max(maxY, p[1]);
-    for (const im of parsed.images) for (let k = 1; k < 8; k += 2) maxY = Math.max(maxY, im.q[k]);
+    // tamanho: a página do reMarkable pode crescer para baixo e para os lados
+    let maxY = 0, minX = -RW / 2, maxX = RW / 2;
+    for (const l of parsed.lines) for (const p of l.pts) { maxY = Math.max(maxY, p[1]); minX = Math.min(minX, p[0] - 10); maxX = Math.max(maxX, p[0] + 10); }
+    for (const im of parsed.images) for (let k = 0; k < 8; k += 2) { maxY = Math.max(maxY, im.q[k + 1]); minX = Math.min(minX, im.q[k]); maxX = Math.max(maxX, im.q[k]); }
+    for (const pa of parsed.paras || []) if (pa.text.trim()) maxY = Math.max(maxY, pa.y + 80);
     const needH = Math.max(PH, maxY / K + 30);
     if (!page) {
-      page = NB.newPage(RM_TPL(rp.tpl), PW, needH);
+      // margem esquerda: o que passou da folha para a esquerda continua visível (a página do Leitor fica mais larga)
+      link.ox[rp.id] = Math.min(-RW / 2, Math.floor(minX));
+      page = NB.newPage(RM_TPL(rp.tpl), Math.max(PW, Math.ceil((maxX - link.ox[rp.id]) / K)), needH);
       page.id = 'r' + hex32(o.id + '/' + rp.id).slice(0, 12);
       if (doc.pages.some(p => p.id === page.id)) page = doc.pages.find(p => p.id === page.id);
       else doc.pages.splice(prevIdx + 1, 0, page);
       link.pages[page.id] = rp.id;
-    } else if (page.h < needH) page.h = Math.ceil(needH);
+    } else {
+      if (page.h < needH) page.h = Math.ceil(needH);
+      const ox0 = link.ox[rp.id] !== undefined ? link.ox[rp.id] : -RW / 2;
+      const needW = (maxX - ox0) / K;
+      if ((page.w || PW) < needW) page.w = Math.ceil(needW);
+    }
+    const ox = link.ox[rp.id] !== undefined ? link.ox[rp.id] : -RW / 2;
     prevIdx = doc.pages.indexOf(page);
     seenPages.add(page.id);
     const pageKey = 'n' + page.id;
@@ -581,7 +688,7 @@ export async function applyPack(o) {
       if (map[l.key]) continue;
       const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + l.key);
       map[l.key] = idv;
-      if (!byId.has(idv)) { puts.push(lineToInk(l, doc.id, pageKey, idv)); out.added++; }
+      if (!byId.has(idv)) { puts.push(lineToInk(l, doc.id, pageKey, idv, ox)); out.added++; }
     }
     // figuras
     for (const im of parsed.images) {
@@ -594,7 +701,7 @@ export async function applyPack(o) {
       if (!pb) continue;
       try {
         const st = await NB.storeImage(new Blob([b64ToU8(pb)], { type: 'image/png' }));
-        const qq = im.q.map((v, i) => i % 2 === 0 ? (v + RW / 2) / K : v / K);
+        const qq = im.q.map((v, i) => i % 2 === 0 ? (v - ox) / K : v / K);
         const cx = (qq[0] + qq[2] + qq[4] + qq[6]) / 4, cy = (qq[1] + qq[3] + qq[5] + qq[7]) / 4;
         const w = Math.hypot(qq[2] - qq[0], qq[3] - qq[1]), hh = Math.hypot(qq[6] - qq[0], qq[7] - qq[1]);
         const rot = Math.round(Math.atan2(qq[3] - qq[1], qq[2] - qq[0]) * 180 / Math.PI * 10) / 10;
@@ -603,17 +710,26 @@ export async function applyPack(o) {
         puts.push(a); out.added++;
       } catch (e) { console.warn(e); }
     }
-    // texto digitado no reMarkable -> caixa de texto (atualiza a mesma caixa)
-    if (parsed.text.trim()) {
-      present.add('texto');
-      const idv = map['texto'] || ('rn' + hash(o.id + '/' + rp.id + '/texto'));
-      map['texto'] = idv;
-      const old = byId.get(idv);
-      if (!old || old.md !== parsed.text) {
-        puts.push(Object.assign({}, old || { id: idv, kind: 'tbox', docId: doc.id, pageKey, x: 234 / K, y: 234 / K, w: 936 / K }, { md: parsed.text, rmText: true }));
-        if (!old) out.added++;
-      }
+    // texto digitado no reMarkable -> uma caixa por parágrafo, na altura dele (assim a escrita à mão
+    // presa ao texto fica no lugar certo); só refaz as caixas quando o texto muda
+    const paras = (parsed.paras || []).filter(pa => pa.text.trim());
+    const tsig = hash(JSON.stringify(paras.map(pa => [pa.text, pa.style, Math.round(pa.y)])));
+    const oldText = Object.keys(map).filter(k => k === 'texto' || k.startsWith('texto:'));
+    const same = map['texto#'] === tsig;
+    if (same) oldText.forEach(k => present.add(k));
+    else {
+      for (const k of oldText) { const a = byId.get(map[k]); if (a) dels.push(a); delete map[k]; }
+      paras.forEach((pa, i) => {
+        const idv = 'rn' + hash(o.id + '/' + rp.id + '/texto/' + tsig + '/' + i);
+        const key = 'texto:' + i;
+        present.add(key); map[key] = idv;
+        const md = (MD_OF[pa.style] || (t => t))(pa.text);
+        puts.push({ id: idv, kind: 'tbox', docId: doc.id, pageKey, x: ((parsed.textPos ? parsed.textPos[0] : -468) - ox) / K,
+          y: Math.max(0, pa.y - 10) / K, w: 936 / K, md, rmText: true, rmMd: md, rmPlain: pa.text, rmStyle: pa.style });
+        out.added++;
+      });
     }
+    map['texto#'] = tsig; present.add('texto#');
     // o que saiu daqui e foi apagado lá
     for (const [key, annId] of Object.entries(map)) {
       if (present.has(key)) continue;
