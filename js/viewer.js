@@ -407,14 +407,38 @@ export class Viewer {
     }
     // caderno: botão para mais uma página no fim
     if (this.isNb && this.pages.length) {
-      this.pagesEl.appendChild(h('div.nbmore', h('button.sbtn', { type: 'button', onclick: () => this.app.nbAddPage(this, this.pages[this.pages.length - 1].index) }, icon('plus', 18), h('span', 'Nova página'))));
+      const lastP = this.pages[this.pages.length - 1];
+      this.pagesEl.appendChild(h('div.nbmore',
+        this.rmInfinite() && lastP.tpl !== 'cover' ? h('button.sbtn', { type: 'button', title: 'A página cresce para baixo, como no reMarkable', onclick: () => { const sl = this.slots.get(lastP.key); if (sl) this.growNbPage(sl, lastP.h, 600); } }, icon('plus', 18), h('span', 'Mais espaço nesta página')) : null,
+        h('button.sbtn', { type: 'button', onclick: () => this.app.nbAddPage(this, this.pages[this.pages.length - 1].index) }, icon('plus', 18), h('span', 'Nova página'))));
     }
     this.updateBookmarks();
+  }
+
+  // caderno ligado ao reMarkable: a página cresce para baixo (como lá), em vez de criar outra
+  rmInfinite() { return !!(this.isNb && this.doc && this.doc.rmNb && !this.doc.rmNb.off); }
+
+  growNbPage(s, minY, extra = 300) {
+    if (!s || !s.p || s.p.tpl === 'cover') return;
+    const dp = (this.doc.pages || []).find(x => 'n' + x.id === s.p.key);
+    if (!dp) return;
+    const h2 = Math.ceil(Math.max(s.p.h, minY) + extra);
+    dp.h = h2; s.p.h = h2;
+    this.sizeSlot(s);
+    s.rendered = 0;
+    Promise.resolve(this.renderSlot(s)).catch(() => {});
+    if (!fastPen.holding(this)) this.drawOverlay(s);
+    S.saveDoc(this.doc, { noUndo: true });
   }
 
   // escreveu perto do fim da última página do caderno: já cria a próxima (como um caderno sem fim)
   maybeAutoPage(s, pts) {
     if (s && s.p && s.p.gap) { this.growGap(s, pts); return; }
+    if (this.rmInfinite() && pts && pts.length) {
+      const my = Math.max(...pts.map(q => q[1]));
+      if (my > s.p.h - 90) this.growNbPage(s, my);
+      return;
+    }
     if (!this.isNb || this.autoAdding || !pts || !pts.length) return;
     const last = this.pages[this.pages.length - 1];
     if (!last || s.p.key !== last.key || last.tpl === 'cover') return;

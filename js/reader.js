@@ -1603,6 +1603,7 @@ export class Reader {
       { icon: 'link', label: 'Copiar link desta página (colar num texto ou caderno)', onclick: () => this.copyPageLink(v, p.key) },
       { icon: 'copy', label: 'Duplicar página', onclick: async () => { await S.group(v.doc.id, () => NB.duplicatePage(v.doc, p.index)); await this.nbRefresh(v); } },
       p.tpl === 'cover' ? { icon: 'notebook', label: 'Cor da capa…', onclick: () => this.coverMenu(v.doc, x, y, () => this.nbRefresh(v)) } : null,
+      p.tpl === 'cover' ? null : { icon: 'plus', label: 'Mais espaço embaixo (página infinita)', onclick: () => { const sl = v.slots && v.slots.get(p.key); if (sl) v.growNbPage(sl, p.h, 600); } },
       p.tpl === 'cover' ? null : { icon: 'pages', label: 'Modelo da página…', onclick: () => popMenu(x, y, NB.TEMPLATES.map(([id, l]) => ({ label: (p.tpl === id ? '✓ ' : '') + l, onclick: async () => { await NB.setTemplate(v.doc, p.index, id); await this.nbRefresh(v); } }))) },
       p.index > 0 ? { icon: 'back', label: 'Mover para cima', onclick: async () => { await NB.movePage(v.doc, p.index, -1); await this.nbRefresh(v); v.goTo(p.key, 0, { noHist: true }); } } : null,
       p.index < v.pages.length - 1 ? { icon: 'fwd', label: 'Mover para baixo', onclick: async () => { await NB.movePage(v.doc, p.index, 1); await this.nbRefresh(v); v.goTo(p.key, 0, { noHist: true }); } } : null,
