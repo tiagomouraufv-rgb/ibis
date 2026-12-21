@@ -54,6 +54,7 @@ const P = {
   rec: '<circle cx="12" cy="12" r="7"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
+  html: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   digest: '<path d="M4 5h11a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 13h6"/>',
   translate: '<path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8"/><path d="M13 20l4-9 4 9M14.5 17h5"/>',

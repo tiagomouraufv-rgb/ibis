@@ -70,13 +70,14 @@ export class Library {
     const m = this.main; if (!m) return;
     clear(m);
     const search = h('input', { type: 'search', placeholder: 'Buscar em tudo: títulos, texto dos PDFs, notas, Digest…', value: this.q });
-    const fileIn = h('input', { type: 'file', accept: 'application/pdf,.pdf,.djvu,.djv,image/vnd.djvu,image/x-djvu,.md,.markdown,.txt,text/markdown,text/plain,image/*', multiple: true, style: { display: 'none' } });
+    const fileIn = h('input', { type: 'file', accept: 'application/pdf,.pdf,.djvu,.djv,image/vnd.djvu,image/x-djvu,.md,.markdown,.txt,text/markdown,text/plain,image/*,.html,.htm,text/html', multiple: true, style: { display: 'none' } });
     fileIn.addEventListener('change', () => this.app.importFiles([...fileIn.files], this.view.startsWith('projeto:') ? this.view.slice(8) : null));
     m.append(h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), h('h1', await this.title()), h('div.grow'),
       h('div.newgroup', { role: 'group', 'aria-label': 'Novo' },
         h('button.ng', { type: 'button', onclick: () => fileIn.click() }, icon('plus', 18), h('span', 'Abrir PDF, DjVu ou .md')),
         h('button.ng', { type: 'button', onclick: () => this.newText() }, icon('text', 18), h('span', 'Novo texto')),
-        h('button.ng', { type: 'button', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno'))), fileIn),
+        h('button.ng', { type: 'button', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno')),
+        h('button.ng', { type: 'button', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML'))), fileIn),
       h('div.lsearch', h('div.searchbox', icon('search', 18), search)));
     const body = h('div.lbody');
     m.appendChild(body);
@@ -154,11 +155,11 @@ export class Library {
     }
     // biblioteca principal: três colunas (PDF, caderno, texto), em ordem alfabética
     const cols = h('div.libcols');
-    for (const [kind, label, ic] of [['pdf', 'PDFs', 'doc'], ['notebook', 'Cadernos', 'notebook'], ['text', 'Textos', 'text']]) {
+    for (const [kind, label, ic] of [['pdf', 'PDFs', 'doc'], ['notebook', 'Cadernos', 'notebook'], ['text', 'Textos', 'text'], ['html', 'HTML', 'html']]) {
       const list = sortDocs(docs.filter(d => docKind(d) === kind), 'alfa');
       const col = h('section.libcol', h('h2.libcolh', icon(ic, 18), h('span', label), h('span.muted', String(list.length))));
       const sc = h('div.libcolscroll');
-      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : 'Nenhum texto.'));
+      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
       for (const d of list) sc.appendChild(this.row(d));
       col.appendChild(sc);
       cols.appendChild(col);
@@ -357,6 +358,17 @@ export class Library {
     void showProj;
   }
 
+  // biblioteca de HTML: importar arquivo(s) ou colar o código
+  async newHtml(e) {
+    const HL = await import('./htmllib.js');
+    const pid = this.view.startsWith('projeto:') ? this.view.slice(8) : null;
+    const r = e.currentTarget.getBoundingClientRect();
+    popMenu(r.left, r.bottom + 6, [
+      { icon: 'upload', label: 'Escolher arquivo(s) .html…', onclick: async () => { const made = await HL.importHtmlFiles(await HL.pickHtmlFile(), pid); if (made.length) { toast(made.length + ' página(s) HTML guardada(s).'); this.renderMain(); if (made.length === 1) this.app.openDoc(made[0].id); } } },
+      { icon: 'plus', label: 'Colar o código HTML…', onclick: async () => { const d = await HL.pasteHtml(pid); if (d) { this.renderMain(); this.app.openDoc(d.id); } } },
+    ]);
+  }
+
   async newText() {
     const name = await promptBox('Novo texto', 'Nome', 'Texto ' + new Date().toLocaleDateString('pt-BR'), 'Criar');
     if (name === null) return;
@@ -374,6 +386,7 @@ export class Library {
   }
 
   async thumb(d, el, small) {
+    if (d.kind === 'html') { el.classList.add('txcover', 'htmlcover'); if (small) el.appendChild(icon('html', 22)); else el.appendChild(h('div.txthumb', h('div.txt-t', S.docTitle(d)), h('div.txt-b', '⟨/⟩ Página HTML · toque para abrir'))); return; }
     if (small && d.kind === 'text') { el.classList.add('txcover'); el.appendChild(icon('text', 22)); return; }
     if (d.kind === 'text') {
       const md = d.md || '';
@@ -401,10 +414,12 @@ export class Library {
     } catch (e) { el.appendChild(h('div.muted', 'PDF')); }
   }
 
-  docMenu(d, x, y) {
+  async docMenu(d, x, y) {
+    const HL = d.kind === 'html' ? await import('./htmllib.js') : null;
     popMenu(x - 220, y, [
       { icon: 'doc', label: 'Abrir', onclick: () => this.app.openDoc(d.id) },
-      { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
+      HL ? null : { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
+      ...(HL ? HL.htmlDocItems(d, { reload: () => this.renderMain() }) : []),
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); } },
       { icon: 'pages', label: 'Abrir em nova janela', onclick: () => this.app.newWindow(d.id) },
       d.kind ? null : { icon: 'tag', label: 'Dados do artigo (DOI, ABNT, BibTeX)', onclick: () => openMetaDialog(d) },
@@ -412,7 +427,7 @@ export class Library {
       this.view.startsWith('projeto:') ? { icon: 'folder', label: 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
       d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },
-      d.kind === 'notebook' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
+      d.kind === 'notebook' || d.kind === 'html' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
       d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => (await import('./rmnb.js')).toggleDialog(d) } : null,
       d.kind === 'notebook' ? { icon: 'notebook', label: 'Capa…', onclick: () => this.app.reader.coverMenu(d, x - 220, y, () => this.renderMain()) } : null,
       { icon: 'ai', label: 'Resumo das anotações (IA)', onclick: () => openBriefing([d], S.docTitle(d)) },
@@ -520,8 +535,8 @@ export class Library {
 // ---------- ordem e rótulos ----------
 const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
 function cmp(a, b) { return collator.compare(a || '', b || ''); }
-export function docKind(d) { return d.kind === 'notebook' ? 'notebook' : d.kind === 'text' ? 'text' : 'pdf'; }
-function kindIcon(d) { return docKind(d) === 'notebook' ? 'notebook' : docKind(d) === 'text' ? 'text' : 'doc'; }
+export function docKind(d) { return d.kind === 'notebook' ? 'notebook' : d.kind === 'text' ? 'text' : d.kind === 'html' ? 'html' : 'pdf'; }
+function kindIcon(d) { return docKind(d) === 'notebook' ? 'notebook' : docKind(d) === 'text' ? 'text' : docKind(d) === 'html' ? 'html' : 'doc'; }
 // campos que só registram leitura (não contam como edição)
 const VIEW_FIELDS = new Set(['opened', 'lastKey', 'lastY', 'thumb', 'textPos', 'updated', 'fts', 'colSetup', 'colMode', 'inkOpen', 'fav']);
 export function lastEdit(d, annEdit) {
@@ -536,11 +551,13 @@ export function sortDocs(list, how, annEdit) {
   return out;
 }
 function metaLine(d) {
+  if (d.kind === 'html') return 'HTML · ' + Math.max(1, Math.round((d.html || '').length / 1024)) + ' KB';
   if (d.kind === 'text') return 'Texto · ' + plainText(d.md || '').split(/\s+/).filter(Boolean).length + ' palavras';
   if (d.kind === 'notebook') return 'Caderno · ' + (d.pages || []).length + ' página(s)';
   return [d.meta && d.meta.year, d.meta && d.meta.journal].filter(Boolean).join(' · ') || (d.fileName || 'PDF');
 }
 function resumeWhere(d) {
+  if (d.kind === 'html') return 'HTML';
   if (d.kind === 'text') return 'texto';
   const k = d.lastKey || '';
   if (d.kind === 'notebook') return 'caderno';

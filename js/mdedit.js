@@ -59,12 +59,18 @@ export class MdEditBase {
       b('▣ Caixa', 'Caixa de nota (callout do Obsidian): Nota, Dica, Atenção, Pergunta, Exemplo…', e => this.calloutPick(e)),
       b('</>', 'Código', () => this.wrapSel('`', '`')),
       b('▦', 'Tabela: escolha linhas e colunas', e => this.tableMenu(e)),
+      b('▶ HTML', 'Simulação HTML: escolha uma da biblioteca, importe um arquivo ou cole o código', e => this.simPick(e)),
       h('span.fsep'),
       b('$x$', 'Equação no texto', () => this.wrapSel('$', '$')),
       b('$$', 'Equação destacada', () => this.block('$$\n', '\n$$')),
       b('(n)', 'Numerar equação (\\eqn): numera a equação onde está o cursor, ou cria uma nova numerada', () => this.numberEq()),
       b('ref', 'Citar equação numerada (\\eqref): escolha a equação; o nome é criado sozinho', e => this.refMenu(e)),
     ];
+  }
+
+  async simPick(e, put) {
+    const { simMenu } = await import('./htmllib.js');
+    simMenu(Math.max(8, e.clientX - 100), e.clientY + 12, put || (t => this.blockAt(t)));
   }
 
   // transforma as linhas selecionadas (ou a linha do cursor) numa caixa de nota

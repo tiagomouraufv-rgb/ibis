@@ -19,8 +19,9 @@ import { pickDocument } from './picker.js';
 import * as WIN from './windows.js';
 import { bindDrop, noDrop } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
+import * as HL from './htmllib.js';
 
-const VERSION = '1.13.3';
+const VERSION = '1.14.0';
 
 class App {
   constructor() {
@@ -295,6 +296,8 @@ class App {
     void m;
   }
   async openSplit(docId, at) {
+    const sd = await S.getDoc(docId);
+    if (sd && sd.kind === 'html') return this.openDoc(docId);
     const cur = this.screenOn(0);
     if (!cur) return;
     this.split = true;
@@ -366,6 +369,8 @@ class App {
   async openDoc(id, at, side) {
     const doc = await S.getDoc(id);
     if (!doc) { toast('Documento não encontrado.'); return; }
+    // página HTML: abre por cima de tudo, em tela cheia (iframe isolado)
+    if (doc.kind === 'html') { (await import('./htmllib.js')).openHtmlView(doc); return; }
     side = this.split ? (side === undefined || side === null ? this.side : side) : 0;
     const isText = doc.kind === 'text';
     const scr = isText ? this.texts[side] : this.readers[side];
@@ -390,6 +395,8 @@ class App {
   openAt(docId, pageKey, y) { return this.openDoc(docId, { key: pageKey || 'p1', y: y || 0 }); }
 
   onPop() {
+    // tela cheia de uma página HTML: o "voltar" só fecha ela
+    if (HL && HL.closeHtmlView()) return;
     if (this.split) { this.exitSplit(this.side); return; }
     // botão "voltar" do Android: do leitor/Digest para a biblioteca
     if (this.reader.root.isConnected || this.digestScreen.root.isConnected || this.textScreen.root.isConnected) { this.mount(this.library.root); this.library.render(); }
@@ -399,6 +406,15 @@ class App {
 
   async importFiles(files, projectId) {
     let n = 0, restored = 0, adobe = 0, last = null;
+    // páginas HTML: vão para a coluna HTML da biblioteca
+    const HLm = await import('./htmllib.js');
+    const htmls = [...files].filter(f => HLm.isHtmlFile(f));
+    if (htmls.length) {
+      const made = await HLm.importHtmlFiles(htmls, projectId);
+      if (made.length) toast(made.length + ' página(s) HTML guardada(s) na biblioteca.');
+      files = [...files].filter(f => !htmls.includes(f));
+      if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) this.openDoc(made[0].id); return; }
+    }
     // Markdown (.md) e texto (.txt): viram "textos" do app; imagens escolhidas junto viram as figuras deles
     const MI = await import('./mdimport.js');
     const mds = [...files].filter(f => MI.isMdFile(f) && !/\.pdf$/i.test(f.name));
@@ -476,7 +492,7 @@ class App {
 
   // texto de todas as páginas, para a busca geral (roda aos poucos, em segundo plano)
   async indexDoc(doc) {
-    if (!doc || doc.kind === 'notebook' || doc.kind === 'text' || await S.getTexts(doc.id)) return;
+    if (!doc || doc.kind === 'notebook' || doc.kind === 'text' || doc.kind === 'html' || await S.getTexts(doc.id)) return;
     try {
       const hd = await openPdf(doc);
       const pages = [];

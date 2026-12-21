@@ -127,6 +127,7 @@ export class TextScreen extends MdEditBase {
       rb('image', 'Imagem ou GIF (colar ou arquivo)', e => this.imageMenu(e)),
       rb('video', 'Vídeo do YouTube', () => this.addVideo()),
       rb('mic', 'Nota de voz', () => this.addAudio()),
+      rb('html', 'Simulação HTML (da biblioteca, de um arquivo ou colando o código)', e => { const r = e.currentTarget.getBoundingClientRect(); this.simPick({ clientX: r.right + 108, clientY: r.top - 12 }, t => this.addBlock(t)); }),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
       rb('link', 'Link (selecione o texto antes, ou toque num bloco)', e => this.need() && this.linkMenu(e)),

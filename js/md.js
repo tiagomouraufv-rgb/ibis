@@ -99,9 +99,19 @@ function renderTex(tex, display) {
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 // Markdown -> HTML seguro. start: número da última equação antes desta caixa.
+// simulação HTML: cartão (estático no PDF e nas exportações; o app dá vida com ▶)
+function simCard(attrs, title) {
+  return '\n<div class="simcard" ' + attrs + ' data-title="' + escapeHtml(title) + '"><p>▶ Simulação HTML: ' + escapeHtml(title) + '</p></div>\n';
+}
+function simsIn(s) {
+  s = s.replace(/^[ \t]*```html[^\n]*\n([\s\S]*?)\n?[ \t]*```[ \t]*$/gim, (m, code) => simCard('data-code="' + encodeURIComponent(code) + '"', 'Simulação'));
+  s = s.replace(/^[ \t]*!\[([^\]\n]*)\]\(html:([\w-]+)\)[ \t]*$/gm, (m, t, id) => simCard('data-sim="' + id + '"', t || 'Simulação'));
+  return s;
+}
+
 export function renderMarkdown(src, start = 0, labels = {}) {
   const code = [];
-  let s = protectCode(String(src || ''), code);
+  let s = protectCode(simsIn(String(src || '')), code);
   s = embedsIn(s);
   const math = [];
   let n = start;
@@ -123,7 +133,7 @@ export function renderMarkdown(src, start = 0, labels = {}) {
   s = s.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
   s = restoreCode(s, code);
   let html = marked.parse(s);
-  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-t', 'data-audio', 'data-title'] });
+  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-t', 'data-audio', 'data-title', 'data-sim', 'data-code'] });
   html = html.replace(/<p>KATEXPHD(\d+)X<\/p>/g, (_, i) => math[+i]).replace(/KATEXPH[DI](\d+)X/g, (_, i) => math[+i]);
   return html;
 }
@@ -188,5 +198,5 @@ export function headings(src) {
 }
 
 export function plainText(src) {
-  return String(src || '').replace(/\[!\w+\]/g, '').replace(/!\[[^\]]*\]\((?:img|audio):[\w-]+\)/g, ' ').replace(/\$\$[\s\S]*?\$\$/g, ' [equação] ').replace(/[#*_>`=]/g, '').replace(/\s+/g, ' ').trim();
+  return String(src || '').replace(/```html[\s\S]*?```/gi, ' [simulação] ').replace(/!\[([^\]]*)\]\(html:[\w-]+\)/g, ' [simulação $1] ').replace(/\[!\w+\]/g, '').replace(/!\[[^\]]*\]\((?:img|audio):[\w-]+\)/g, ' ').replace(/\$\$[\s\S]*?\$\$/g, ' [equação] ').replace(/[#*_>`=]/g, '').replace(/\s+/g, ' ').trim();
 }

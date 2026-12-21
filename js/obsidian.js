@@ -112,6 +112,7 @@ export async function vaultZip(docIds) {
   const files = {};
   const docs = (await S.allDocs()).filter(d => !docIds || docIds.includes(d.id));
   for (const d of docs) {
+    if (d.kind === 'html') { files['HTML/' + noteFileName(d) + '.html'] = strToU8(d.html || ''); continue; }
     if (d.kind === 'text') {
       const TX = await import('./textdoc.js');
       Object.assign(files, await TX.textObsidianFiles(d, 'Textos'));

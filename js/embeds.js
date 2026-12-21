@@ -5,6 +5,7 @@ import { fileUrl } from './notebook.js';
 import { slugify } from './md.js';
 import { decorateCallout } from './callouts.js';
 import { isEink, freezeIfGif } from './eink.js';
+import { hydrateSim } from './htmllib.js';
 
 
 export function ytPlayer(id, t) {
@@ -46,6 +47,8 @@ export function hydrate(el, ctx = {}) {
     const id = d.dataset.yt; const t = +d.dataset.t || 0;
     d.replaceWith(ytPlayer(id, t));
   });
+  // simulação HTML: cartão com ▶ (roda num iframe isolado só depois do toque)
+  el.querySelectorAll('div.simcard').forEach(d => hydrateSim(d));
   // áudio (nota de voz)
   el.querySelectorAll('div.aud[data-audio]').forEach(d => {
     const a = h('audio', { controls: true, preload: 'metadata' });
