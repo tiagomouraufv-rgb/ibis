@@ -876,3 +876,7 @@ html[data-form="phone"] .libcols { grid-template-columns: minmax(0, 1fr); }
 .simidle { width: 100%; min-height: 120px; border: 0; background: var(--soft); color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
 .simplay { width: 54px; height: 54px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 22px; display: flex; align-items: center; justify-content: center; padding-left: 4px; }
 html[data-eink] .simplay { background: #000; }
+
+.simfiles { display: flex; flex-direction: column; gap: 6px; }
+.simfiles > .sbtn { text-align: left; }
+.simfile { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

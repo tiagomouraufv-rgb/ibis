@@ -125,6 +125,7 @@ export async function deleteDoc(id) {
   const recs = await db.byIndex('recordings', 'docId', id);
   const audio = anns.filter(a => a.audioId).map(a => a.audioId).concat(anns.filter(a => a.fileId).map(a => a.fileId)).concat(recs.map(r => r.fileId));
   if (doc.md) String(doc.md).replace(/\]\((?:img|audio):([\w-]+)\)/g, (m, fid) => { audio.push(fid); return m; });
+  for (const k in doc.htmlFiles || {}) if (doc.htmlFiles[k].f) audio.push(doc.htmlFiles[k].f);
   await db.delMany('annots', anns.map(a => a.id));
   await db.delMany('recordings', recs.map(r => r.id));
   await db.delMany('files', [doc.fileId].concat(audio).filter(Boolean));
@@ -219,6 +220,9 @@ export async function redo(docId) {
 }
 
 // ---------- arquivos de áudio ----------
+// apaga um arquivo solto daqui e dos outros aparelhos
+export async function dropFile(id) { await db.del('files', id); await tomb([id]); dirty(); }
+
 export async function saveAudio(blob) {
   const id = uid('au');
   const { withDuration } = await import('./webmfix.js');

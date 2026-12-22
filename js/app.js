@@ -21,7 +21,7 @@ import { bindDrop, noDrop } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '1.14.2';
+const VERSION = '1.15.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -154,6 +154,11 @@ class App {
   androidBack() {
     const pop = document.querySelector('.popmenu, .refpop, .lookpop, .recentbar, .tablepick, .pagejump');
     if (pop) { pop.remove(); return true; }
+    if (HL.htmlViewOpen()) {
+      const m = [...document.querySelectorAll('.modal-back')].pop();
+      if (m) { const c = m.querySelector('.modal-head .ibtn'); if (c) c.click(); else m.remove(); } else HL.closeHtmlView();
+      return true;
+    }
     if (this.split) {
       const mb0 = [...document.querySelectorAll('.modal-back')].pop();
       if (mb0) { const c = mb0.querySelector('.modal-head .ibtn'); if (c) c.click(); else mb0.remove(); return true; }

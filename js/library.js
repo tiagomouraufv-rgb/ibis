@@ -247,7 +247,7 @@ export class Library {
       return;
     }
     const groups = sort === 'tipo'
-      ? [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs']].map(([k, l]) => [l, sortDocs(here.filter(d => docKind(d) === k), 'alfa')]).filter(g => g[1].length)
+      ? [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs'], ['html', 'HTML']].map(([k, l]) => [l, sortDocs(here.filter(d => docKind(d) === k), 'alfa')]).filter(g => g[1].length)
       : [[null, sortDocs(here, sort, this.annEdit)]];
     for (const [label, list] of groups) {
       if (label) body.appendChild(h('h2.sech', label + ' (' + list.length + ')'));

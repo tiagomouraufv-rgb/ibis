@@ -374,13 +374,21 @@ public class MainActivity extends Activity {
     private class Client extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            return assetLoader.shouldInterceptRequest(request.getUrl());
+            Uri u = request.getUrl();
+            if (u.getHost() != null && u.getHost().endsWith(HTML_HOST)) {
+                String page = "/".equals(u.getPath()) ? htmlPages.get(u.getHost()) : null;
+                WebResourceResponse r = new WebResourceResponse("text/html", "utf-8", new java.io.ByteArrayInputStream((page == null ? "" : page).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                if (page == null) r.setStatusCodeAndReasonPhrase(404, "Not Found");
+                return r;
+            }
+            return assetLoader.shouldInterceptRequest(u);
         }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri u = request.getUrl();
             if (HOST.equals(u.getHost())) return false;
+            if (!request.isForMainFrame() && u.getHost() != null && u.getHost().endsWith(HTML_HOST)) return false;
             openExternal(u.toString());   // sites, obsidian://, etc. abrem fora do app
             return true;
         }
@@ -821,6 +829,10 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- páginas HTML que precisam de endereço próprio (YouTube, IndexedDB, cookies) ----------
+    private static final String HTML_HOST = ".leitorhtml.invalid";
+    private final Map<String, String> htmlPages = new java.util.concurrent.ConcurrentHashMap<>();
+
     // ---------- atualização do app ----------
     private static final String UPDATE_URL = "https://github\\.com/tiagomouraufv-rgb/ibis/releases/download/v[0-9.]+/Leitor-[0-9.]+\\.apk";
 
@@ -933,6 +945,9 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void htmlPage(String host, String html) { if (host != null && html != null && host.endsWith(HTML_HOST)) htmlPages.put(host, html); }
 
         // Atualização: baixa o APK do repositório e abre o instalador. O Android só aceita por cima
         // um APK assinado com a mesma chave deste app.

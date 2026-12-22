@@ -195,7 +195,7 @@ async function localDocBundle(doc) {
 }
 async function neededFiles() {
   const ids = new Set();
-  for (const d of await db.all('docs')) { if (d.fileId) ids.add(d.fileId); if (d.md) String(d.md).replace(/\]\((?:img|audio):([\w-]+)\)/g, (m, id) => { ids.add(id); return m; }); }
+  for (const d of await db.all('docs')) { if (d.fileId) ids.add(d.fileId); for (const k in d.htmlFiles || {}) if (d.htmlFiles[k].f) ids.add(d.htmlFiles[k].f); if (d.md) String(d.md).replace(/\]\((?:img|audio):([\w-]+)\)/g, (m, id) => { ids.add(id); return m; }); }
   for (const a of await db.all('annots')) { if (a.audioId) ids.add(a.audioId); if (a.fileId) ids.add(a.fileId); }
   for (const r of await db.all('recordings')) if (r.fileId) ids.add(r.fileId);
   for (const it of (await S.digest()).items) { if (it.audio) ids.add(it.audio); for (const n of it.images || []) ids.add(String(n).split('.')[0]); }
@@ -217,6 +217,11 @@ export function mergeFields(local, remote) {
       if (k in remote) out[k] = remote[k]; else delete out[k];
       fts[k] = rf[k];
     } else if (!(k in local) && (k in remote) && !(lf[k])) out[k] = remote[k];
+  }
+  // páginas HTML: dados e arquivos se juntam item a item (vale o mais recente de cada um)
+  for (const k of ['htmlState', 'htmlFiles']) if (local[k] && remote[k]) {
+    out[k] = Object.assign({}, local[k]);
+    for (const i in remote[k]) if (!out[k][i] || (remote[k][i].t || 0) > (out[k][i].t || 0)) out[k][i] = remote[k][i];
   }
   out.fts = fts;
   out.updated = Math.max(local.updated || 0, remote.updated || 0);
