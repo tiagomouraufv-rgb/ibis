@@ -1584,8 +1584,14 @@ export class Reader {
       const el = v.boxEl(s, o.id); return [o.y, o.y + (el ? el.offsetHeight / v.scale : need)];
     }).sort((m, n) => m[0] - n[0]);
     const free = q => q + need <= p.h && boxes.every(([a0, a1]) => q >= a1 || q + need <= a0);
-    const y = [y0, ...boxes.map(b => b[1] + 10), 20].filter(q => q >= 0).find(free) ?? y0;
-    const a = { kind: 'tbox', docId: v.doc.id, pageKey: key, x: (p.w - w) / 2, y, w, md };
+    let y = [y0, ...boxes.map(b => b[1] + 10), 20].find(free);
+    let x = (p.w - w) / 2;
+    if (y === undefined) {   // página cheia: em escada, para não esconder a de baixo
+      y = y0;
+      while (boxes.some(b => Math.abs(b[0] - y) < 20) && y + 28 < p.h - 60) { y += 28; x = Math.min(p.w - w, x + 10); }
+      toast('A página está cheia: a simulação ficou por cima de outra. Arraste para posicionar.', 5000);
+    }
+    const a = { kind: 'tbox', docId: v.doc.id, pageKey: key, x, y, w, md };
     // sem selecionar: o menu de seleção cobriria o ▶ Rodar
     await S.putAnnot(a);
   }
