@@ -1,4 +1,5 @@
 // Tela do leitor: ferramentas, menu de seleção, painel lateral, Digest, links, notas, voz, IA.
+import { simItems } from './htmllib.js';
 import { Viewer, darker } from './viewer.js';
 import * as S from './store.js';
 import { openPdf, getPage, pageList, pageText, resolveDest, outline, pageLabel, pageNum } from './pdfdoc.js';
@@ -178,7 +179,7 @@ export class Reader {
       btn('calc', '', () => this.openTools('calc'), { title: 'Calculadora física: λ ↔ eV ↔ cm⁻¹, feixe gaussiano, pinças, física médica, unidades', iconOnly: true, cls: 'ibtn tool' }),
       this.aiRail = btn('ai', '', () => this.openTools('ai'), { title: 'IA: perguntar ao documento (sua chave), Adobe Acrobat ou NotebookLM / Gemini', iconOnly: true, cls: 'ibtn tool notnb' }),
       this.fitRail = btn('fitpage', '', () => this.bestFit(), { title: 'Melhor ajuste: o texto (ou o que está escrito) ocupa a largura da tela', iconOnly: true, cls: 'ibtn tool' }),
-      this.imgBtn = btn('image', '', e => this.imageMenu(e), { title: 'Inserir imagem', iconOnly: true, cls: 'ibtn tool' }),
+      this.imgBtn = btn('image', '', e => this.imageMenu(e), { title: 'Inserir figura: imagem ou simulação HTML', iconOnly: true, cls: 'ibtn tool' }),
       h('div.rsep'), this.colorBox, this.widthBox, h('div.rsep'),
       btn('undo', '', () => this.undo(), { title: 'Desfazer', iconOnly: true, cls: 'ibtn tool' }),
       btn('redo', '', () => this.redo(), { title: 'Refazer', iconOnly: true, cls: 'ibtn tool' }),
@@ -1562,7 +1563,31 @@ export class Reader {
         const b = await NB.clipboardImage();
         if (b) this.placeImage(b); else toast('Nenhuma imagem na área de transferência (ou o navegador não deu permissão). Dica: no PC, Ctrl+V cola direto.', 5000);
       } },
+      '-',
+      ...simItems(r.right + 6, r.top, md => this.placeSim(md)),
     ]);
+  }
+
+  // simulação HTML no caderno: uma caixa com o cartão ▶, no meio da parte visível da página
+  async placeSim(md) {
+    const v = this.active;
+    if (!v || !v.isNb) return;
+    const key = v.currentKey();
+    const s = v.slots.get(key);
+    const p = s.p;
+    const w = Math.min(p.w * 0.8, 480), need = 180 / v.scale;
+    const t0 = Math.max(0, (v.scroller.scrollTop - s.slot.offsetTop) / v.scale);
+    const t1 = Math.min(p.h, (v.scroller.scrollTop - s.slot.offsetTop + v.scroller.clientHeight) / v.scale);
+    const y0 = Math.max(20, Math.min(p.h - need, t0 + (t1 - t0) * 0.25));
+    // não cai em cima de outra caixa: tenta logo abaixo delas e, por fim, o alto da página
+    const boxes = (await S.annots(v.doc.id)).filter(o => o.kind === 'tbox' && o.pageKey === key).map(o => {
+      const el = v.boxEl(s, o.id); return [o.y, o.y + (el ? el.offsetHeight / v.scale : need)];
+    }).sort((m, n) => m[0] - n[0]);
+    const free = q => q + need <= p.h && boxes.every(([a0, a1]) => q >= a1 || q + need <= a0);
+    const y = [y0, ...boxes.map(b => b[1] + 10), 20].filter(q => q >= 0).find(free) ?? y0;
+    const a = { kind: 'tbox', docId: v.doc.id, pageKey: key, x: (p.w - w) / 2, y, w, md };
+    // sem selecionar: o menu de seleção cobriria o ▶ Rodar
+    await S.putAnnot(a);
   }
 
   async placeImage(blob) {

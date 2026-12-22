@@ -333,6 +333,9 @@ export async function openSettings(tab) {
   const eRef = h('input', { type: 'number', min: 0, max: 50 }); eRef.value = st.einkRefresh == null ? 6 : st.einkRefresh;
   const panes = {
     geral: h('div',
+      h('h3', 'Atualização'),
+      h('p.muted', 'Versão instalada: ' + (window.leitorVersion || '')),
+      h('button.sbtn', { type: 'button', onclick: async () => (await import('./update.js')).checkUpdate(window.leitorVersion) }, 'Procurar atualização'),
       h('h3', 'Caneta'),
       h('label.check', pen, h('span', 'Só a S Pen escreve (o dedo arrasta e dá zoom)')),
       h('label.check', penEr, h('span', 'Botão da S Pen e ponta-borracha da caneta (ex.: reMarkable 2) apagam')),

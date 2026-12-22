@@ -27,6 +27,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -35,6 +36,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
@@ -67,6 +69,8 @@ import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -78,6 +82,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -205,6 +211,13 @@ public class MainActivity extends Activity {
         chrome = new Chrome();
         web.setWebChromeClient(chrome);
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        // O Android entrega a ponte a TODOS os quadros. Nos quadros internos (simulações HTML, vídeos),
+        // ela é apagada antes de qualquer código da página rodar.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(web,
+                    "if(window!==window.top){try{Object.defineProperty(window,'AndroidBridge',{value:undefined,configurable:false,writable:false})}catch(e){}}",
+                    Collections.singleton("*"));
+        }
 
         tts = new TextToSpeech(this, status -> ttsReady = (status == TextToSpeech.SUCCESS));
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -808,6 +821,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- atualização do app ----------
+    private static final String UPDATE_URL = "https://github\\.com/tiagomouraufv-rgb/ibis/releases/download/v[0-9.]+/Leitor-[0-9.]+\\.apk";
+
+    private void installUpdate(String id, String url) {
+        if (url == null || !url.matches(UPDATE_URL)) { jsCallback(id, false, "Endereço de atualização inválido."); return; }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                    jsCallback(id, false, "Ligue “Permitir desta fonte” na tela que abriu, volte ao Leitor e toque de novo em “Baixar e instalar”. Só é preciso uma vez.");
+                } catch (ActivityNotFoundException e) {
+                    jsCallback(id, false, "Nas configurações do Android, permita que o Leitor instale apps desconhecidos e tente de novo.");
+                }
+            });
+            return;
+        }
+        new Thread(() -> {
+            File dir = new File(getCacheDir(), "shared/update");
+            File f = new File(dir, "Leitor.apk");
+            HttpURLConnection c = null;
+            try {
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("sem espaço para baixar");
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                if (c.getResponseCode() != 200) throw new IOException("o GitHub respondeu " + c.getResponseCode());
+                long total = c.getContentLengthLong(), done = 0;
+                int last = -1;
+                try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        int p = total > 0 ? (int) (done * 100 / total) : 0;
+                        if (p != last) { last = p; js("window.__updProgress&&window.__updProgress(" + p + ")"); }
+                    }
+                }
+                if (total > 0 && done != total) throw new IOException("o download foi interrompido");
+                PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), 0);
+                if (pi == null || !getPackageName().equals(pi.packageName)) throw new IOException("o arquivo baixado não é o Leitor");
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    try { startActivity(i); jsCallback(id, true, ""); }
+                    catch (Exception e) { jsCallback(id, false, "Não consegui abrir o instalador: " + e.getMessage()); }
+                });
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                jsCallback(id, false, "Não consegui baixar: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
     // ---------- pontes chamadas pelo app (JavaScript) ----------
     private class Bridge {
         // o app avisa quando o foco entra ou sai de um campo de digitação (lá o menu do sistema continua)
@@ -861,6 +933,11 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        // Atualização: baixa o APK do repositório e abre o instalador. O Android só aceita por cima
+        // um APK assinado com a mesma chave deste app.
+        @JavascriptInterface
+        public void installUpdate(String id, String url) { MainActivity.this.installUpdate(id, url); }
 
         @JavascriptInterface
         public void syncPickFolder(String id) {

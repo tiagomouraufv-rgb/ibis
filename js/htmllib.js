@@ -23,11 +23,18 @@ export async function createHtmlDoc(name, html, projectId) {
   return doc;
 }
 
+// lê o arquivo em UTF-8; páginas antigas (Windows-1252) não saem com os acentos trocados
+async function readHtml(f) {
+  const buf = await f.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+}
+
 export async function importHtmlFiles(files, projectId) {
   const out = [];
   for (const f of files) {
     try {
-      const html = await f.text();
+      const html = await readHtml(f);
       out.push(await createHtmlDoc(htmlTitle(html, f.name.replace(/\.(html?|xhtml)$/i, '')), html, projectId));
     } catch (e) { toast('Não foi possível importar ' + f.name + ': ' + e.message, 6000); }
   }
@@ -38,6 +45,7 @@ export function pickHtmlFile() {
   return new Promise(res => {
     const inp = h('input', { type: 'file', accept: '.html,.htm,text/html', multiple: true, style: { display: 'none' } });
     inp.addEventListener('change', () => { res([...inp.files]); inp.remove(); });
+    inp.addEventListener('cancel', () => { res([]); inp.remove(); });
     document.body.appendChild(inp); inp.click();
   });
 }
@@ -55,7 +63,7 @@ export async function pasteHtml(projectId) {
 // script posto no começo da página: armazenamento próprio e aviso de altura para o app
 function shim(token, store) {
   const data = JSON.stringify(store || {}).replace(/</g, '\\u003c');
-  return '<script>(function(){var T=' + JSON.stringify(token) + ',D=' + data + ';' +
+  return '<script>(function(){try{Object.defineProperty(window,"AndroidBridge",{value:undefined,configurable:false,writable:false})}catch(e){}var T=' + JSON.stringify(token) + ',D=' + data + ';' +
     'function send(m){m.__leitorHtml=T;try{parent.postMessage(m,"*")}catch(e){}}' +
     'var tm=0;function save(){clearTimeout(tm);tm=setTimeout(function(){send({type:"store",data:D})},400)}' +
     'function mk(A,keep){var ch=keep?save:function(){};var o={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(A,k)?A[k]:null},' +
@@ -224,15 +232,28 @@ export function hydrateSim(el) {
   return box;
 }
 
-// menu "Simulação HTML" dos editores. put(texto) insere no lugar certo (texto com '@' = cursor)
-export async function simMenu(x, y, put) {
-  const docs = (await S.allDocs()).filter(d => d.kind === 'html').sort((a, b) => S.docTitle(a).localeCompare(S.docTitle(b), 'pt-BR'));
-  const ref = d => put('![' + S.docTitle(d).replace(/[[\]]/g, '') + '](html:' + d.id + ')\n@');
-  popMenu(x, y, [
-    ...docs.slice(0, 40).map(d => ({ icon: 'html', label: S.docTitle(d), onclick: () => ref(d) })),
-    docs.length ? '-' : null,
-    { icon: 'upload', label: 'Importar arquivo .html para a biblioteca e inserir…', onclick: async () => { const fs = await pickHtmlFile(); const made = await importHtmlFiles(fs); made.forEach(ref); if (made.length) toast('Guardado na coluna HTML da biblioteca.'); } },
-    { icon: 'plus', label: 'Colar código (vai para a biblioteca) e inserir…', onclick: async () => { const d = await pasteHtml(); if (d) { ref(d); toast('Guardado na coluna HTML da biblioteca.'); } } },
-    { icon: 'text', label: 'Escrever o código só nesta nota (bloco ```html)', onclick: () => put('```html\n@\n```\n') },
-  ]);
+// itens "HTML" do menu de figuras (cadernos e textos). x, y: onde abrir a lista da biblioteca;
+// put(md) põe a simulação na página ou no texto
+export function simItems(x, y, put) {
+  const ref = async d => put('![' + S.docTitle(d).replace(/[[\]\n]/g, '') + '](html:' + d.id + ')');
+  const saved = 'Inserida. Também ficou guardada na coluna HTML da biblioteca.';
+  return [
+    { icon: 'html', label: 'HTML: escolher da biblioteca…', onclick: async () => {
+      const docs = (await S.allDocs()).filter(d => d.kind === 'html').sort((a, b) => S.docTitle(a).localeCompare(S.docTitle(b), 'pt-BR'));
+      if (!docs.length) { toast('A coluna HTML da biblioteca está vazia. Use “HTML: importar arquivo”.', 5000); return; }
+      popMenu(x, y, docs.map(d => ({ icon: 'html', label: S.docTitle(d), onclick: () => ref(d) })));
+    } },
+    { icon: 'upload', label: 'HTML: importar arquivo .html…', onclick: async () => {
+      const made = await importHtmlFiles(await pickHtmlFile());
+      for (const d of made) await ref(d);
+      if (made.length) toast(saved);
+    } },
+    { icon: 'plus', label: 'HTML: colar código (guarda na biblioteca)…', onclick: async () => { const d = await pasteHtml(); if (d) { await ref(d); toast(saved); } } },
+    { icon: 'text', label: 'HTML: colar código só aqui…', onclick: async () => {
+      const code = await promptBox('Código HTML só nesta nota', 'O código fica escrito na própria nota e não vai para a biblioteca.', '', 'Inserir', true);
+      if (!code || !code.trim()) return;
+      if (/^[ \t]*```/m.test(code)) { toast('Este código tem ``` no meio. Use “colar código (guarda na biblioteca)”.', 6000); return; }
+      await put('```html\n' + code.trim() + '\n```');
+    } },
+  ];
 }

@@ -1,6 +1,7 @@
 // Documento de texto (estilo "documento de texto" do GoodNotes, mas todo em Markdown):
 // blocos que aparecem formatados e viram texto editável ao toque; equações LaTeX numeradas,
 // tabelas, imagens/GIF, vídeo do YouTube, notas de voz, caixas de nota, links e sumário automático.
+import { simItems } from './htmllib.js';
 import { calloutMenu, calloutMd, listCallouts, calloutIcon } from './callouts.js';
 import * as S from './store.js';
 import { h, clear, btn, icon, toast, modal, popMenu, promptBox, copyText, uid, downloadBlob, shareFile, safeName, bindTwoFingerSwipe } from './util.js';
@@ -124,10 +125,9 @@ export class TextScreen extends MdEditBase {
       rb('undo', 'Desfazer', () => this.undo()),
       rb('redo', 'Refazer', () => this.redo()),
       h('div.rsep'),
-      rb('image', 'Imagem ou GIF (colar ou arquivo)', e => this.imageMenu(e)),
+      rb('image', 'Figura: imagem, GIF ou simulação HTML', e => this.imageMenu(e)),
       rb('video', 'Vídeo do YouTube', () => this.addVideo()),
       rb('mic', 'Nota de voz', () => this.addAudio()),
-      rb('html', 'Simulação HTML (da biblioteca, de um arquivo ou colando o código)', e => { const r = e.currentTarget.getBoundingClientRect(); this.simPick({ clientX: r.right + 108, clientY: r.top - 12 }, t => this.addBlock(t)); }),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
       rb('link', 'Link (selecione o texto antes, ou toque num bloco)', e => this.need() && this.linkMenu(e)),
@@ -460,6 +460,18 @@ export class TextScreen extends MdEditBase {
     else { const el = this.article.querySelector(`.tblock[data-i="${at}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); }
   }
 
+  // simulação HTML: bloco próprio depois do atual, já mostrando o cartão com ▶ (sem abrir a edição)
+  addSim(md) {
+    if (this.cur) { const i = this.cur.i; this.lastI = i + this.commit(); }
+    this.snapshot();
+    const at = Math.min(this.blocks.length, (this.lastI === undefined ? this.blocks.length - 1 : this.lastI) + 1);
+    this.blocks.splice(at, 0, md);
+    this.lastI = at;
+    this.renderAll();
+    this.saveNow();
+    const el = this.article.querySelector(`.tblock[data-i="${at}"]`); if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
   imageMenu(e) {
     const r = e.currentTarget.getBoundingClientRect();
     const put = async blob => {
@@ -470,6 +482,8 @@ export class TextScreen extends MdEditBase {
     popMenu(r.left, r.bottom + 4, [
       { icon: 'copy', label: 'Colar imagem copiada', onclick: async () => { const b = await NB.clipboardImage(); if (b) put(b); else toast('Nenhuma imagem copiada. Copie uma imagem (ou use Ctrl+V dentro do texto).'); } },
       { icon: 'image', label: 'Escolher arquivo (foto, figura, GIF)…', onclick: async () => put(await NB.pickImageFile()) },
+      '-',
+      ...simItems(r.left, r.bottom + 4, md => this.addSim(md)),
     ]);
   }
 
