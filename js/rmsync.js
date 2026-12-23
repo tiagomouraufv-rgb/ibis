@@ -195,6 +195,13 @@ export async function applyReturn(ret) {
   const near = (p, q) => !!p && !!q && Math.abs(p.x - q.x) <= 3 && Math.abs(p.y - q.y) <= 3;
   // junção de três vias (texto e posição) para uma anotação que já existe aqui
   const merge = (a, n, text) => {
+    // tipo do destaque trocado lá (ex.: virou dado-chave): vale o de lá, se aqui você não escolheu outro depois
+    const tipo = str(n.cat);
+    if (a.kind === 'hl' && n.cat !== undefined && tipo !== str(a.cat) && (a.rmCat === undefined ? !a.cat : a.rmCat === str(a.cat))) {
+      a.cat = tipo; a.color = null; a.catAt = Date.now(); a.rmCat = tipo;
+      if (!puts.includes(a)) puts.push(a);
+      out.updated++;
+    }
     const fld = textField(a);
     if (!fld) return false;
     const rs = syncOf(a, n);
@@ -216,7 +223,7 @@ export async function applyReturn(ret) {
     }
     a.rs = { doc: ret.rmDoc, id: n.id, in: n.updated, base: base === undefined ? '' : base, pos: pos || null };
     delete a.rmIn; delete a.rmText;
-    puts.push(a);
+    if (!puts.includes(a)) puts.push(a);
     return true;
   };
   // nota à mão: um link na página da nota que leva à página com a escrita (que chega no arquivo da página)
@@ -295,11 +302,11 @@ export async function applyReturn(ret) {
       const pt = await pageText(p);
       const rects = pt && quoteRects(pt.items, pt.toView, quote, n.y);
       if (rects && placed) {
-        if (!tombs[id + 'q']) puts.push({ id: id + 'q', kind: 'hl', docId: doc.id, pageKey: p.key, rects, text: quote, note: '', cat: str(n.cat), style: 'highlight', rmDoc: ret.rmDoc, rmText: '', created: Date.now() });
+        if (!tombs[id + 'q']) puts.push({ id: id + 'q', kind: 'hl', docId: doc.id, pageKey: p.key, rects, text: quote, note: '', cat: str(n.cat), rmCat: str(n.cat), style: 'highlight', rmDoc: ret.rmDoc, rmText: '', created: Date.now() });
         made = sticky(n.x, n.y, text);
-      } else if (rects) made = { id, kind: 'hl', docId: doc.id, pageKey: p.key, rects, text: quote, note: text, cat: str(n.cat), style: 'highlight', rmDoc: ret.rmDoc, rs: rsNew(text) };
+      } else if (rects) made = { id, kind: 'hl', docId: doc.id, pageKey: p.key, rects, text: quote, note: text, cat: str(n.cat), rmCat: str(n.cat), style: 'highlight', rmDoc: ret.rmDoc, rs: rsNew(text) };
     }
-    if (!made) { const t = quote && text ? '“' + quote + '”\n\n' + text : (text || ('“' + quote + '”')); made = sticky(n.x, n.y, t); }
+    if (!made) { const t = quote && text ? '“' + quote + '”\n\n' + text : (text || ('“' + quote + '”')); made = sticky(n.x, n.y, t); if (quote && str(n.cat) === 'parametro') { made.cat = 'parametro'; made.quote = quote; } }
     made.created = Date.now();
     puts.push(made); out.added++;
   }

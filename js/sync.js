@@ -461,6 +461,16 @@ export async function fetchFile(id) {
   return true;
 }
 
+// Deixa um pacote para o Paperleaf na pasta dele no Drive (quando ele está em outro aparelho).
+// Só com a sincronização ligada e o login já feito: nunca abre a janela do Google sozinho.
+export async function uploadToPaperleaf(name, blob) {
+  const PASTA = 'Paperleaf (sincronização)';
+  const r = await call('GET', API + '/files?spaces=drive&orderBy=createdTime&fields=files(id)&q=' + q(`name='${PASTA}' and mimeType='${FOLDER_MIME}' and trashed=false`));
+  const id = (((await r.json()).files || [])[0] || {}).id
+    || (await (await call('POST', API + '/files?fields=id', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: PASTA, mimeType: FOLDER_MIME }) })).json()).id;
+  await upload(name, blob, id, null);
+}
+
 // ---------------- ligar/desligar ----------------
 export async function enableSync() {
   const r = await syncNow({ interactive: true });

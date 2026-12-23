@@ -21,7 +21,7 @@ import { bindDrop, noDrop } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '1.15.0';
+const VERSION = '1.16.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -93,7 +93,13 @@ class App {
       (await import('./nkdb.js')).nkPop(sel.length < 60 ? sel : '');
     });
     const qd = new URLSearchParams(location.search).get('doc');
-    if (qd) this.openDoc(qd);
+    const qs = new URLSearchParams(location.search);
+    const PL = await import('./paperleaf.js');
+    if (PL.isLink(qs)) {
+      history.replaceState(history.state, '', location.pathname);   // recarregar a página não abre o trecho de novo
+      PL.openLink(this, qs).catch(e => toast('Não consegui abrir o artigo: ' + e.message, 5000));
+    } else if (qd) this.openDoc(qd);
+    PL.startPaperleaf().catch(e => console.warn('Paperleaf', e));
     if (isAndroidApp) {
       window.__nativePending = () => this.takeNativeFile();
       this.takeNativeFile();
@@ -106,6 +112,11 @@ class App {
     if (!s) return;
     try {
       const o = JSON.parse(s);
+      if (o.link) {   // leitor://abrir?…, vindo do Paperleaf
+        const u = new URL(o.link);
+        await (await import('./paperleaf.js')).openLink(this, u.searchParams);
+        return;
+      }
       if (o.text !== undefined) { await this.receiveSharedText(o.text, o.subject); return; }
       let nm = o.name || 'documento.pdf';
       const bytes = b64ToBytes(o.b64);

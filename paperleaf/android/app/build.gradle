@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Assinatura: a MESMA chave do Leitor (é ela que deixa os dois apps trocarem dados entre si).
+// A chave NÃO fica no código: o GitHub Actions a recebe do Secret do repositório.
+def ksPath = System.getenv('LEITOR_KEYSTORE')
+def ksPass = System.getenv('LEITOR_KEYSTORE_PASS')
+def hasKey = ksPath && ksPass && new File(ksPath).exists()
+
+android {
+    namespace 'com.tiago.paperleaf'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.tiago.paperleaf'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        if (hasKey) {
+            release {
+                storeFile file(ksPath)
+                storeType 'pkcs12'
+                storePassword ksPass
+                keyAlias 'leitor'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasKey) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        // não ignorar nenhum arquivo do app web
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.core:core:1.13.1'
+    // login do Google para a sincronização pelo Google Drive
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
+}

@@ -594,7 +594,15 @@ public class MainActivity extends Activity {
         if (intent == null) return;
         Uri u = null;
         if (Intent.ACTION_VIEW.equals(intent.getAction())) u = intent.getData();
-        else if (Intent.ACTION_SEND.equals(intent.getAction())) {
+        if (u != null && "leitor".equals(u.getScheme())) {   // leitor://abrir?…: o Paperleaf pede para abrir um artigo num trecho
+            try {
+                String js = new JSONObject().put("link", u.toString()).toString();
+                synchronized (MainActivity.this) { pendingFileJson = js; }
+                deliverPending();
+            } catch (Exception ignored) { }
+            return;
+        }
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
             if (Build.VERSION.SDK_INT >= 33) u = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
             else u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             // texto compartilhado de outro app (ex.: resposta do Acrobat ou do NotebookLM): vira nota no app
@@ -1222,6 +1230,24 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void penStop() { runOnUiThread(() -> { if (pen != null) try { pen.stop(); } catch (Throwable ignored) { } }); }
+
+        // Entrega um pacote ao Paperleaf (outro app, com a mesma assinatura). Responde "ausente" se ele não está instalado.
+        @JavascriptInterface
+        public void paperleafSend(String id, String name, String json) {
+            io.execute(() -> {
+                if (!hasApp("com.tiago.paperleaf")) { jsCallback(id, false, "ausente"); return; }
+                Uri to = new Uri.Builder().scheme("content").authority("com.tiago.paperleaf.entrada").appendPath(name).build();
+                try (OutputStream os = getContentResolver().openOutputStream(to, "w")) {
+                    if (os == null) throw new IOException("sem resposta");
+                    os.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception e) {
+                    jsCallback(id, false, "O Paperleaf não recebeu: " + e.getMessage());
+                    return;
+                }
+                try { getContentResolver().call(to, "pronto", name, null); jsCallback(id, true, ""); }
+                catch (Exception e) { jsCallback(id, false, "O Paperleaf não recebeu: " + e.getMessage()); }
+            });
+        }
 
         @JavascriptInterface
         public String takePendingFile() {

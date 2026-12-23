@@ -880,3 +880,28 @@ html[data-eink] .simplay { background: #000; }
 .simfiles { display: flex; flex-direction: column; gap: 6px; }
 .simfiles > .sbtn { text-align: left; }
 .simfile { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+
+/* ---------- Paperleaf ---------- */
+.plmarca { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); text-align: left; }
+.plmarca .muted { flex-basis: 100%; margin: 0; }
+.plmarca .muted:empty { display: none; }
+.plfig { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+input.plnum { width: 76px; min-height: 40px; text-align: center; }
+.plsec { border-top: 1px solid var(--line); padding: 10px 0; margin-top: 10px; }
+.plsec h3 { margin: 4px 0; flex: 1; }
+.plsec > .muted { margin: 4px 0 8px; }
+.plrow { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.plrow input { width: 20px; height: 20px; margin-top: 1px; flex: none; }
+.plrow .grow > span { display: block; }
+.plrow .clamp { display: -webkit-box; }
+.plfigs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.plf { margin: 0; }
+.plf img { width: 100%; height: 120px; object-fit: contain; background: #fff; border: 1px solid var(--line2); border-radius: 8px; }
+.inrow.plpag > :first-child { flex: none; }
+.plpag { align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.plwrap { overflow: auto; background: var(--soft); border-radius: 10px; text-align: center; }
+.plstage { position: relative; display: inline-block; touch-action: none; cursor: crosshair; line-height: 0; }
+.plstage canvas { max-width: 100%; max-height: 58vh; }
+.plsel { position: absolute; border: 2px solid var(--accent); background: rgba(29, 90, 138, .1); cursor: move; }
+.plsel i { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; display: grid; place-items: center; }
+.plsel i::after { content: ''; width: 12px; height: 12px; background: #fff; border: 2px solid var(--accent); }

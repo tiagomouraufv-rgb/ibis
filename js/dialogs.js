@@ -793,6 +793,12 @@ function guideNodes() {
         'Enviar ao reMarkable (menu ⋯ do documento na biblioteca, ou Exportar): gera um PDF para o leitor nativo do reMarkable. Destaques, escrita e figuras vão desenhados; destaque com nota sai destacado e sublinhado; links para páginas do mesmo PDF continuam funcionando. As notas digitadas e os trechos do Digest vão escondidos no PDF: com o RM2 Notas 0.9 no reMarkable, ao abrir o documento lá elas aparecem sozinhas (nota de destaque na margem, nota adesiva no mesmo ponto) e os trechos vão para o RM2 Digest 0.3. Textos viram PDF (dá para selecionar e destacar o texto no reMarkable). Escolha o app do reMarkable no menu de compartilhar ou use “Salvar o PDF”.',
         'Notas feitas no reMarkable (RM2 Notas 0.10): voltam sozinhas pela pasta do Syncthing. Escolha a pasta em Configurações > reMarkable (uma vez em cada aparelho).',
         'Trazer do reMarkable: exporte do reMarkable o PDF de um documento que você mandou por “Enviar ao reMarkable” (e-mail ou app do computador) e abra-o aqui (Abrir PDF, ou Abrir com… no Android). O app pergunta se quer trazer a escrita e os destaques feitos lá para o documento original. Páginas inseridas no reMarkable impedem isso (aí importe como documento novo).')),
+    sec('Paperleaf (biblioteca de artigos)',
+      ul('Dado-chave: selecione o trecho e toque no botão lilás (#). Ele vai sozinho para a página do artigo no Paperleaf, também quando o destaque foi feito no reMarkable.',
+        'Notas: na janela da nota digitada ou de voz, marque “Enviar ao Paperleaf” e, se ela for de um gráfico, escreva o número dele. Sem número, a nota não fica presa a nenhum gráfico. Se você editar a nota aqui, o texto novo vai também.',
+        'Figuras, trechos, “Ler depois” e os “Parâmetro” antigos: ⋯ → “Enviar ao Paperleaf…”. O app corta as figuras do PDF, copia as legendas, e você escolhe o que vai.',
+        'Recorte manual: use a ferramenta de recorte na página e escolha “Enviar ao Paperleaf…”.',
+        'Se o Paperleaf não está neste aparelho, o envio vai pelo Google Drive (com a sincronização ligada nos dois apps). Sem isso, fica guardado e vai depois.')),
     sec('Cópia de segurança',
       ul('Tudo fica guardado neste aparelho (e no seu Google Drive, se a sincronização estiver ligada). Use a aba Cópia de vez em quando para gerar um .zip extra.',
         'Para passar seus dados para outro aparelho (ou do navegador para o app Android), faça a cópia num e restaure no outro.')));

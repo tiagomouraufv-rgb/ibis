@@ -27,7 +27,8 @@ async function startRec() {
 }
 
 // Diálogo de nota de voz. Resolve com {audioId, duration} ou null.
-export function recordVoiceNote(title = 'Nota de voz') {
+// extra: linha a mais na janela (a marca "Enviar ao Paperleaf").
+export function recordVoiceNote(title = 'Nota de voz', extra = null) {
   return new Promise(resolve => {
     let rec = null, timer = null, blob = null, dur = 0, done = false;
     const time = h('div.rec-time', '0:00');
@@ -50,7 +51,7 @@ export function recordVoiceNote(title = 'Nota de voz') {
         }
       } catch (e) { status.textContent = 'Não foi possível usar o microfone: ' + (e.message || e.name) + '. Confira a permissão do microfone no Chrome.'; }
     }, { cls: 'pbtn big' });
-    const m = modal(title, h('div.recbox', time, recBtn, status, player), [
+    const m = modal(title, h('div.recbox', time, recBtn, status, player, extra), [
       { label: 'Cancelar', onclick: c => { done = true; if (rec) rec.stop(); c(); resolve(null); } },
       { label: 'Salvar', primary: true, onclick: async c => {
         if (rec) { clearInterval(timer); blob = await rec.stop(); rec = null; }

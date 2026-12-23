@@ -1,4 +1,5 @@
 // Tela do leitor: ferramentas, menu de seleção, painel lateral, Digest, links, notas, voz, IA.
+import * as PL from './paperleaf.js';
 import { simItems } from './htmllib.js';
 import { Viewer, darker } from './viewer.js';
 import * as S from './store.js';
@@ -1056,6 +1057,7 @@ export class Reader {
       btn('wiki', 'Wikipédia', () => { const b2 = this.sel.box; wikiPop(cleanText(this.sel.text), b2); }, { cls: 'mbtn lbl' }),
       btn('sigma', 'Índice n,k', async () => { const b2 = this.sel.box; (await import('./nkdb.js')).nkPop(cleanText(this.sel.text), b2); }, { cls: 'mbtn lbl', title: 'Índice de refração do material (refractiveindex.info) — Alt+N' }),
       btn('ai', 'IA', e => this.aiMenu(e), { cls: 'mbtn lbl' }),
+      PL.isArticle(this.sel.v.doc) ? btn('article', 'Paperleaf', () => { const s1 = this.sel, sg = s1.segs[0]; this.clearSel(); PL.sendText(s1.v.doc, cleanText(s1.text), sg.pageKey, sg.rects[0] && sg.rects[0][1]); }, { cls: 'mbtn lbl', title: 'Enviar este trecho ao Paperleaf' }) : null,
     );
     const dragB = btn('grip', 'Arrastar', () => {}, { cls: 'mbtn lbl', title: 'Arraste o trecho para um caderno ou texto' });
     const s0 = this.sel;
@@ -1108,7 +1110,7 @@ export class Reader {
     // já existe destaque no trecho: muda o tipo/estilo em vez de duplicar
     const same = opt.style === 'underline' ? ex.underline : opt.style === 'strike' ? ex.strike : (opt.madeBy ? ex.anyHl : ex.mark);
     if (same) {
-      if (opt.cat !== undefined && !opt.madeBy) { same.cat = opt.cat; same.color = null; await S.putAnnot(same); }
+      if (opt.cat !== undefined && !opt.madeBy) { same.cat = opt.cat; same.catAt = Date.now(); same.color = null; await S.putAnnot(same); }
       this.clearSel();
       return same;
     }
@@ -1136,8 +1138,9 @@ export class Reader {
   async selVoice() {
     const s = this.sel; if (!s) return;
     const a = await this.highlight({ cat: '', madeBy: 'voice' });
-    const r = await recordVoiceNote('Nota de voz sobre o trecho');
-    if (r) { a.audioId = r.audioId; a.audioDur = r.duration; await S.putAnnot(a); toast('Nota de voz salva.'); }
+    const mk = PL.marcaNota(a, s.v.doc);
+    const r = await recordVoiceNote('Nota de voz sobre o trecho', mk && mk.el);
+    if (r) { if (mk) mk.aplicar(); a.audioId = r.audioId; a.audioDur = r.duration; await S.putAnnot(a); toast('Nota de voz salva.'); }
     else if (a.madeBy === 'voice' && !a.note && !a.audioId && !a.cat) await S.delAnnot(a, { noUndo: true });
   }
 
@@ -1210,13 +1213,15 @@ export class Reader {
       else audioRow.append(btn('mic', 'Gravar nota de voz', async () => { const r = await recordVoiceNote(); if (r) { a.audioId = r.audioId; a.audioDur = r.duration; renderAudio(); } }, { cls: 'sbtn' }));
     };
     renderAudio();
-    const body = h('div', a.kind === 'hl' ? h('blockquote.q', a.text) : null, ta, audioRow);
+    const marca = PL.marcaNota(a, (this.viewers.find(v => v.doc && v.doc.id === a.docId) || {}).doc);
+    const body = h('div', a.kind === 'hl' ? h('blockquote.q', a.text) : null, ta, audioRow, marca && marca.el);
     modal(a.kind === 'hl' ? 'Nota do trecho' : 'Nota', body, [
       !isNew ? { label: 'Apagar', danger: true, onclick: async c => { c(); if (a.kind === 'note') await S.delAnnot(a); else { a.note = ''; a.audioId = null; await S.putAnnot(a); } } } : null,
       { label: 'Cancelar' },
       { label: 'Salvar', primary: true, onclick: async c => {
         if (a.kind === 'note') { a.text = ta.value.trim(); if (!a.text && !a.audioId) { c(); if (!isNew) await S.delAnnot(a); return; } }
         else a.note = ta.value.trim();
+        if (marca) marca.aplicar();
         c(); await S.putAnnot(a);
       } },
     ].filter(Boolean));
@@ -1240,8 +1245,9 @@ export class Reader {
     if (t.type === 'hl') {
       const pm = popMenu(x, y, [
         { icon: 'note', label: a.note ? 'Ver/editar nota' : 'Adicionar nota', onclick: () => this.editNote(a) },
-        a.audioId ? { icon: 'play', label: 'Ouvir nota de voz', onclick: () => playAudio(a.audioId, 0, 'Nota de voz') } : { icon: 'mic', label: 'Gravar nota de voz', onclick: async () => { const r = await recordVoiceNote(); if (r) { a.audioId = r.audioId; await S.putAnnot(a); } } },
+        a.audioId ? { icon: 'play', label: 'Ouvir nota de voz', onclick: () => playAudio(a.audioId, 0, 'Nota de voz') } : { icon: 'mic', label: 'Gravar nota de voz', onclick: async () => { const mk = PL.marcaNota(a, v.doc), r = await recordVoiceNote('Nota de voz', mk && mk.el); if (r) { if (mk) mk.aplicar(); a.audioId = r.audioId; a.audioDur = r.duration; await S.putAnnot(a); } } },
         { icon: 'digest', label: 'Enviar ao Digest', onclick: () => this.toDigest(a) },
+        PL.isArticle(v.doc) && a.text ? { icon: 'article', label: a.cat === 'parametro' ? 'Enviar o dado-chave ao Paperleaf de novo' : 'Enviar o trecho ao Paperleaf', onclick: () => PL.sendAnnot(a, v.doc) } : null,
         { icon: 'link', label: 'Criar link a partir deste trecho', onclick: () => this.linkBuilder(v, { pageKey: a.pageKey, rects: a.rects, text: a.text }) },
         { icon: 'copy', label: 'Copiar texto', onclick: () => { copyText(a.text || ''); toast('Copiado.'); } },
         { icon: 'speak', label: 'Ouvir o trecho', onclick: () => speak(a.text || '') },
@@ -1251,7 +1257,7 @@ export class Reader {
         '-',
         { icon: 'trash', label: 'Apagar destaque', danger: true, onclick: () => S.delAnnot(a) },
       ]);
-      const cats = h('div.popcats', CATS.map(c => h('button.catbtn', { type: 'button', title: c.label, 'aria-label': c.label, style: { background: c.color }, onclick: async () => { pm.remove(); a.cat = c.id; a.color = null; a.style = 'highlight'; await S.putAnnot(a); } }, c.sym)),
+      const cats = h('div.popcats', CATS.map(c => h('button.catbtn', { type: 'button', title: c.label, 'aria-label': c.label, style: { background: c.color }, onclick: async () => { pm.remove(); a.cat = c.id; a.catAt = Date.now(); a.color = null; a.style = 'highlight'; await S.putAnnot(a); } }, c.sym)),
         btn('underline', '', async () => { pm.remove(); a.style = 'underline'; await S.putAnnot(a); }, { iconOnly: true, title: 'Sublinhado', cls: 'mbtn' }),
         btn('strike', '', async () => { pm.remove(); a.style = 'strike'; await S.putAnnot(a); }, { iconOnly: true, title: 'Tachado', cls: 'mbtn' }));
       pm.prepend(cats);
@@ -1449,6 +1455,7 @@ export class Reader {
         const name = await imageName(blob);
         this.openDigestPanel({ doc: v.doc.id, name: v.doc.name, page: pageNum(s.p.key) || 0, pageKey: s.p.key, quote: '', note: '', tags: [], area: [], images: [name] });
       } },
+      PL.isArticle(v.doc) ? { icon: 'article', label: 'Enviar ao Paperleaf…', onclick: () => PL.cropFromPage(v.doc, pageNum(s.p.key), rect) } : null,
       { icon: 'notebook', label: 'Inserir num caderno…', onclick: () => this.cropToNotebook(blob, v, s) },
       { icon: 'copy', label: 'Copiar imagem', onclick: async () => {
         try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Imagem copiada. Cole no caderno ou em outro app.'); }
@@ -1681,6 +1688,7 @@ export class Reader {
       nb || d.kind ? null : { icon: 'ai', label: 'Resumo por capítulo/seção (IA)' + (this.active && this.active.hd && this.active.hd.pdf.numPages > 40 ? ' — recomendado para este PDF' : ''), onclick: async () => { const { openSectionBriefing } = await import('./dialogs.js'); openSectionBriefing(d); } },
       { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); toast(d.fav ? 'Nos favoritos.' : 'Fora dos favoritos.'); } },
+      PL.isArticle(d) ? { icon: 'article', label: 'Enviar ao Paperleaf…', onclick: () => PL.openSend(d) } : null,
       { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => nb ? openNotebookExport(d) : openObsidianDialog(d) },
       nb ? null : { icon: 'speak', label: 'Ler a página atual em voz alta', onclick: async () => { const k = this.active.currentKey(); if (k[0] === 'p') speak(await pageText(this.active.hd, pageNum(k))); } },
       { icon: 'stop', label: 'Parar leitura em voz alta', onclick: () => stopSpeak() },

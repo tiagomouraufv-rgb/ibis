@@ -8,6 +8,10 @@
     <!-- botão "Procurar atualização": abrir o instalador com o APK baixado -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- entregar dados-chave, notas e figuras ao Paperleaf: só apps com a mesma assinatura têm esta permissão -->
+    <permission android:name="com.tiago.paperleaf.ENVIAR" android:protectionLevel="signature" />
+    <uses-permission android:name="com.tiago.paperleaf.ENVIAR" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
@@ -15,6 +19,8 @@
         <!-- para mandar o PDF direto ao Acrobat e ao NotebookLM (se estiverem instalados) -->
         <package android:name="com.adobe.reader" />
         <package android:name="com.google.android.apps.labs.language.tailwind" />
+        <!-- Paperleaf (biblioteca de artigos) -->
+        <package android:name="com.tiago.paperleaf" />
     </queries>
 
     <application
@@ -35,6 +41,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- o Paperleaf abre um artigo aqui, na página do trecho -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="leitor" android:host="abrir" />
             </intent-filter>
 
             <!-- "Abrir com" um PDF no gerenciador de arquivos -->

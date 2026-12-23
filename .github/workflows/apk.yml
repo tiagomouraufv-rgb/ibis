@@ -12,6 +12,9 @@ on:
     paths-ignore:
       - 'timarkable/**'
       - '.github/workflows/timarkable.yml'
+      # o Paperleaf também (paperleaf.yml)
+      - 'paperleaf/**'
+      - '.github/workflows/paperleaf.yml'
   workflow_dispatch:
 
 permissions:

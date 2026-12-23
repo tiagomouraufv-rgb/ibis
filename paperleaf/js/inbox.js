@@ -1,0 +1,99 @@
+// Caixa de entrada: o que o Leitor de Pesquisa manda para cá.
+// No Android os pacotes chegam direto do app do Leitor; no navegador, por um banco compartilhado; de outro aparelho, pelo Drive.
+import * as S from './store.js';
+import { nativeInbox, b64ToBlob } from './platform.js';
+import { hash, norm } from './util.js';
+import { semTags } from './oa.js';
+
+const stem = t => norm(t).split(/[^a-z0-9]+/).filter(x => x.length > 3).map(x => x.slice(0, 6));
+const UN = 'cm⁻¹|cm-1|cm\\^-1|nm|µm|μm|um|mm|cm|km|pm|Å|meV|keV|MeV|eV|°C|K|mW|kW|µW|μW|W|pN|fN|nN|N|kHz|MHz|GHz|THz|Hz|ms|µs|μs|ns|ps|fs|s|min|h|mV|kV|V|mA|A|mM|µM|μM|nM|M|mol/L|g/mol|kDa|Da|mg/mL|g/L|mg|µg|kg|g|mPa|kPa|MPa|GPa|Pa|kbar|bar|T|%';
+const RE_V = new RegExp('((?:[-−–]\\s?)?\\d+(?:[.,]\\d+)?(?:\\s*(?:±|\\+/-)\\s*\\d+(?:[.,]\\d+)?)?(?:\\s*[×x]\\s*10\\s*\\^?\\s*[-−]?\\d+)?)\\s*(' + UN + ')(?![\\wÀ-ÿ])');
+// lê o número e a unidade de um trecho; a grandeza só entra se já existir uma com esse nome
+export function lerValor(q) {
+  let m = q.match(RE_V);
+  if (!m) { const n = q.match(/\d+(?:[.,]\d+)?(?:\s*±\s*\d+(?:[.,]\d+)?)?/); if (n) m = [n[0], n[0], '']; }
+  const w = stem(q), g = [...new Set(S.dados().map(d => d.g).filter(Boolean))].find(g => { const k = stem(g); return k.length && k.every(x => w.includes(x)); });
+  return { g: g || '', v: m ? m[1].trim() : '', u: m ? m[2].replace(/cm(?:-1|\^-1)/, 'cm⁻¹') : '' };
+}
+
+export async function importar(pkg) {
+  if (!pkg || pkg.v !== 1 || !pkg.art || !Array.isArray(pkg.itens)) return null;
+  const A = { ...pkg.art, t: semTags(pkg.art.t).trim(), j: semTags(pkg.art.j).trim() };      // o Crossref manda <i>, <sub>…
+  let a = S.acharArt({ doi: A.doi, leitor: A.doc, t: A.t }), novo = false;
+  if (!a) { a = await S.novoArt({ doi: A.doi, t: A.t || 'Artigo sem título', au: A.au || [], j: A.j, y: A.y, vol: A.vol, num: A.num, pp: A.pp, abs: A.abs || '', leitor: A.doc ? [A.doc] : [], ...(A.t0 ? { t0: A.t } : {}) }); novo = true; }
+  else {
+    const o = {};
+    for (const k of ['j', 'y', 'vol', 'num', 'pp', 'doi', 'abs']) if (!a[k] && A[k]) o[k] = A[k];
+    if (a.t0 && a.t === a.t0 && !A.t0 && A.t) { o.t = A.t; o.t0 = undefined; }     // veio com o nome do arquivo; agora chegou o título
+    if (!a.au?.length && A.au?.length) o.au = A.au;
+    if (A.doc && !(a.leitor || []).includes(A.doc)) o.leitor = [...(a.leitor || []), A.doc];
+    if (Object.keys(o).length) a = await S.patch(a.id, o);
+  }
+  const n = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }, L = [];
+  for (const it of pkg.itens) {
+    const src = it.pg || it.p ? { doc: A.doc, pg: it.pg, y: it.y } : undefined;
+    const { b, voz, ...txt } = it, s0 = hash(JSON.stringify(txt) + (b?.b64?.length || '') + (voz?.b64?.length || ''));
+    const id = it.para && S.get(it.para) ? it.para : it.tipo === 'fig' && it.auto ? 'f_' + a.id + '_' + S.nkey(it.n) : { dado: 'd_', fig: 'f_', trecho: 'q_', nota: 'n_', later: 'l_' }[it.tipo] + it.id;
+    const old = S.get(id), há = old && !old.z;
+    if (há && old.s0 === s0 && !it.para) { if (old.del && !it.auto) await S.restaurar(id); continue; }
+    if (há && old.del && it.auto) continue;      // você apagou aqui: o envio automático não traz de volta
+    const base = { ...(há ? old : {}), del: undefined, id, art: a.id, s0, src, p: it.p ? String(it.p) : old?.p, de: 'Leitor' };
+    if (it.tipo === 'dado') {
+      const l = lerValor(it.q || '');
+      L.push({ ...base, k: 'dado', q: it.q, g: old?.g || l.g, v: há && old.v !== old.v0 ? old.v : l.v, u: há && old.v !== old.v0 ? old.u : l.u, v0: l.v, c: old?.c || '' });
+    } else if (it.tipo === 'fig') {
+      const nb = b ? await S.putBlob(b64ToBlob(b.b64, b.type)) : old?.b;
+      L.push({ ...base, k: 'fig', n: há ? old.n : it.n || 'Recorte', cap: há && old.cap && (!it.cap || old.cap !== old.cap0) ? old.cap : it.cap || '', cap0: it.cap || '', tags: old?.tags || it.tags || [], b: há && old.rev && it.auto && !it.para ? old.b : nb,
+        auto: it.auto ? (há ? old.auto : 1) : undefined, pdf: it.auto || old?.pdf ? 1 : undefined, rev: it.para ? 1 : old?.rev, note: it.nota || old?.note, box: it.box || old?.box });
+    } else if (it.tipo === 'trecho') L.push({ ...base, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
+    else if (it.tipo === 'nota') {
+      const { art, ...r } = base;
+      L.push({ ...r, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig || undefined, criada: old?.criada || it.quando || Date.now(),
+        voz: voz ? { b: await S.putBlob(b64ToBlob(voz.b64, voz.type)), dur: voz.dur, type: voz.type } : old?.voz });
+    } else if (it.tipo === 'later') {
+      const x = { w: it.w, doi: it.doi, t: it.t, au: it.au || [], j: it.j || '', y: it.y || '', c: it.c };
+      const lid = S.idLater(a.id, x); if (S.get(lid)) continue;
+      L.push({ id: lid, k: 'later', art: a.id, de: 'Leitor', ...x });
+    } else continue;
+    n[it.tipo]++;
+  }
+  await S.saveMany(L);
+  for (const r of L) if (r.k === 'nota') await S.puxar(S.get(r.id));
+  return { art: a, novo, n, total: L.length };
+}
+
+// ---------- de onde os pacotes chegam ----------
+const LDB = 'paperleaf-entrada';
+function abrirEntrada() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(LDB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('envios', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+const pr = r => new Promise((s, j) => { r.onsuccess = () => s(r.result); r.onerror = () => j(r.error); });
+let rodando = null;
+export function receberEnvios() { return rodando || (rodando = ler().finally(() => { rodando = null; })); }
+async function ler() {
+  const out = [];
+  if (nativeInbox) for (const nome of nativeInbox.list()) {
+    const txt = nativeInbox.read(nome); if (!txt) continue;      // não deu para ler agora: tenta na próxima
+    try { const r = await importar(JSON.parse(txt)); if (r) out.push(r); nativeInbox.done(nome); }
+    catch (e) { console.warn('envio com problema', nome, e); if (e instanceof SyntaxError) nativeInbox.done(nome); }
+  } else {
+    const d = await abrirEntrada();
+    for (const p of await pr(d.transaction('envios').objectStore('envios').getAll())) {
+      try { const r = await importar(p.pkg); if (r) out.push(r); await pr(d.transaction('envios', 'readwrite').objectStore('envios').delete(p.id)); }
+      catch (e) { console.warn('envio com problema', e); }
+    }
+    d.close();
+  }
+  return out;
+}
+export function resumoEnvios(L) {
+  const s = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }; let t = 0;
+  for (const r of L) { t += r.total; for (const k in s) s[k] += r.n[k]; }
+  const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.nota, 'nota', 'notas'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
+  return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : '';
+}
+if (!nativeInbox && 'BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.onmessage = e => { if (e.data === 'envio') window.dispatchEvent(new Event('pl-envio')); }; }

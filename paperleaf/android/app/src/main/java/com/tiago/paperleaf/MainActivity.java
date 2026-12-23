@@ -1,0 +1,641 @@
+package com.tiago.paperleaf;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentSender;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.util.Base64;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+import androidx.core.content.FileProvider;
+import androidx.webkit.WebViewAssetLoader;
+
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.Scope;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Paperleaf: abre o app web (pasta assets/web) num WebView e oferece pontes nativas para salvar arquivos,
+ * entrar na conta Google, usar o microfone e trocar dados com o Leitor de Pesquisa.
+ * Nenhum servidor é aberto: os arquivos do app são entregues direto do APK.
+ */
+public class MainActivity extends Activity {
+
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final String START_URL = "https://" + HOST + "/assets/web/index.html";
+    private static final String LEITOR = "com.tiago.leitorpesquisa";
+    private static final int REQ_FILES = 1;
+    private static final int REQ_SAVE = 2;
+    private static final int REQ_AUDIO = 3;
+    private static final int REQ_DRIVE = 4;
+    private static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+    private static WeakReference<MainActivity> aberta = new WeakReference<>(null);
+
+    private FrameLayout root;
+    private WebView web;
+    private WebViewAssetLoader assetLoader;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingPermission;
+    private String pendingDriveId;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveId;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private Object backCallback;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        aberta = new WeakReference<>(this);
+        root = new FrameLayout(this);
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        setupEdgeToEdge();
+
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true);   // permite inspecionar pelo chrome://inspect no PC
+        }
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setTextZoom(100);
+        s.setUseWideViewPort(true);
+        s.setSupportMultipleWindows(false);
+
+        assetLoader = new WebViewAssetLoader.Builder()
+                .setDomain(HOST)
+                .addPathHandler("/assets/", new AssetHandler())
+                .build();
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
+        // o app não carrega páginas de fora: a ponte só fica à disposição dos arquivos do próprio APK
+        web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        setupBack();
+        web.loadUrl(START_URL);
+    }
+
+    /** Avisado pela caixa de entrada: chegou um pacote do Leitor. */
+    static void chegou() {
+        MainActivity a = aberta.get();
+        if (a != null) a.js("window.__envio&&window.__envio()");
+    }
+
+    // ---------- tela inteira, respeitando barra de status, navegação e teclado ----------
+    private void setupEdgeToEdge() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        pintarBarras(noite());
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l, t, r, b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                l = i.left; t = i.top; r = i.right; b = i.bottom;
+                v.setPadding(l, t, r, b);
+                return WindowInsets.CONSUMED;
+            } else {
+                l = insets.getSystemWindowInsetLeft(); t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight(); b = insets.getSystemWindowInsetBottom();
+                v.setPadding(l, t, r, b);
+                return insets.consumeSystemWindowInsets();
+            }
+        });
+    }
+
+    private boolean noite() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    // fundo e ícones da barra de status de acordo com o tema do app
+    @SuppressWarnings("deprecation")
+    private void pintarBarras(boolean escuro) {
+        root.setBackgroundColor(escuro ? 0xFF121715 : 0xFFFEFAF0);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            int m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (c != null) c.setSystemBarsAppearance(escuro ? 0 : m, m);
+        } else {
+            int f = root.getSystemUiVisibility(), m = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            root.setSystemUiVisibility(escuro ? f & ~m : f | m);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        js("window.__temaMudou&&window.__temaMudou()");
+    }
+
+    // ---------- botão voltar: primeiro o app fecha janelas e volta uma tela; se não houver nada, vai para o fundo ----------
+    private void setupBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            OnBackInvokedCallback cb = this::handleBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+            backCallback = cb;
+        }
+    }
+
+    private void handleBack() {
+        web.evaluateJavascript("(window.__voltar&&window.__voltar())?'1':'0'", v -> {
+            if (!"\"1\"".equals(v)) moveTaskToBack(true);
+        });
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack();   // Android 12 ou anterior
+    }
+
+    // ---------- arquivos do app (assets/web) ----------
+    private class AssetHandler implements WebViewAssetLoader.PathHandler {
+        @Override
+        public WebResourceResponse handle(String path) {
+            String p = path;
+            int q = p.indexOf('?');
+            if (q >= 0) p = p.substring(0, q);
+            if (p.isEmpty() || p.endsWith("/")) p = p + "index.html";
+            try {
+                InputStream in = getAssets().open(p);
+                String mime = mimeOf(p);
+                boolean text = mime.startsWith("text/") || mime.contains("json") || mime.contains("javascript");
+                WebResourceResponse r = new WebResourceResponse(mime, text ? "utf-8" : null, in);
+                Map<String, String> h = new HashMap<>();
+                h.put("Cache-Control", "no-cache");
+                r.setResponseHeaders(h);
+                return r;
+            } catch (IOException e) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
+            }
+        }
+    }
+
+    private static String mimeOf(String p) {
+        String n = p.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".html")) return "text/html";
+        if (n.endsWith(".js") || n.endsWith(".mjs")) return "text/javascript";
+        if (n.endsWith(".css")) return "text/css";
+        if (n.endsWith(".json")) return "application/json";
+        if (n.endsWith(".webmanifest")) return "application/manifest+json";
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".svg")) return "image/svg+xml";
+        if (n.endsWith(".md")) return "text/markdown";
+        if (n.endsWith(".woff2")) return "font/woff2";
+        if (n.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    }
+
+    private class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return assetLoader.shouldInterceptRequest(request.getUrl());
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (HOST.equals(u.getHost())) return false;
+            openExternal(u.toString());   // sites abrem fora do app
+            return true;
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            // o motor do WebView caiu (falta de memória, por exemplo): recria a tela
+            root.removeView(web);
+            web.destroy();
+            web = null;
+            recreate();
+            return true;
+        }
+    }
+
+    private class Chrome extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            String joined = String.join(",", params.getAcceptTypes()).toLowerCase(Locale.ROOT);
+            List<String> mimes = new ArrayList<>();
+            if (joined.contains("image")) mimes.add("image/*");
+            if (joined.contains("zip")) {
+                mimes.add("application/zip");
+                mimes.add("application/x-zip-compressed");
+                mimes.add("application/octet-stream");
+            }
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(mimes.size() == 1 ? mimes.get(0) : "*/*");
+            if (mimes.size() > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(i, REQ_FILES);
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                return false;
+            }
+            return true;
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            for (String r : request.getResources()) {
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        pendingPermission = request;
+                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                    }
+                    return;
+                }
+            }
+            request.deny();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_AUDIO && pendingPermission != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                pendingPermission.deny();
+                toast("Sem permissão do microfone. Ative em Configurações do Android > Apps > Paperleaf > Permissões.");
+            }
+            pendingPermission = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILES) {
+            Uri[] out = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    ClipData c = data.getClipData();
+                    out = new Uri[c.getItemCount()];
+                    for (int k = 0; k < c.getItemCount(); k++) out[k] = c.getItemAt(k).getUri();
+                } else if (data.getData() != null) {
+                    out = new Uri[]{data.getData()};
+                }
+            }
+            if (fileCallback != null) fileCallback.onReceiveValue(out);
+            fileCallback = null;
+        } else if (requestCode == REQ_DRIVE) {
+            final String id = pendingDriveId;
+            pendingDriveId = null;
+            if (resultCode != RESULT_OK || data == null) {
+                // o Google às vezes fecha a janela sozinho (cliente Android não reconhecido, conta sem permissão…):
+                // tenta ler o motivo para mostrar o código
+                String why = "";
+                if (data != null) {
+                    try { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data); }
+                    catch (ApiException e) { why = " (código " + e.getStatusCode() + (e.getMessage() != null ? ": " + e.getMessage() : "") + ")"; }
+                    catch (Exception e) { why = " (" + e.getClass().getSimpleName() + ")"; }
+                }
+                jsCallback(id, false, "Login cancelado" + why + " [resultado " + resultCode + (data == null ? ", sem dados" : "") + "].");
+                return;
+            }
+            try {
+                AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
+                if (r.getAccessToken() != null) jsCallback(id, true, r.getAccessToken());
+                else jsCallback(id, false, "O Google não devolveu o acesso ao Drive.");
+            } catch (ApiException e) {
+                jsCallback(id, false, "Login recusado pelo Google (código " + e.getStatusCode() + "). Confira o cliente Android no Google Cloud (Configurações > Google Drive).");
+            }
+        } else if (requestCode == REQ_SAVE) {
+            final String id = pendingSaveId;
+            final byte[] bytes = pendingSaveBytes;
+            pendingSaveId = null;
+            pendingSaveBytes = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || bytes == null) {
+                jsCallback(id, false, "Cancelado.");
+                return;
+            }
+            final Uri uri = data.getData();
+            io.execute(() -> {
+                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) throw new IOException("sem acesso ao destino");
+                    os.write(bytes);
+                    jsCallback(id, true, "");
+                } catch (Exception e) {
+                    jsCallback(id, false, "Erro ao salvar: " + e.getMessage());
+                }
+            });
+        }
+    }
+
+    // ---------- atualização do app ----------
+    private static final String UPDATE_URL = "https://github\\.com/tiagomouraufv-rgb/ibis/releases/download/paperleaf-v[0-9.]+/Paperleaf-[0-9.]+\\.apk";
+
+    private void installUpdate(String id, String url) {
+        if (url == null || !url.matches(UPDATE_URL)) { jsCallback(id, false, "Endereço de atualização inválido."); return; }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                    jsCallback(id, false, "Ligue “Permitir desta fonte” na tela que abriu, volte ao Paperleaf e toque de novo em “Baixar e instalar”. Só é preciso uma vez.");
+                } catch (ActivityNotFoundException e) {
+                    jsCallback(id, false, "Nas configurações do Android, permita que o Paperleaf instale apps desconhecidos e tente de novo.");
+                }
+            });
+            return;
+        }
+        new Thread(() -> {
+            File dir = new File(getCacheDir(), "shared/update");
+            File f = new File(dir, "Paperleaf.apk");
+            HttpURLConnection c = null;
+            try {
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("sem espaço para baixar");
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                if (c.getResponseCode() != 200) throw new IOException("o GitHub respondeu " + c.getResponseCode());
+                long total = c.getContentLengthLong(), done = 0;
+                int last = -1;
+                try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        int p = total > 0 ? (int) (done * 100 / total) : 0;
+                        if (p != last) { last = p; js("window.__updProgress&&window.__updProgress(" + p + ")"); }
+                    }
+                }
+                if (total > 0 && done != total) throw new IOException("o download foi interrompido");
+                PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), 0);
+                if (pi == null || !getPackageName().equals(pi.packageName)) throw new IOException("o arquivo baixado não é o Paperleaf");
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    try { startActivity(i); jsCallback(id, true, ""); }
+                    catch (Exception e) { jsCallback(id, false, "Não consegui abrir o instalador: " + e.getMessage()); }
+                });
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                jsCallback(id, false, "Não consegui baixar: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    // ---------- pontes chamadas pelo app (JavaScript) ----------
+    private class Bridge {
+        // Login do Google para o Drive (sincronização). interactive=false: só renova sem mostrar nada.
+        @JavascriptInterface
+        public void driveToken(String id, boolean interactive) {
+            runOnUiThread(() -> {
+                AuthorizationRequest req = AuthorizationRequest.builder()
+                        .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_SCOPE)))
+                        .build();
+                Identity.getAuthorizationClient(MainActivity.this).authorize(req)
+                        .addOnSuccessListener(res -> {
+                            if (res.hasResolution()) {
+                                if (!interactive || res.getPendingIntent() == null) { jsCallback(id, false, "need-consent"); return; }
+                                try {
+                                    pendingDriveId = id;
+                                    startIntentSenderForResult(res.getPendingIntent().getIntentSender(), REQ_DRIVE, null, 0, 0, 0, null);
+                                } catch (IntentSender.SendIntentException e) {
+                                    pendingDriveId = null;
+                                    jsCallback(id, false, "Não consegui abrir o login: " + e.getMessage());
+                                }
+                            } else {
+                                jsCallback(id, true, res.getAccessToken());
+                            }
+                        })
+                        .addOnFailureListener(e -> jsCallback(id, false, "Falha no login do Google: " + e.getMessage()));
+            });
+        }
+
+        @JavascriptInterface
+        public void saveFile(String id, String b64, String name, String mime) {
+            final byte[] bytes;
+            try { bytes = Base64.decode(b64, Base64.DEFAULT); } catch (Exception e) { jsCallback(id, false, "Arquivo inválido."); return; }
+            runOnUiThread(() -> {
+                if (pendingSaveId != null) jsCallback(pendingSaveId, false, "Cancelado.");
+                pendingSaveId = id;
+                pendingSaveBytes = bytes;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+                i.putExtra(Intent.EXTRA_TITLE, name);
+                try {
+                    startActivityForResult(i, REQ_SAVE);
+                } catch (ActivityNotFoundException e) {
+                    pendingSaveId = null;
+                    pendingSaveBytes = null;
+                    jsCallback(id, false, "Não foi possível abrir o “Salvar como”.");
+                }
+            });
+        }
+
+        // Atualização: baixa o APK do repositório e abre o instalador. O Android só aceita por cima
+        // um APK assinado com a mesma chave deste app.
+        @JavascriptInterface
+        public void installUpdate(String id, String url) { MainActivity.this.installUpdate(id, url); }
+
+        @JavascriptInterface
+        public void openExternal(String url) { runOnUiThread(() -> MainActivity.this.openExternal(url)); }
+
+        // Abre o Leitor de Pesquisa num artigo. false: não está instalado, ou é de antes da 1.16.0.
+        @JavascriptInterface
+        public boolean openLeitor(String uri) {
+            if (uri == null || !uri.startsWith("leitor://abrir?")) return false;
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+            i.setPackage(LEITOR);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (i.resolveActivity(getPackageManager()) == null) return false;
+            runOnUiThread(() -> {
+                try { startActivity(i); } catch (Exception e) { toast("Não consegui abrir o Leitor: " + e.getMessage()); }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public void copyText(String text) {
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Paperleaf", text));
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isNight() { return noite(); }
+
+        @JavascriptInterface
+        public void setDark(boolean on) { runOnUiThread(() -> pintarBarras(on)); }
+
+        @JavascriptInterface
+        public String deviceInfo() {
+            try {
+                String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+                return new JSONObject().put("name", name == null ? "" : name).put("model", Build.MODEL)
+                        .put("manufacturer", Build.MANUFACTURER).put("sdk", Build.VERSION.SDK_INT).toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        // ---- caixa de entrada: pacotes que o Leitor deixou ----
+        @JavascriptInterface
+        public String inboxList() {
+            String[] n = InboxProvider.pasta(MainActivity.this).list((d, f) -> f.endsWith(".json"));
+            if (n == null) return "[]";
+            Arrays.sort(n);
+            return new JSONArray(Arrays.asList(n)).toString();
+        }
+
+        @JavascriptInterface
+        public String inboxRead(String name) {
+            File f = entrada(name);
+            if (f == null || !f.isFile()) return "";
+            try (InputStream in = new FileInputStream(f)) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                return new String(bo.toByteArray(), StandardCharsets.UTF_8);
+            } catch (IOException e) { return ""; }
+        }
+
+        // o pacote já está guardado no Paperleaf: tira da caixa de entrada
+        @JavascriptInterface
+        public void inboxDone(String name) {
+            File f = entrada(name);
+            //noinspection ResultOfMethodCallIgnored
+            if (f != null) f.delete();
+        }
+
+        private File entrada(String name) {
+            if (name == null || !name.endsWith(".json") || !InboxProvider.nomeOk(name.substring(0, name.length() - 5))) return null;
+            return new File(InboxProvider.pasta(MainActivity.this), name);
+        }
+    }
+
+    // ---------- utilidades ----------
+    private void openExternal(String url) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            toast("Nenhum app abre este endereço.");
+        }
+    }
+
+    void js(String code) {
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript(code, null); });
+    }
+
+    private void jsCallback(String id, boolean ok, String msg) {
+        if (id == null) return;
+        js("window.__nativeCb&&window.__nativeCb(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(msg == null ? "" : msg) + ")");
+    }
+
+    private void toast(String msg) {
+        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (web != null) web.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+        chegou();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+        }
+        if (aberta.get() == this) aberta = new WeakReference<>(null);
+        io.shutdown();
+        if (web != null) { web.destroy(); web = null; }
+        super.onDestroy();
+    }
+}

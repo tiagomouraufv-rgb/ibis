@@ -283,7 +283,7 @@ export const CATS = [
   { id: 'importante', label: 'Importante', sym: '!', color: '#FFB866', callout: 'important' },
   { id: 'duvida', label: 'Dúvida', sym: '?', color: '#9CCBFA', callout: 'question' },
   { id: 'citar', label: 'Citar', sym: 'C', color: '#A6E3A1', callout: 'quote' },
-  { id: 'parametro', label: 'Parâmetro', sym: '#', color: '#D4BCF5', callout: 'example' },
+  { id: 'parametro', label: 'Dado-chave', sym: '#', color: '#D4BCF5', callout: 'example' },
 ];
 export function catInfo(id) { return CATS.find(c => c.id === (id || '')) || CATS[0]; }
 

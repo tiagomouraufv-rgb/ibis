@@ -1,10 +1,11 @@
-# Leitor de Pesquisa 1.8.0
+# Leitor de Pesquisa 1.16.0
 
 App de leitura de PDF para tablet, celular, Fold, DeX, computador e Boox (funciona no Chrome e pode ser instalado como app).
 Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armazenamento do Chrome) e, se você ligar a sincronização, numa pasta do **seu** Google Drive.
 
 ## O que tem nesta versão
 
+- **Novo na 1.16.0:** ligação com o **Paperleaf** (a biblioteca de artigos). O tipo de destaque “Parâmetro” agora se chama **Dado-chave** e vai sozinho para a página do artigo, também quando foi feito no reMarkable. Notas digitadas e de voz ganham a marca **Enviar ao Paperleaf**, com o número do gráfico. No menu ⋯, **Enviar ao Paperleaf…** corta as figuras do PDF com as legendas e deixa escolher trechos, notas, dados-chave antigos e artigos para ler depois. O recorte manual também envia. O Paperleaf abre o Leitor na página do trecho.
 - **Novo na 1.15.0:** as páginas HTML abrem **como no HTMLTi**: abas e links `#` funcionam; fórmulas LaTeX aparecem mesmo sem a biblioteca (KaTeX embutido, com os comandos que a página definiu para o MathJax); bibliotecas da internet ficam guardadas no aparelho depois da primeira abertura; `localStorage` e `window.storage` sincronizam item a item; **Arquivos da página** (⋯) guarda o que ela gera e o que você abre nela; compartilhar, trocar por uma versão nova, microfone e `window.lancador`. No Android, vídeos incorporados e IndexedDB também. No projeto, a ordem por tipo mostra as páginas HTML.
 - **Novo na 1.14.2:** com a página do caderno cheia, uma simulação nova não esconde mais a que já estava ali.
 - **Novo na 1.14.1:** corrigido o botão **Abrir HTML**, que não abria o menu. Nos cadernos e nos textos .md, a simulação HTML agora fica no botão de **figura** (imagem), junto com as fotos: escolher da biblioteca, importar um arquivo .html ou colar o código. O botão “▶ HTML” separado saiu. **Procurar atualização** (Configurações ▸ Geral): baixa a versão nova do GitHub e abre o instalador do Android. As páginas HTML não enxergam mais as funções nativas do app Android.
@@ -33,7 +34,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 - Imagens no Digest (colar, arquivo) e recorte de equações/figuras do PDF.
 - **Caneta só com a S Pen**: o dedo arrasta e dá zoom; a palma é ignorada enquanto a caneta escreve.
 - Caneta (5 cores, 3 espessuras), marca-texto livre, borracha, desfazer/refazer.
-- Destaques coloridos por tipo (Geral, Importante, Dúvida, Citar, Parâmetro), sublinhado e tachado.
+- Destaques coloridos por tipo (Geral, Importante, Dúvida, Citar, Dado-chave), sublinhado e tachado.
 - Notas digitadas e notas de voz; gravação de sessão sincronizada com a escrita.
 - Margem expandida, páginas em branco inseridas, lado a lado, modos sépia e escuro.
 - Links: para outra página, outro PDF, o Digest, uma nota do Obsidian ou um site; links de volta.

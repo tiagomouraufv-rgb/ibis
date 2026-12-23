@@ -1,0 +1,72 @@
+// Ponte com o app Android (quando o Paperleaf roda dentro do APK). No navegador, cai nas funções da web.
+const N = window.AndroidBridge || null;
+export const isAndroidApp = !!N;
+
+let seq = 0;
+const cbs = {};
+window.__nativeCb = (id, ok, msg) => { const f = cbs[id]; delete cbs[id]; if (f) f({ ok: !!ok, msg: msg || '' }); };
+
+export async function blobToB64(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export function b64ToBlob(b64, type) {
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type: type || 'application/octet-stream' });
+}
+
+// chamada a uma função da ponte que responde por window.__nativeCb(id, ok, msg)
+export function nativeCall(fn, ...args) {
+  const id = String(++seq);
+  const p = new Promise(r => { cbs[id] = r; });
+  N[fn](id, ...args);
+  return p;
+}
+
+// No navegador baixa para Downloads; no app Android abre o "Salvar como".
+export async function saveFile(blob, name) {
+  if (N) return nativeCall('saveFile', await blobToB64(blob), name, blob.type || 'application/octet-stream');
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return { ok: true, msg: '' };
+}
+
+export function openExternal(url) { if (N) N.openExternal(url); else window.open(url, '_blank', 'noopener'); }
+
+export async function copyText(t) {
+  if (N) { N.copyText(t); return true; }
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; }
+}
+
+// Abre o Leitor de Pesquisa na página (e na altura) de um trecho.
+export function openLeitor(p) {
+  const q = new URLSearchParams();
+  for (const k in p) if (p[k] !== undefined && p[k] !== null && p[k] !== '') q.set(k, p[k]);
+  if (N) return N.openLeitor('leitor://abrir?' + q);          // false: o Leitor não está instalado (ou é antigo)
+  window.open('../?' + q, 'leitor-pesquisa');
+  return true;
+}
+
+// "Igual ao aparelho": no navegador o CSS resolve; no app Android quem sabe é o sistema.
+export function aplicarTema() {
+  const t = localStorage.getItem('paperleaf-tema') || (N ? (N.isNight() ? 'dark' : 'light') : '');
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  if (N) N.setDark(t === 'dark');
+}
+
+export function deviceLabel() {
+  if (N) { try { const d = JSON.parse(N.deviceInfo()); return (d.name || d.model || 'Android').trim(); } catch (e) { return 'Android'; } }
+  const u = navigator.userAgent;
+  return (/Windows/.test(u) ? 'Windows' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Linux/.test(u) ? 'Linux' : 'Computador') + ' (navegador)';
+}
+
+export const nativeInbox = N && N.inboxList ? {
+  list: () => { try { return JSON.parse(N.inboxList()); } catch (e) { return []; } },
+  read: n => N.inboxRead(n),
+  done: n => N.inboxDone(n),
+} : null;
