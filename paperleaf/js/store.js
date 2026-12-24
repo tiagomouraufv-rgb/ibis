@@ -129,7 +129,7 @@ export async function limpar() {
   for (const id of await db.keys('blobs')) if (!usados.has(id) && !recentes.has(id)) ops.push(['blobs', id, true]);
   if (ops.length) { bump(); await db.batch(ops); }
 }
-const blobsDe = r => [r.b, r.b0, r.voz?.b].filter(Boolean);
+export const blobsDe = r => [r.b, r.b0, r.voz?.b, ...(r.md?.includes('](img:') ? [...r.md.matchAll(/\]\(img:([\w-]+)\)/g)].map(m => m[1]) : [])].filter(Boolean);
 export function blobsUsados() {
   const s = new Set();
   for (const r of R.values()) blobsDe(r).forEach(b => s.add(b));

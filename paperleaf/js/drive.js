@@ -173,7 +173,7 @@ async function rodar(comLogin) {
     return { ok: false, msg: e.message };
   }
 }
-const tipoDe = id => { for (const r of S.R.values()) { if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id) return 'image/png'; } return 'application/octet-stream'; };
+const tipoDe = id => { for (const r of S.R.values()) { if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; } return 'application/octet-stream'; };
 export async function desligar() { await estado(); E.on = false; await guardar(); tok = null; await db.setKv('token', null); st('off'); }
 
 let tm = 0;

@@ -78,6 +78,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private static final String HOST = "appassets.androidplatform.net";
+    private static final String CHAVE = java.util.UUID.randomUUID().toString();   // nova a cada abertura do app
     private static final String START_URL = "https://" + HOST + "/assets/web/index.html";
     private static final String LEITOR = "com.tiago.leitorpesquisa";
     private static final int REQ_FILES = 1;
@@ -97,6 +98,8 @@ public class MainActivity extends Activity {
     private String pendingSaveId;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Object backCallback;
+    private View telaCheia;   // vídeo em tela cheia
+    private WebChromeClient.CustomViewCallback fimTelaCheia;
     private String rota;   // artigo que o Leitor pediu para abrir
 
     @Override
@@ -130,10 +133,11 @@ public class MainActivity extends Activity {
         assetLoader = new WebViewAssetLoader.Builder()
                 .setDomain(HOST)
                 .addPathHandler("/assets/", new AssetHandler())
+                .addPathHandler("/chave/", p -> chave())
                 .build();
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
-        // o app não carrega páginas de fora: a ponte só fica à disposição dos arquivos do próprio APK
+        // a única página de fora é o vídeo do YouTube de uma nota; a ponte exige a chave (ver Bridge)
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
         setupBack();
         lerRota(getIntent());
@@ -225,6 +229,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleBack() {
+        if (telaCheia != null) { if (fimTelaCheia != null) fimTelaCheia.onCustomViewHidden(); return; }   // sai da tela cheia do vídeo
         web.evaluateJavascript("(window.__voltar&&window.__voltar())?'1':'0'", v -> {
             if (!"\"1\"".equals(v)) moveTaskToBack(true);
         });
@@ -234,6 +239,18 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         handleBack();   // Android 12 ou anterior
+    }
+
+    // Resposta sem permissão para outras origens: o vídeo não consegue ler.
+    private static WebResourceResponse chave() {
+        WebResourceResponse r = new WebResourceResponse("application/json", "utf-8",
+                new java.io.ByteArrayInputStream(("{\"chave\":\"" + CHAVE + "\"}").getBytes(StandardCharsets.UTF_8)));
+        Map<String, String> h = new HashMap<>();
+        h.put("Cache-Control", "no-store");
+        h.put("X-Content-Type-Options", "nosniff");
+        h.put("Cross-Origin-Resource-Policy", "same-origin");
+        r.setResponseHeaders(h);
+        return r;
     }
 
     // ---------- arquivos do app (assets/web) ----------
@@ -284,6 +301,8 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri u = request.getUrl();
             if (HOST.equals(u.getHost())) return false;
+            // o vídeo de uma nota toca dentro dela
+            if (!request.isForMainFrame() && "https".equals(u.getScheme()) && "www.youtube-nocookie.com".equals(u.getHost())) return false;
             openExternal(u.toString());   // sites abrem fora do app
             return true;
         }
@@ -300,6 +319,28 @@ public class MainActivity extends Activity {
     }
 
     private class Chrome extends WebChromeClient {
+        // vídeo (YouTube) em tela cheia
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            if (telaCheia != null) { callback.onCustomViewHidden(); return; }
+            telaCheia = view;
+            fimTelaCheia = callback;
+            root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            web.setVisibility(View.GONE);
+            if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
+        }
+
+        @Override
+        public void onHideCustomView() {
+            if (telaCheia == null) return;
+            root.removeView(telaCheia);
+            telaCheia = null;
+            web.setVisibility(View.VISIBLE);
+            if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
+            if (fimTelaCheia != null) fimTelaCheia.onCustomViewHidden();
+            fimTelaCheia = null;
+        }
+
         @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
@@ -477,10 +518,15 @@ public class MainActivity extends Activity {
     }
 
     // ---------- pontes chamadas pelo app (JavaScript) ----------
+    // Um vídeo do YouTube dentro de uma nota é uma página de fora, e o Android oferece esta ponte a ela também.
+    // Por isso cada chamada traz a chave, que só os arquivos do próprio app conseguem ler (https://HOST/chave/, mesma origem).
     private class Bridge {
+        private boolean minha(String k) { return CHAVE.equals(k); }
+
         // Login do Google para o Drive (sincronização). interactive=false: só renova sem mostrar nada.
         @JavascriptInterface
-        public void driveToken(String id, boolean interactive) {
+        public void driveToken(String id, boolean interactive, String k) {
+            if (!minha(k)) return;
             runOnUiThread(() -> {
                 AuthorizationRequest req = AuthorizationRequest.builder()
                         .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_SCOPE)))
@@ -505,7 +551,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void saveFile(String id, String b64, String name, String mime) {
+        public void saveFile(String id, String b64, String name, String mime, String k) {
+            if (!minha(k)) return;
             final byte[] bytes;
             try { bytes = Base64.decode(b64, Base64.DEFAULT); } catch (Exception e) { jsCallback(id, false, "Arquivo inválido."); return; }
             runOnUiThread(() -> {
@@ -529,14 +576,15 @@ public class MainActivity extends Activity {
         // Atualização: baixa o APK do repositório e abre o instalador. O Android só aceita por cima
         // um APK assinado com a mesma chave deste app.
         @JavascriptInterface
-        public void installUpdate(String id, String url) { MainActivity.this.installUpdate(id, url); }
+        public void installUpdate(String id, String url, String k) { if (!minha(k)) return; MainActivity.this.installUpdate(id, url); }
 
         @JavascriptInterface
-        public void openExternal(String url) { runOnUiThread(() -> MainActivity.this.openExternal(url)); }
+        public void openExternal(String url, String k) { if (!minha(k)) return; runOnUiThread(() -> MainActivity.this.openExternal(url)); }
 
         // Abre o Leitor de Pesquisa num artigo. false: não está instalado, ou é de antes da 1.16.0.
         @JavascriptInterface
-        public boolean openLeitor(String uri) {
+        public boolean openLeitor(String uri, String k) {
+            if (!minha(k)) return false;
             if (uri == null || !uri.startsWith("leitor://abrir?")) return false;
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
             i.setPackage(LEITOR);
@@ -549,7 +597,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void copyText(String text) {
+        public void copyText(String text, String k) {
+            if (!minha(k)) return;
             runOnUiThread(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Paperleaf", text));
@@ -563,7 +612,8 @@ public class MainActivity extends Activity {
         public void setDark(boolean on) { runOnUiThread(() -> pintarBarras(on)); }
 
         @JavascriptInterface
-        public String deviceInfo() {
+        public String deviceInfo(String k) {
+            if (!minha(k)) return "";
             try {
                 String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
                 return new JSONObject().put("name", name == null ? "" : name).put("model", Build.MODEL)
@@ -572,13 +622,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String rotaPendente() {
+        public String rotaPendente(String k) {
+            if (!minha(k)) return "";
             synchronized (MainActivity.this) { String r = rota; rota = null; return r == null ? "" : r; }
         }
 
         // ---- resumo para o Leitor conferir o que já está aqui ----
         @JavascriptInterface
-        public void guardarIndice(String json) {
+        public void guardarIndice(String json, String k) {
+            if (!minha(k)) return;
             File f = InboxProvider.indice(MainActivity.this), t = new File(f.getPath() + ".parte");
             io.execute(() -> {
                 try (FileOutputStream os = new FileOutputStream(t)) { os.write(json.getBytes(StandardCharsets.UTF_8)); }
@@ -590,7 +642,8 @@ public class MainActivity extends Activity {
 
         // ---- caixa de entrada: pacotes que o Leitor deixou ----
         @JavascriptInterface
-        public String inboxList() {
+        public String inboxList(String k) {
+            if (!minha(k)) return "";
             String[] n = InboxProvider.pasta(MainActivity.this).list((d, f) -> f.endsWith(".json"));
             if (n == null) return "[]";
             Arrays.sort(n);
@@ -598,7 +651,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String inboxRead(String name) {
+        public String inboxRead(String name, String k) {
+            if (!minha(k)) return "";
             File f = entrada(name);
             if (f == null || !f.isFile()) return "";
             try (InputStream in = new FileInputStream(f)) {
@@ -612,7 +666,8 @@ public class MainActivity extends Activity {
 
         // o pacote já está guardado no Paperleaf: tira da caixa de entrada
         @JavascriptInterface
-        public void inboxDone(String name) {
+        public void inboxDone(String name, String k) {
+            if (!minha(k)) return;
             File f = entrada(name);
             //noinspection ResultOfMethodCallIgnored
             if (f != null) f.delete();

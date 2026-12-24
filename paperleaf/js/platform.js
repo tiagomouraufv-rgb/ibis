@@ -1,5 +1,11 @@
 // Ponte com o app Android (quando o Paperleaf roda dentro do APK). No navegador, cai nas funções da web.
-const N = window.AndroidBridge || null;
+// Um vídeo do YouTube dentro de uma nota é uma página de fora, e o Android oferece a ponte a ela também.
+// Por isso cada chamada leva uma chave que só os arquivos do próprio app conseguem ler (MainActivity.Bridge).
+const B = window.AndroidBridge || null, LIVRES = ['isNight', 'setDark'];
+let chave = '';
+if (B) try { const x = new XMLHttpRequest(); x.open('GET', '/chave/', false); x.send(); chave = JSON.parse(x.responseText).chave; } catch (e) { console.error(e); }
+export const ponte = B && new Proxy(B, { get: (t, k) => typeof t[k] !== 'function' ? t[k] : (...a) => t[k](...a, ...(LIVRES.includes(k) ? [] : [chave])) });
+const N = ponte;
 export const isAndroidApp = !!N;
 
 let seq = 0;

@@ -1,5 +1,5 @@
 // Guarda os arquivos do app para funcionar sem internet. Seus dados ficam no IndexedDB, não aqui.
-const CACHE = 'paperleaf-v1.1.0';
+const CACHE = 'paperleaf-v1.2.0';
 const FILES = [
   './',
   'index.html',
@@ -23,15 +23,19 @@ const FILES = [
   'js/db.js',
   'js/dialogs.js',
   'js/drive.js',
+  'js/editor.js',
+  'js/folha.js',
   'js/inbox.js',
   'js/indice.js',
   'js/md.js',
   'js/oa.js',
   'js/pages.js',
   'js/platform.js',
+  'js/simbolos.js',
   'js/store.js',
   'js/update.js',
   'js/util.js',
+  'vendor/codemirror.js',
   'vendor/fflate.js',
   'vendor/katex/fonts/KaTeX_AMS-Regular.woff2',
   'vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2',

@@ -21,6 +21,7 @@ export function md(src, previa) {
       const f = S.get(id); if (!f || f.z || f.del) return `(${esc(l || 'gráfico')}: apagado)`;
       return `<span class="mdfig">${desenho(f)}<small>${esc(f.n)}${f.p ? ', ' + pag(f.p) : ''}. ${rt(f.cap)} (${esc(S.autoresCurto(S.get(f.art) || {}))})</small></span>`;
     },
+    img: (b, l) => `<span class="mdfig"><img data-b="${b}" alt="${esc(l)}">${l ? `<small>${rt(l)}</small>` : ''}</span>`,
     dado: (id, l) => {
       const d = S.get(id); if (!d || d.z || d.del) return esc(l) + ' (dado apagado)';
       const c = esc(S.cita(d)), v = d.v ? val(d) : esc(l);

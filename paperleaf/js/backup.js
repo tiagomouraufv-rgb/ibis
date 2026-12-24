@@ -14,11 +14,12 @@ function ctx(up = '') {
     if (!arq.has(b)) { let n = safeName(base, 60).replace(/ /g, '-'), k = n, i = 2; while (nomes.has(k)) k = n + '-' + i++; nomes.add(k); arq.set(b, pasta + '/' + k); }
     return arq.get(b);
   };
-  return { arq, up, fig: f => por(f.b, 'figuras', S.autoresCurto(S.get(f.art) || {}) + ' ' + (S.get(f.art)?.y || '') + ' ' + f.n), som: n => por(n.voz.b, 'audios', n.t) };
+  return { arq, up, fig: f => por(f.b, 'figuras', S.autoresCurto(S.get(f.art) || {}) + ' ' + (S.get(f.art)?.y || '') + ' ' + f.n), som: n => por(n.voz.b, 'audios', n.t), img: (b, l) => por(b, 'figuras', l || 'imagem') };
 }
 // troca as marcas internas (fig:, dado:) por texto e caminho que qualquer programa entende
 const externo = (md, c) => String(md || '')
   .replace(/!\[([^\]]*)\]\(fig:([\w-]+)\)/g, (m, l, id) => { const f = S.get(id); return f?.b ? `![${l || f.n}](${c.up}${c.fig(f)}.EXT:${f.b})\n*${f.n}${f.p ? ', p. ' + f.p : ''}. ${cell(f.cap)}*` : `(${l || 'figura apagada'})`; })
+  .replace(/!\[([^\]]*)\]\(img:([\w-]+)\)/g, (m, l, b) => `![${l}](${c.up}${c.img(b, l)}.EXT:${b})`)
   .replace(/\[([^\]]*)\]\(dado:([\w-]+)\)/g, (m, l, id) => { const d = S.get(id); return d && !d.z ? `${val(d) || l} (${S.cita(d)})` : l; });
 const figMd = (f, c) => `### ${f.n}${f.p ? ', p. ' + f.p : ''}\n\n${f.b ? `![${cell(f.n)}](${c.up}${c.fig(f)}.EXT:${f.b})\n\n` : ''}${f.cap || ''}\n${f.tec && S.vivo(f.tec) ? '\nTécnica: ' + S.get(f.tec).t + '\n' : ''}${f.tags?.length ? '\nEtiquetas: ' + f.tags.join(', ') + '\n' : ''}${f.note ? '\n> ' + f.note.replace(/\n/g, '\n> ') + '\n' : ''}`;
 const somMd = (n, c) => n.voz ? `[Nota de voz, ${tempo(n.voz.dur)}](${c.up}${c.som(n)}.EXT:${n.voz.b})\n\n` : '';
@@ -109,7 +110,7 @@ export async function copiaZip(temaId) {
   const meu = r => !t || ids.has(r.id) || (r.art && sA.has(r.art)) || (r.k === 'nota' && r.arts.some(a => sA.has(a))) || (r.k === 'post' && ids.has(r.em.split(':')[1])) || (r.k === 'later' && sA.has(r.art));
   const recs = [...S.R.values()].filter(r => !r.z && r.k !== 'dev' && meu(r)), rid = new Set(recs.map(r => r.id)), hist = [...S.H.values()].filter(h => rid.has(h.rec));
   files['paperleaf-dados/dados.json'] = strToU8(JSON.stringify({ app: 'Paperleaf', v: 1, em: new Date().toISOString(), tema: t ? S.path(t) : undefined, recs, hist }));
-  const bl = new Set(); for (const r of [...recs, ...hist.map(h => h.v)]) for (const b of [r.b, r.b0, r.voz?.b]) if (b) bl.add(b);
+  const bl = new Set(); for (const r of [...recs, ...hist.map(h => h.v)]) for (const b of S.blobsDe(r)) bl.add(b);
   const tipos = {};
   for (const b of bl) { const x = await S.getBlob(b); if (x) { files['paperleaf-dados/blobs/' + b] = new Uint8Array(await x.arrayBuffer()); tipos[b] = x.type; } }
   files['paperleaf-dados/tipos.json'] = strToU8(JSON.stringify(tipos));

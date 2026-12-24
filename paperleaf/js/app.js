@@ -3,6 +3,7 @@ import { publicar } from './indice.js';
 import * as S from './store.js';
 import * as OA from './oa.js';
 import * as D from './dialogs.js';
+import * as E from './editor.js';
 import * as P from './pages.js';
 import * as B from './backup.js';
 import * as Drive from './drive.js';
@@ -12,7 +13,7 @@ import { procurar } from './update.js';
 import { receberEnvios, resumoEnvios } from './inbox.js';
 import { $, esc, norm, pl, say, debounce } from './util.js';
 import { rt, pvw } from './md.js';
-import { aplicarTema, isAndroidApp, saveFile, openExternal, openLeitor, copyText } from './platform.js';
+import { ponte, aplicarTema, isAndroidApp, saveFile, openExternal, openLeitor, copyText } from './platform.js';
 
 const M = $('#m');
 let velho = false, alvo = null, desenhada = '';
@@ -135,9 +136,9 @@ const T = {
   ntec: () => D.perguntar('Nova técnica', [['an', 'Nome', '', 'UV-vis', 1]], async g => { if (!g('an')) return false; ir('tec/' + (await S.garantirTec(g('an'))).id); return ''; }, 'Criar'),
   mover: (v, b) => D.mover(v, b.dataset.de), lugar: D.lugar,
   abs: id => D.texto('Abstract', S.get(id).abs, v => S.patch(id, { abs: v })), breve: id => D.texto('Minha nota breve', S.get(id).brief, v => S.patch(id, { brief: v })),
-  novaNota: id => D.editor({ tipo: 'nota', arts: [id], t: '', md: '' }), nota: D.abrirNota, gravar: D.gravar,
-  ligar: id => { const o = S.arts().filter(a => a.id !== id).sort((a, b) => S.mexido(b.id) - S.mexido(a.id))[0]; if (!o) { say('Adicione outro artigo primeiro.'); return; } D.editor({ tipo: 'nota', arts: [id, o.id], rel: D.RELS[0], t: '', md: '' }); },
-  rascunho: () => { const t = S.get(V.id); D.editor({ tipo: 'tema', id: t.id, arts: S.artsDoTema(t), t: t.t, md: t.md || '' }); },
+  novaNota: id => E.editor({ tipo: 'nota', arts: [id], t: '', md: '' }), nota: E.abrirNota, gravar: D.gravar,
+  ligar: E.ligar,
+  rascunho: () => { const t = S.get(V.id); E.editor({ tipo: 'tema', id: t.id, arts: S.artsDoTema(t), t: t.t, md: t.md || '' }); },
   tabela: async () => { const t = S.get(V.id), L = P.porGrandeza(S.dados().filter(d => S.artsDoTema(t).includes(d.art))).flat(); await S.patch(t.id, { md: ((t.md || '').trim() + '\n\n' + D.mdTabela(L)).trim() + '\n' }); await render(); $('#rasc').scrollIntoView(); say('Tabela copiada para o fim do rascunho.'); },
   dado: D.dado, trecho: D.trecho, pit: D.postit, usoTec: v => D.usoTec(v), verTec: D.verTec, edTec: D.editTec, figTec: v => D.usoTec(S.get(v).tec, v),
   comparar: D.comparar, editFig: D.editFig, importarFigs: v => D.importarFigs(v), guardarFig: async id => { await S.patch(id, { auto: undefined }); render(); say('Guardado nas suas. A legenda foi junto.'); },
@@ -150,6 +151,8 @@ const T = {
   copiarBib: async id => say(await copyText(B.bib([id])) ? 'Referência copiada.' : 'Não consegui copiar.'),
   restaurarZip: () => escolher('.zip,application/zip', false, async ([f]) => { say('Lendo a cópia…', 60000); try { const n = await B.restaurarZip(f); render(); say(n ? pl(n, 'item voltou', 'itens voltaram') + ' da cópia.' : 'Tudo o que está na cópia já está aqui.', 6000); } catch (e) { say('Não consegui restaurar: ' + e.message, 7000); } }),
   sync: async () => { if (!Drive.ligado()) { ir('config'); return; } await sincronizar(); }, ligarDrive: async () => { if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, desligarDrive: async () => { await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
+  // o vídeo começa a tocar no lugar da miniatura
+  yt: (v, b) => { if (navigator.onLine === false) { say('O vídeo precisa de internet.'); return; } const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + v + '?autoplay=1&rel=0&playsinline=1' + (+b.dataset.t ? '&start=' + b.dataset.t : ''); f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.title = 'Vídeo do YouTube'; b.replaceWith(f); },
   atualizarApp: () => procurar(VERSAO),
 };
 async function sincronizar() { const r = await Drive.sincronizar(true); if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
@@ -220,7 +223,7 @@ async function completar() {
 async function entrada() { const L = await receberEnvios(); completar(); if (!L.length) return; mudou(); const t = resumoEnvios(L); if (t) say(t, 6000); Drive.agendar(2000); }
 window.__temaMudou = aplicarTema; aplicarTema();
 // o Leitor pediu para abrir um artigo daqui
-function rota() { const id = window.AndroidBridge?.rotaPendente?.(); if (id && S.vivo(id)) ir('art/' + id); else if (id) say('Este artigo não está mais aqui.'); }
+function rota() { const id = ponte?.rotaPendente?.(); if (id && S.vivo(id)) ir('art/' + id); else if (id) say('Este artigo não está mais aqui.'); }
 window.__rota = rota;
 window.__envio = entrada; window.addEventListener('pl-envio', entrada);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) entrada(); });
@@ -235,7 +238,7 @@ Drive.onStatus(s => {
 (async () => {
   try {
     await S.load(); await Drive.iniciar(); lerRota(); await desenhar(true);
-    await entrada(); await publicar(); rota(); Drive.automatico(); await D.recuperar();
+    await entrada(); await publicar(); rota(); Drive.automatico(); await E.recuperar();
   } catch (e) { console.error(e); M.innerHTML = `<div class="w sec"><div class="vazio"><h2>Não consegui abrir a biblioteca</h2><p>${esc(e.message || e)}</p><p>Seus dados não foram apagados. Feche outras janelas do Paperleaf e abra de novo.</p></div></div>`; }
 })();
 if (!isAndroidApp && 'serviceWorker' in navigator && location.protocol === 'https:') {

@@ -5,37 +5,39 @@ import { db } from './db.js';
 import { $, esc, norm, pl, say, uid, debounce, quando, tempo, cleanDoi } from './util.js';
 import { rt, pvw, temFormula } from './md.js';
 import { V, md, val, desenho, aqui, audio } from './pages.js';
+import { editor } from './editor.js';
 import { lerFiguras, PEDIDO_CLAUDE } from './backup.js';
 import { copyText, isAndroidApp } from './platform.js';
 
 const dlg = $('#dlg'), pop = $('#pop');
 export const RELS = ['Mesma grandeza, outra condição', 'Confirma', 'Contradiz', 'Usa o método de', 'Continua'];
-let nav = null;                         // { ir, render } vem do app.js
+export let nav = null;                         // { ir, render } vem do app.js
 export const conectar = o => { nav = o; };
 
 // ---------- abrir, fechar e não perder o que foi digitado ----------
-let sujo = false, aoFechar = null, rascunho = null;
+export const estado = { sujo: false };
+let aoFechar = null;
 export const aberto = () => dlg.open || pop.open;
-export function abrir(html, { fechar } = {}) {
+export function abrir(html, { fechar } = {}, cls = '') {
   if (aoFechar) { const f = aoFechar; aoFechar = null; f(); }
-  dlg.oninput = () => { sujo = true; }; dlg.innerHTML = html; sujo = false; aoFechar = fechar || null; rascunho = null;
+  dlg.oninput = () => { estado.sujo = true; }; dlg.onclick = null; dlg.className = cls; dlg.innerHTML = html; estado.sujo = false; aoFechar = fechar || null;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
 export function fechar(forcar) {
   if (pop.open) { pop.close(); return true; }
   if (!dlg.open) return false;
-  if (sujo && !forcar) {
-    pop.innerHTML = `<h2>Sair sem salvar?</h2><p>O que você digitou nesta janela ainda não foi salvo.</p><div class="bar end"><button id="ss">Sair sem salvar</button><button class="pri" id="sc">Continuar editando</button></div>`;
+  if (estado.sujo && !forcar) {
+    pop.className = ''; pop.onclick = pop.oninput = null; pop.innerHTML = `<h2>Sair sem salvar?</h2><p>O que você digitou nesta janela ainda não foi salvo.</p><div class="bar end"><button id="ss">Sair sem salvar</button><button class="pri" id="sc">Continuar editando</button></div>`;
     $('#ss').onclick = () => { pop.close(); fechar(true); }; $('#sc').onclick = () => pop.close(); pop.showModal(); return true;
   }
-  sujo = false; dlg.close(); return true;
+  estado.sujo = false; dlg.close(); return true;
 }
 dlg.addEventListener('cancel', e => { if (e.target === dlg) { e.preventDefault(); fechar(); } });
-dlg.addEventListener('close', e => { if (e.target !== dlg) return; const f = aoFechar; aoFechar = null; dlg.innerHTML = ''; dlg.oninput = null; f?.(); rascunho = null; db.setKv('rascunho', null); nav.fechou(); });
-const fim = msg => { fechar(true); nav.render(); if (msg) say(msg); };
+dlg.addEventListener('close', e => { if (e.target !== dlg) return; const f = aoFechar; aoFechar = null; dlg.innerHTML = ''; dlg.oninput = dlg.onclick = null; dlg.className = ''; f?.(); db.setKv('rascunho', null); nav.fechou(); });
+export const fim = msg => { fechar(true); nav.render(); if (msg) say(msg); };
 const BF = '<button type="button" data-a="fechar">Cancelar</button>';
 // uma gravação que falha não pode parecer que deu certo: a janela fica aberta com o texto
-const tentar = fn => async e => { e?.preventDefault?.(); try { await fn(e); } catch (x) { console.error(x); say('Não consegui salvar: ' + (x.message || x) + ' O texto continua aqui.', 8000); } };
+export const tentar = fn => async e => { e?.preventDefault?.(); try { await fn(e); } catch (x) { console.error(x); say('Não consegui salvar: ' + (x.message || x) + ' O texto continua aqui.', 8000); } };
 
 export const fx = id => `<div class="fx"><button type="button" data-a="fx" data-v="${id}" data-w="$">Fórmula no texto</button><button type="button" data-a="fx" data-v="${id}" data-w="$$">Fórmula separada</button></div>`;
 export function formula(id, w) {
@@ -45,7 +47,7 @@ export function formula(id, w) {
 // prévia só quando há fórmula
 function previa(i, o) { const u = () => { const v = $('#' + i).value, h = temFormula(v); $('#' + o).hidden = !h; $('#' + o).innerHTML = h ? rt(v) : ''; }; u(); $('#' + i).addEventListener('input', u); }
 const area = (id, v, alt = 110, mais = '') => `<textarea id="${id}" style="min-height:${alt}px;font-family:inherit;font-size:16px"${mais}>${esc(v)}</textarea>`;
-const listaTemas = () => `<datalist id="tl">${S.temas().map(S.path).sort((a, b) => a.localeCompare(b, 'pt')).map(p => `<option value="${esc(p)}">`).join('')}</datalist>`;
+export const listaTemas = () => `<datalist id="tl">${S.temas().map(S.path).sort((a, b) => a.localeCompare(b, 'pt')).map(p => `<option value="${esc(p)}">`).join('')}</datalist>`;
 
 export function texto(titulo, valor, salvar) {
   abrir(`<form id="sf"><label>${titulo}${area('sm', valor, 140)}</label>${fx('sm')}<div id="sp" class="pv pre" style="margin-top:10px"></div><div class="bar end">${BF}<button class="pri">Salvar</button></div></form>`);
@@ -144,64 +146,12 @@ export function espiar(o) {
   abrir(`<div class="peek"><h2>${rt(x.t)}</h2><small>${esc(S.autores(x))}. ${esc([x.j, x.y].filter(Boolean).join(', '))}</small><p>${rt(x.abs) || 'Este artigo está sem abstract.'}</p>${N.length ? `<h3>Notas que os dois compartilham</h3>${N.map(n => `<button class="note" data-a="nota" data-v="${n.id}"><span class="rel">${esc(n.rel || 'Ligação')}</span><h3>${esc(n.t)}</h3><p>${pvw(n.md)}</p></button>`).join('')}` : ''}<div class="bar end"><button data-a="fechar">Fechar</button><button class="pri" data-a="art" data-v="${o}">Abrir a página dele</button></div></div>`);
 }
 
-// ---------- editor (notas, rascunho do tema, explicação da técnica) ----------
-const CMD = '\\dadochave';
-const tok = d => `[${(val2(d) || d.q || 'dado').replace(/[\[\]]/g, '')}](dado:${d.id})`, val2 = d => [d.v, d.u].filter(Boolean).join(' ');
-const cell = x => String(x ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+// ---------- dados-chave em Markdown (o editor de notas está em editor.js) ----------
+export const tok = d => `[${(val2(d) || d.q || 'dado').replace(/[\[\]]/g, '')}](dado:${d.id})`, val2 = d => [d.v, d.u].filter(Boolean).join(' ');
+export const cell = x => String(x ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 export const mdTabela = D => '| Grandeza | Valor e fonte | Condição |\n|---|---|---|\n' + D.map(x => '| ' + [x.g || 'A completar', tok(x), x.c].map(cell).join(' | ') + ' |').join('\n');
-const guardarRasc = debounce(() => { if (rascunho && dlg.open) db.setKv('rascunho', rascunho); }, 700);
-// n: { id?, tipo: 'nota'|'tema'|'tec', arts, t, md, rel, fig }
-export function editor(n, sujoJa) {
-  const nota = n.tipo === 'nota', um = nota && n.arts.length === 1, liga = nota && n.arts.length > 1, T1 = um ? S.temasDe(n.arts[0]) : [];
-  const old = n.id && S.get(n.id), F = S.figs().filter(f => n.arts.includes(f.art)), Q = S.trechos().filter(q => n.arts.includes(q.art));
-  abrir(`<label>${n.tipo === 'tec' ? 'Nome da técnica' : n.tipo === 'tema' ? 'Nome do tema' : 'Título da nota'}<input id="et" autocomplete="off" value="${esc(n.t)}"></label>${um ? `<div class="f4"><label>Tema do artigo, com subtema se quiser<input id="etm" list="tl" autocomplete="off" placeholder="MEH-PPV / Filme" value="${esc(n.temaTxt ?? (T1[0] ? S.path(T1[0]) : ''))}"></label><label>Número do gráfico, se a nota for sobre um<input id="enf" autocomplete="off" value="${esc(n.fig || '')}"></label></div>${T1.length > 1 ? `<p class="s">Também está em: ${esc(T1.slice(1).map(S.path).join('; '))}</p>` : ''}${listaTemas()}` : ''}${old?.voz ? audio(old) : ''}${old?.q ? `<blockquote class="qt" style="margin:12px 0 0">“${rt(old.q)}”</blockquote>` : ''}${liga ? `<fieldset style="max-height:26vh;overflow:auto"><legend>Artigos ligados por esta nota (dois ou mais)</legend>${S.arts().sort((a, b) => n.arts.includes(b.id) - n.arts.includes(a.id) || a.t.localeCompare(b.t, 'pt')).map(a => { const on = n.arts.includes(a.id); return `<label><input type="checkbox" name="ea" value="${a.id}"${on ? ' checked' : ''}${on && n.arts.length < 3 ? ' disabled' : ''}><span>${rt(a.t)}</span></label>`; }).join('')}</fieldset><label style="margin-top:10px">Relação<select id="erel">${RELS.map(r => `<option${r === n.rel ? ' selected' : ''}>${r}</option>`).join('')}</select></label>` : ''}
-<div class="ed"><label>Markdown. Digite \\dadochave para inserir um dado<textarea id="em">${esc(n.md)}</textarea></label><div><label>Como fica</label><div class="pv" id="pv"></div></div></div>
-<div class="bar"><button id="kb">Dado-chave</button>${fx('em').replace('class="fx"', 'class="fx" style="margin:0"')}<select id="ins" aria-label="Inserir gráfico ou trecho"><option value="">Inserir gráfico ou trecho…</option>${F.map(f => `<option value="${f.id}">${esc(f.n + ': ' + String(f.cap || '').slice(0, 70))}</option>`).join('')}${Q.map(q => `<option value="${q.id}">“${esc(q.x.slice(0, 60))}…”</option>`).join('')}</select></div>
-<div class="bar end">${n.id ? `<button data-a="hist" data-v="${n.id}">Histórico</button>${nota ? `<button data-a="baixarMd" data-v="${n.id}">Baixar .md</button><button data-a="apagar" data-v="${n.id}" class="dan">Apagar</button>` : ''}` : ''}${BF}<button class="pri" id="es">Salvar</button></div>`);
-  sujo = !!sujoJa;
-  const ler = () => ({ ...n, t: $('#et').value, md: $('#em').value, rel: $('#erel')?.value, fig: $('#enf') ? S.nkey($('#enf').value).toUpperCase() : n.fig, temaTxt: $('#etm')?.value });
-  const pv = () => { $('#pv').innerHTML = md($('#em').value, true) || '<p class="s">A prévia aparece aqui.</p>'; }, pvD = debounce(() => { if ($('#pv')) pv(); }, 120); pv();
-  dlg.oninput = e => {
-    if (e.target.id === 'ins') return; sujo = true;
-    if (e.target.name === 'ea') { const v = e.target.value, on = e.target.checked, y = dlg.scrollTop, d = ler(); editor({ ...d, arts: on ? [...n.arts, v] : n.arts.filter(x => x !== v) }, true); dlg.scrollTop = y; return; }
-    rascunho = ler(); guardarRasc();
-    if (e.target.id === 'em') { pvD(); if (!/^delete/.test(e.inputType || '') && e.target.value.slice(0, e.target.selectionStart).endsWith(CMD)) chaves(n.arts); }
-  };
-  $('#kb').onclick = () => chaves(n.arts);
-  $('#ins').onchange = e => {
-    const r = S.get(e.target.value), em = $('#em'); e.target.value = ''; if (!r) return;
-    em.setRangeText(r.k === 'fig' ? `\n\n![${r.n}](fig:${r.id})\n\n` : `\n\n> ${r.x}${r.p ? ` (p. ${r.p})` : ''}\n\n`, em.selectionStart, em.selectionEnd, 'end'); em.dispatchEvent(new Event('input', { bubbles: true })); em.focus();
-  };
-  $('#es').onclick = tentar(async () => {
-    const d = ler();
-    if (!nota) {
-      const o = S.get(n.id), nm = d.t.replace(/\//g, '-').trim(), rep = (n.tipo === 'tec' ? S.tecs() : S.kids(o.pai || '')).some(x => x.id !== n.id && norm(x.t) === norm(nm));
-      await S.patch(n.id, { md: d.md, t: nm && !rep ? nm : o.t }); fim(rep ? 'Texto salvo. O nome não mudou, porque já existe outro igual.' : 'Salvo.'); return;
-    }
-    const r = await S.save({ ...(old || { id: uid('n'), criada: Date.now() }), k: 'nota', arts: n.arts, t: d.t.trim() || 'Sem título', md: d.md, rel: liga ? d.rel || RELS[0] : undefined, fig: um ? d.fig || undefined : undefined });
-    await S.puxar(r); const a = n.arts[0], tv = (d.temaTxt || '').trim(), dif = um && tv && !T1.some(t => norm(S.path(t)) === norm(tv));
-    if (dif && !T1.length) await S.porNoTema(a, await S.garantirTema(tv));
-    const g = S.figDaNota(r); fim(liga ? `Salva. A nota aparece nos ${n.arts.length} artigos.` : g ? `Nota salva junto de ${g.n}.` : 'Nota salva.');
-    if (dif && T1.length) mover(a, T1[0].id, tv);
-  });
-}
-export const abrirNota = id => { const n = S.notas().find(x => x.id === id); if (n) editor({ tipo: 'nota', ...n }); };
-export const recuperar = async () => { const r = await db.kv('rascunho', null); if (!r) return; await db.setKv('rascunho', null); if (r.id && !S.vivo(r.id)) return; r.arts = (r.arts || []).filter(S.vivo); if (r.tipo === 'nota' && !r.arts.length) return; editor(r, true); rascunho = r; await db.setKv('rascunho', r); say('Este texto não tinha sido salvo da última vez.', 6000); };
 
-// ---------- dados-chave ----------
-const stem = t => norm(t).split(/[^a-z0-9]+/).filter(x => x.length > 3).map(x => x.slice(0, 6));
-export function chaves(scope) {
-  const em = $('#em'), at = em.selectionStart, cmd = em.value.slice(0, at).endsWith(CMD), st = cmd ? at - CMD.length : at, A = em.value.slice(0, st), B = em.value.slice(at), par = stem(A.slice(A.lastIndexOf('\n\n') + 1) + ' ' + B.split('\n\n')[0]);
-  const D = S.dados().filter(d => scope.includes(d.art)), fit = d => { const g = stem(d.g); return g.length > 0 && g.filter(x => par.includes(x)).length * 2 > g.length; }, H = D.filter(fit);
-  const row = (d, src) => `<label class="o" data-s="${esc(norm([d.g, d.v, d.u, d.c, d.q, S.get(d.art).t].join(' ')))}"><input type="checkbox" value="${d.id}"><span><b>${rt(d.g) || 'A completar'}${d.v ? ': ' + val(d) : ''}</b><small>${esc([d.c, src ? S.cita(d) : d.p && 'p. ' + d.p].filter(Boolean).join(', '))}</small>${d.q ? `<span class="qt">“${rt(d.q)}”</span>` : ''}</span></label>`;
-  pop.innerHTML = `<h2>Dados-chave</h2><input id="kf" type="search" aria-label="Filtrar dados-chave" placeholder="Filtrar por grandeza, valor ou condição"><div class="opts">${H.length ? `<section><h3>Combinam com este parágrafo</h3>${H.map(d => row(d, 1)).join('')}</section>` : ''}${scope.map(a => [a, D.filter(d => d.art === a && !H.includes(d))]).filter(x => x[1].length).map(([a, L]) => `<section><h3>${rt(S.get(a).t)}</h3>${L.map(d => row(d)).join('')}</section>`).join('') || (H.length ? '' : '<p class="s" style="padding:14px 0">Nenhum dado-chave nestes artigos ainda.</p>')}</div><div class="bar end"><button id="kc">Cancelar</button><button id="kt">Inserir como tabela</button><button class="pri" id="kg">Inserir no texto</button></div>`;
-  const sel = () => [...pop.querySelectorAll('.o input:checked')].map(x => S.get(x.value)), upd = () => { $('#kt').disabled = $('#kg').disabled = !sel().length; }; upd();
-  pop.oninput = e => { if (e.target.id === 'kf') { const w = norm(e.target.value).split(/\s+/); pop.querySelectorAll('.o').forEach(o => { o.hidden = !w.every(x => o.dataset.s.includes(x)); }); pop.querySelectorAll('.opts section').forEach(x => { x.hidden = !x.querySelector('.o:not([hidden])'); }); } else upd(); };
-  const por = t => { pop.close(); em.focus(); em.setRangeText(t, st, at, 'end'); em.dispatchEvent(new Event('input', { bubbles: true })); };
-  $('#kc').onclick = () => { pop.close(); em.focus(); };
-  $('#kg').onclick = () => { const L = sel().map(tok); por((A && !/[\s(]$/.test(A) ? ' ' : '') + (L.length > 1 ? L.slice(0, -1).join(', ') + ' e ' + L.at(-1) : L[0])); };
-  $('#kt').onclick = () => por('\n\n' + mdTabela(sel()) + '\n\n'); pop.showModal();
-}
+// ---------- dado-chave ----------
 export function dado(id) {
   const noTema = V.view === 'tema' && !id, L = noTema ? S.artsDoTema(S.get(V.id)) : [], d = S.get(id) || { art: noTema ? L[0] : V.id, g: '', v: '', u: '', c: '', p: '' };
   const op = k => [...new Set(S.dados().map(x => x[k]).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('');
@@ -268,7 +218,7 @@ export function gravar(art) {
       mr = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); pedacos = [];
       mr.ondataavailable = e => { if (e.data.size) pedacos.push(e.data); };
       mr.onstop = () => { dur = Math.max(0.5, (Date.now() - t0) / 1000); solta(); blob = new Blob(pedacos, { type: mr.mimeType || 'audio/webm' }); const a = $('#ga'); if (!a) return; a.src = URL.createObjectURL(blob); a.hidden = false; $('#gt').textContent = tempo(dur); b.textContent = 'Gravar de novo'; b.disabled = false; $('#gs').disabled = false; };
-      mr.start(1000); t0 = Date.now(); sujo = true; $('#ga').hidden = true; $('#gs').disabled = true; $('#gm').textContent = 'Gravando. Toque em Parar quando terminar.'; b.textContent = 'Parar'; b.disabled = false;
+      mr.start(1000); t0 = Date.now(); estado.sujo = true; $('#ga').hidden = true; $('#gs').disabled = true; $('#gm').textContent = 'Gravando. Toque em Parar quando terminar.'; b.textContent = 'Parar'; b.disabled = false;
       iv = setInterval(() => { const o = $('#gt'); if (o) o.textContent = tempo((Date.now() - t0) / 1000); }, 250);
     } catch (e) { solta(); if ($('#gm')) { $('#gm').textContent = 'Não consegui usar o microfone: ' + (e.name === 'NotAllowedError' ? 'a permissão foi negada. Libere o microfone para o Paperleaf nas configurações do ' + (isAndroidApp ? 'Android' : 'navegador') + '.' : e.message); b.disabled = false; } }
   };
@@ -290,7 +240,7 @@ export function comparar(id) {
   const X = S.get(id), P = S.figs().filter(f => !f.auto || f.id === id), Y = P.find(f => f.art !== X.art) || P.find(f => f.id !== id) || X;
   const um = (k, f) => `<div><label>${k === 'c1' ? 'Primeiro gráfico' : 'Segundo gráfico'}<select id="${k}">${P.map(g => `<option value="${g.id}"${g.id === f.id ? ' selected' : ''}>${esc(g.n + ', ' + S.autoresCurto(S.get(g.art)) + ' ' + (S.get(g.art).y || '') + ': ' + S.get(g.art).t.slice(0, 60))}</option>`).join('')}</select></label><figure id="${k}f" style="margin-top:10px"></figure></div>`;
   abrir(`<h2>Comparar gráficos</h2><div class="ed">${um('c1', X)}${um('c2', Y)}</div><p class="s" id="same" hidden>Para ligar dois artigos, escolha gráficos de artigos diferentes.</p><div class="bar end"><button data-a="fechar">Fechar</button><button class="pri" id="cn">Escrever nota ligando os dois</button></div>`);
-  const up = () => { for (const k of ['c1', 'c2']) { const f = S.get($('#' + k).value); $('#' + k + 'f').innerHTML = desenho(f) + `<figcaption>${rt(f.cap)}</figcaption>`; } const s = S.get($('#c1').value).art === S.get($('#c2').value).art; $('#same').hidden = !s; $('#cn').disabled = s; sujo = false; };
+  const up = () => { for (const k of ['c1', 'c2']) { const f = S.get($('#' + k).value); $('#' + k + 'f').innerHTML = desenho(f) + `<figcaption>${rt(f.cap)}</figcaption>`; } const s = S.get($('#c1').value).art === S.get($('#c2').value).art; $('#same').hidden = !s; $('#cn').disabled = s; estado.sujo = false; };
   up(); $('#c1').onchange = $('#c2').onchange = up; dlg.oninput = null;
   $('#cn').onclick = () => { const f = S.get($('#c1').value), g = S.get($('#c2').value); editor({ tipo: 'nota', arts: [f.art, g.art], rel: RELS[0], t: 'Comparação de ' + f.n + ' e ' + g.n, md: `![${f.n}](fig:${f.id})\n\n![${g.n}](fig:${g.id})\n\nO que muda entre os dois: ` }, true); };
 }
@@ -320,9 +270,9 @@ export async function revisar(id, abrirNoLeitor) {
   const est = $('#stage'), cl = (v, m, x) => Math.max(m, Math.min(x, v));
   const place = () => { const e = $('#sel').style; e.left = b.x / W * 100 + '%'; e.top = b.y / H * 100 + '%'; e.width = b.w / W * 100 + '%'; e.height = b.h / H * 100 + '%'; };
   const pinta = () => { const c = $('#cv'); c.width = Math.round(b.w); c.height = Math.round(b.h); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, -Math.round(b.x), -Math.round(b.y)); };
-  arrastar(est, () => b, v => { b = v; sujo = true; place(); }, pinta, W, H, M); place(); pinta();
+  arrastar(est, () => b, v => { b = v; estado.sujo = true; place(); }, pinta, W, H, M); place(); pinta();
   if ($('#cl')) $('#cl').onclick = () => { fechar(true); abrirNoLeitor(id); };
-  if ($('#cr')) $('#cr').onclick = () => { b = { x: 0, y: 0, w: W, h: H }; sujo = true; place(); pinta(); };
+  if ($('#cr')) $('#cr').onclick = () => { b = { x: 0, y: 0, w: W, h: H }; estado.sujo = true; place(); pinta(); };
   $('#cs').onclick = tentar(async () => {
     if (b.w >= W - 1 && b.h >= H - 1) { if (f.b0) await S.patch(id, { b: f.b0, b0: undefined, corte: undefined }); fim(f.b0 ? 'A imagem inteira voltou.' : ''); return; }
     const blob = await new Promise(r => $('#cv').toBlob(r, 'image/png')); await S.patch(id, { b: await S.putBlob(blob), b0: f.b0 || f.b, corte: b, rev: 1 }); fim('Corte atualizado.');

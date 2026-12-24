@@ -3,6 +3,7 @@
 import * as S from './store.js';
 import { db } from './db.js';
 import { debounce } from './util.js';
+import { ponte } from './platform.js';
 
 export function montar() {
   const M = new Map(), CONTA = ['nota', 'dado', 'fig', 'trecho'];
@@ -21,7 +22,7 @@ let ultimo = '';
 export async function publicar() {
   const t = montar(); if (t === ultimo) return;
   try {
-    if (window.AndroidBridge) window.AndroidBridge.guardarIndice?.(t);
+    if (ponte) ponte.guardarIndice?.(t);
     else { await db.setKv('indice', t); if ('BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.postMessage('indice'); c.close(); } }
     ultimo = t;
   } catch (e) { console.warn('índice', e); }
