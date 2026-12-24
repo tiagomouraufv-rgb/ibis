@@ -106,7 +106,7 @@ async function responder(tipo, d, nome) {
   if (tipo === 'abrir') { if (/^https?:\/\//i.test(d.url || '')) openExternal(d.url); return null; }
   if (tipo === 'exportar') { const n = d.nome || nome + '.txt', r = await saveFile(d.blob, n); say(r.ok ? 'Salvo: ' + n : r.msg || 'Não foi salvo.'); return { nome: n, caminho: n }; }
   if (tipo === 'listar') return [];
-  throw new Error('Isto só funciona com a página aberta na biblioteca do Leitor.');
+  throw new Error('Isto só funciona com a página aberta na biblioteca do Glaux.');
 }
 // o que a página guarda (posição de um controle, por exemplo) fica neste aparelho
 function quadro(html, id, nome, altura) {

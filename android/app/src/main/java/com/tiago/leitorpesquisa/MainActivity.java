@@ -16,9 +16,11 @@ import android.os.PersistableBundle;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.Display;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -47,6 +49,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
@@ -58,6 +61,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -179,7 +184,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF1D5A8A);
+        root.setBackgroundColor(0xFF0F253A);
         web = new ReaderWebView(this);
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -208,6 +213,7 @@ public class MainActivity extends Activity {
                 .addPathHandler("/assets/", new AssetHandler())
                 .build();
         web.setWebViewClient(new Client());
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);   // vídeo do OneDrive dentro da nota: usa a conta em que você entrou
         chrome = new Chrome();
         web.setWebChromeClient(chrome);
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
@@ -323,6 +329,7 @@ public class MainActivity extends Activity {
 
     private void handleBack() {
         if (customView != null && chrome != null) { chrome.onHideCustomView(); return; }
+        if (pageBox != null) { if (pageWeb != null && pageWeb.canGoBack()) pageWeb.goBack(); else closePage(); return; }
         web.evaluateJavascript("(window.leitorApp&&window.leitorApp.androidBack())?'1':'0'", v -> {
             if (!"\"1\"".equals(v)) { if (isExtraWindow()) finish(); else moveTaskToBack(true); }
         });
@@ -365,6 +372,7 @@ public class MainActivity extends Activity {
         if (n.endsWith(".json")) return "application/json";
         if (n.endsWith(".webmanifest")) return "application/manifest+json";
         if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".webp")) return "image/webp";
         if (n.endsWith(".svg")) return "image/svg+xml";
         if (n.endsWith(".md")) return "text/markdown";
         if (n.endsWith(".wasm")) return "application/wasm";
@@ -389,6 +397,8 @@ public class MainActivity extends Activity {
             Uri u = request.getUrl();
             if (HOST.equals(u.getHost())) return false;
             if (!request.isForMainFrame() && u.getHost() != null && u.getHost().endsWith(HTML_HOST)) return false;
+            // vídeos dentro das notas: o tocador do YouTube e o do OneDrive trocam de página dentro do próprio quadro
+            if (!request.isForMainFrame() && videoHost(u)) return false;
             openExternal(u.toString());   // sites, obsidian://, etc. abrem fora do app
             return true;
         }
@@ -407,6 +417,101 @@ public class MainActivity extends Activity {
             recreate();
             return true;
         }
+    }
+
+    // ---------- página do OneDrive dentro do app ----------
+    // Um link comum de compartilhar não pode tocar dentro da nota: o app abre a página do vídeo por cima, com uma
+    // barra para fechar. Essa página não recebe a ponte do app (AndroidBridge) e só navega em endereços da Microsoft.
+    private LinearLayout pageBox;
+    private WebView pageWeb;
+
+    private static boolean hostIn(Uri u, String... ends) {
+        String h = u.getHost();
+        if (h == null || !"https".equals(u.getScheme())) return false;
+        h = h.toLowerCase(Locale.ROOT);
+        for (String e : ends) if (h.equals(e) || h.endsWith("." + e)) return true;
+        return false;
+    }
+    private static boolean msHost(Uri u) {
+        return hostIn(u, "sharepoint.com", "onedrive.com", "onedrive.live.com", "1drv.ms", "live.com", "microsoft.com", "microsoftonline.com", "microsoftstream.com", "office.com", "office365.com", "msauth.net", "msftauth.net", "cloud.microsoft");
+    }
+    private static boolean videoHost(Uri u) {
+        return msHost(u) || hostIn(u, "youtube.com", "youtube-nocookie.com");
+    }
+
+    private void openPage(String url, String title) {
+        final Uri u = Uri.parse(url);
+        if (!msHost(u)) { openExternal(url); return; }
+        closePage();
+        int dp = Math.round(getResources().getDisplayMetrics().density);
+        pageBox = new LinearLayout(this);
+        pageBox.setOrientation(LinearLayout.VERTICAL);
+        pageBox.setBackgroundColor(0xFF0F253A);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView close = pageButton("✕", dp), out = pageButton("Abrir fora ↗", dp), name = new TextView(this);
+        close.setContentDescription("Fechar o vídeo");
+        close.setOnClickListener(v -> closePage());
+        out.setOnClickListener(v -> { closePage(); openExternal(url); });
+        name.setText(title == null ? "" : title);
+        name.setTextColor(0xFFF0F4F8);
+        name.setTextSize(16);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(close);
+        bar.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(out);
+        pageBox.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 52 * dp));
+        pageWeb = new WebView(this);
+        WebSettings s = pageWeb.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(pageWeb, true);
+        pageWeb.setWebChromeClient(new Chrome() {   // tela cheia igual à das notas; microfone, câmera e arquivos, não
+            @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) { return false; }
+        });
+        pageWeb.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri to = request.getUrl();
+                if (!request.isForMainFrame() || msHost(to)) return false;
+                // a universidade pode ter a própria tela de entrada: página https segue aqui; outros apps, não
+                return !"https".equals(to.getScheme());
+            }
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) { closePage(); return true; }
+        });
+        pageBox.addView(pageWeb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(pageBox, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        pageWeb.loadUrl(url);
+    }
+
+    private TextView pageButton(String text, int dp) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(0xFFDCB94E);
+        b.setTextSize(16);
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(52 * dp);
+        b.setMinHeight(52 * dp);
+        b.setPadding(14 * dp, 0, 14 * dp, 0);
+        return b;
+    }
+
+    private void closePage() {
+        if (pageBox == null) return;
+        root.removeView(pageBox);
+        if (pageWeb != null) pageWeb.destroy();
+        pageBox = null;
+        pageWeb = null;
+        CookieManager.getInstance().flush();   // guarda a entrada na conta para a próxima vez
     }
 
     private class Chrome extends WebChromeClient {
@@ -500,7 +605,7 @@ public class MainActivity extends Activity {
                 pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             } else {
                 pendingPermission.deny();
-                toast("Sem permissão do microfone. Ative em Configurações do Android > Apps > Leitor > Permissões.");
+                toast("Sem permissão do microfone. Ative em Configurações do Android > Apps > Glaux Alexandria > Permissões.");
             }
             pendingPermission = null;
         }
@@ -759,7 +864,7 @@ public class MainActivity extends Activity {
         @Override public void onDrawShadow(Canvas c) {
             if (bmp != null) { c.drawBitmap(bmp, null, new Rect(0, 0, w, hgt), new Paint(Paint.FILTER_BITMAP_FLAG)); return; }
             Paint bg = new Paint(); bg.setColor(0xF0FFFFFF); c.drawRoundRect(0, 0, w, hgt, 16, 16, bg);
-            Paint br = new Paint(); br.setColor(0xFF1D5A8A); br.setStyle(Paint.Style.STROKE); br.setStrokeWidth(3); c.drawRoundRect(1, 1, w - 1, hgt - 1, 16, 16, br);
+            Paint br = new Paint(); br.setColor(0xFF0F253A); br.setStyle(Paint.Style.STROKE); br.setStrokeWidth(3); c.drawRoundRect(1, 1, w - 1, hgt - 1, 16, 16, br);
             TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG); tp.setColor(0xFF16191D); tp.setTextSize(13 * getResources().getDisplayMetrics().density);
             StaticLayout sl = StaticLayout.Builder.obtain(text, 0, text.length(), tp, w - 24).setMaxLines(3).setEllipsize(android.text.TextUtils.TruncateAt.END).setAlignment(Layout.Alignment.ALIGN_NORMAL).build();
             c.save(); c.translate(12, 10); sl.draw(c); c.restore();
@@ -852,9 +957,9 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 try {
                     startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-                    jsCallback(id, false, "Ligue “Permitir desta fonte” na tela que abriu, volte ao Leitor e toque de novo em “Baixar e instalar”. Só é preciso uma vez.");
+                    jsCallback(id, false, "Ligue “Permitir desta fonte” na tela que abriu, volte ao Glaux e toque de novo em “Baixar e instalar”. Só é preciso uma vez.");
                 } catch (ActivityNotFoundException e) {
-                    jsCallback(id, false, "Nas configurações do Android, permita que o Leitor instale apps desconhecidos e tente de novo.");
+                    jsCallback(id, false, "Nas configurações do Android, permita que o Glaux instale apps desconhecidos e tente de novo.");
                 }
             });
             return;
@@ -883,7 +988,7 @@ public class MainActivity extends Activity {
                 }
                 if (total > 0 && done != total) throw new IOException("o download foi interrompido");
                 PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), 0);
-                if (pi == null || !getPackageName().equals(pi.packageName)) throw new IOException("o arquivo baixado não é o Leitor");
+                if (pi == null || !getPackageName().equals(pi.packageName)) throw new IOException("o arquivo baixado não é o Glaux Alexandria");
                 Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
                 Intent i = new Intent(Intent.ACTION_VIEW);
                 i.setDataAndType(uri, "application/vnd.android.package-archive");
@@ -1137,6 +1242,9 @@ public class MainActivity extends Activity {
             i.putExtra(Intent.EXTRA_TEXT, text);
             runOnUiThread(() -> startActivity(Intent.createChooser(i, "Enviar para…")));
         }
+
+        @JavascriptInterface
+        public void openPage(String url, String title) { runOnUiThread(() -> MainActivity.this.openPage(url, title)); }
 
         @JavascriptInterface
         public void openExternal(String url) {
@@ -1398,6 +1506,7 @@ public class MainActivity extends Activity {
         if (pen != null) try { pen.stop(); } catch (Throwable ignored) { }
         if (tts != null) tts.shutdown();
         io.shutdown();
+        closePage();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

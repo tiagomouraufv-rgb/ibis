@@ -9,7 +9,7 @@ import { $, uid, say } from './util.js';
 import { b64ToBlob } from './platform.js';
 
 const MIME = 'application/x-leitor', lim = s => String(s || '').replace(/[[\]\n]/g, ' ').trim();
-const fonte = p => p.docId ? `[${lim(p.title) || 'Leitor'}${p.label ? ', ' + lim(p.label) : ''}](leitor://${p.docId}/${p.pageKey || ''}${p.y ? '?y=' + Math.round(p.y) : ''})` : '';
+const fonte = p => p.docId ? `[${lim(p.title) || 'Glaux'}${p.label ? ', ' + lim(p.label) : ''}](leitor://${p.docId}/${p.pageKey || ''}${p.y ? '?y=' + Math.round(p.y) : ''})` : '';
 const citacao = p => p.text.trim().split(/\n+/).map(l => '> ' + l).join('\n') + (p.docId ? '\n>\n> ' + fonte(p) : '');
 async function emMd(p) {
   if (!p.blob) return citacao(p);
@@ -18,6 +18,8 @@ async function emMd(p) {
 let render = () => {};
 
 async function soltar(x, y, p) {
+  // documento inteiro, arrastado da lista: vira link na nota aberta
+  if (p.kind === 'doc') { const ed = E.aberta(); if (!ed || $('#pop').open) { say('Abra uma nota e solte o documento em cima dela.', 5000); return; } ed.F.ponto(x, y); ed.F.inserir(fonte(p)); say('Link para o documento colocado na nota.'); return; }
   if (!p.blob && !p.text?.trim()) return;
   const ed = E.aberta();
   if (ed && !$('#pop').open) { ed.F.ponto(x, y); ed.F.inserir(await emMd(p), true); say(p.blob ? 'Figura na nota, com o link para a página.' : 'Trecho na nota, com o link para a página.'); return; }
@@ -32,9 +34,9 @@ async function soltar(x, y, p) {
     }
     // veio de outro PDF: vira nota; se ele também é um artigo daqui, a nota liga os dois
     const o = p.docId && S.arts().find(b => b.id !== a.id && (b.leitor || []).includes(p.docId));
-    await S.save({ id: uid('n'), k: 'nota', arts: o ? [a.id, o.id] : [a.id], t: (o ? 'De ' + S.autoresCurto(o) : lim(p.title) || 'Do Leitor').slice(0, 80), md: await emMd(p), criada: Date.now() }); V.tab = 'meu'; foi(o ? 'ligadas' : 'notas', o ? 'Virou uma nota que liga os dois artigos.' : 'Virou uma nota deste artigo.'); return;
+    await S.save({ id: uid('n'), k: 'nota', arts: o ? [a.id, o.id] : [a.id], t: (o ? 'De ' + S.autoresCurto(o) : lim(p.title) || 'Do Glaux').slice(0, 80), md: await emMd(p), criada: Date.now() }); V.tab = 'meu'; foi(o ? 'ligadas' : 'notas', o ? 'Virou uma nota que liga os dois artigos.' : 'Virou uma nota deste artigo.'); return;
   }
-  if (V.view === 'tema' && !em('#rasc')) { const r = await S.save({ id: uid('x'), k: 'aux', tema: V.id, t: (lim(p.title) || 'Do Leitor').slice(0, 80), md: await emMd(p), criada: Date.now() }); V.tt = 'revisao'; foi(r ? 'auxs' : '', 'Virou uma nota auxiliar deste tema.'); return; }
+  if (V.view === 'tema' && !em('#rasc')) { const r = await S.save({ id: uid('x'), k: 'aux', tema: V.id, t: (lim(p.title) || 'Do Glaux').slice(0, 80), md: await emMd(p), criada: Date.now() }); V.tt = 'revisao'; foi(r ? 'auxs' : '', 'Virou uma nota auxiliar deste tema.'); return; }
   if (V.view === 'tema' || V.view === 'tec') { const t = S.get(V.id); await S.patch(t.id, { md: ((t.md || '').trim() + '\n\n' + await emMd(p)).trim() + '\n' }); foi(V.view === 'tema' ? 'rasc' : 'oque', 'Entrou no fim do texto, com o link para a página.'); return; }
   say('Abra um artigo, um tema ou uma nota e solte em cima dela.', 5000);
 }

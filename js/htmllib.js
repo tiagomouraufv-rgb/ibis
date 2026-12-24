@@ -55,7 +55,7 @@ function warn(html) {
   const a = analyzeHtml(html);
   if (a.relativos.length) toast('Esta página usa arquivos que ficam ao lado dela (' + a.relativos[0] + '). Eles não vêm junto; peça tudo num único .html.', 8000);
   else if (a.soClaude) toast('Parte desta página só funciona dentro do Claude.', 6000);
-  else if (a.compat && !(N && N.htmlPage)) toast('Esta página usa vídeo incorporado ou IndexedDB. Neste navegador essa parte não funciona no Leitor.', 8000);
+  else if (a.compat && !(N && N.htmlPage)) toast('Esta página usa vídeo incorporado ou IndexedDB. Neste navegador essa parte não funciona no Glaux.', 8000);
 }
 
 export function pickHtmlFile() {

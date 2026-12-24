@@ -13,7 +13,7 @@ export function montar() {
     for (const id of r.arts || [r.art]) {
       const e = M.get(id), k = r.k === 'nota' && S.ehComentario(r) ? 'com' : S.ehCita(r) ? 'cita' : r.k; if (!e) continue;
       if (!r.del) e.n[k] = (e.n[k] || 0) + 1;
-      if (r.de === 'Leitor' || r.sup) (r.del ? e.d : e.i).push(r.id);     // d: apagado aqui, o Leitor não marca para enviar de novo
+      if (r.de === 'Leitor' || r.sup) (r.del ? e.d : e.i).push(r.id);     // d: apagado aqui, o Glaux não marca para enviar de novo
     }
   }
   // v 4: o Leitor pode montar links para notas, temas e técnicas, e escolher o tema de uma nota de livro

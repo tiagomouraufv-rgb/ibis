@@ -3,6 +3,8 @@ import * as S from './store.js';
 import { persistStorage } from './db.js';
 import { h, toast, modal } from './util.js';
 import { Library } from './library.js';
+import { Inicio } from './inicio.js';
+import { VideoScreen } from './video.js';
 import { Reader } from './reader.js';
 import { DigestScreen } from './digestui.js';
 import { importPdfBytes } from './export.js';
@@ -13,21 +15,23 @@ import { downloadBlob } from './util.js';
 import { isAndroidApp, b64ToBytes } from './platform.js';
 import { startAutoSync } from './sync.js';
 import { TextScreen } from './textdoc.js';
-import { watchForm, form } from './form.js';
+import { watchForm, form, soBiblioteca } from './form.js';
 import { headings } from './md.js';
 import { pickDocument } from './picker.js';
 import * as WIN from './windows.js';
-import { bindDrop, noDrop } from './dnd.js';
+import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '1.20.0';
+const VERSION = '2.0.0';
 window.leitorVersion = VERSION;
 
 class App {
   constructor() {
     this.root = document.getElementById('app');
-    this.library = new Library(this);
+    this.libs = [new Library(this, 0), new Library(this, 1)];
+    this.inicio = new Inicio(this);
+    this.videos = [new VideoScreen(this, 0), new VideoScreen(this, 1)];
     this.readers = [new Reader(this, 0), new Reader(this, 1)];
     this.reader = this.readers[0];
     this.digestScreen = new DigestScreen(this);
@@ -40,6 +44,9 @@ class App {
     this.slots.forEach((sl, i) => sl.addEventListener('pointerdown', () => this.setSide(i), true));
     this.linkIndex = [];
   }
+
+  // a lista do lado em uso da tela
+  get library() { return this.libs[this.split && this.side === 1 ? 1 : 0]; }
 
   async start() {
     await S.deviceId();
@@ -62,8 +69,8 @@ class App {
       });
     }
     window.addEventListener('popstate', () => this.onPop());
-    history.replaceState({ screen: 'library' }, '');
-    await this.showLibrary(true);
+    if (soBiblioteca()) { history.replaceState({ screen: 'library' }, ''); await this.showLibrary(true); }
+    else { history.replaceState({ screen: 'inicio' }, ''); this.showInicio(true); }
     this.indexAll();
     document.getElementById('ver').textContent = 'v' + VERSION + (isAndroidApp ? ' · Android' : '');
     startAutoSync().catch(e => console.warn(e));
@@ -75,7 +82,11 @@ class App {
     syncPageKeys();
     S.on('settings', () => syncPageKeys());
     // ficou e-ink (ou mudou de forma): sem tela dividida no e-ink
-    S.on('form', f => { syncPageKeys(); if (f.eink && this.split) this.exitSplit(this.side); });
+    S.on('form', f => { syncPageKeys(); if (f.eink && this.split) this.exitSplit(this.side);
+      // virou e-ink: só a Biblioteca, sem a tela inicial
+      if (soBiblioteca()) { S.setArea('biblioteca'); if (this.inicio.root.isConnected || (this.libs[0].root.isConnected && this.libs[0].area !== 'biblioteca')) this.showLibrary(true); }
+      else if (this.libs[0].root.isConnected) this.libs[0].render();
+    });
     document.addEventListener('keydown', e => this.onPageKey(e));
     // Alt+N: índice de refração (refractiveindex.info) do texto selecionado, ou a busca vazia
     // índice de refração: confere a fonte uma vez por semana (só se você já usou)
@@ -139,7 +150,7 @@ class App {
   async receiveSharedText(text, subject) {
     const A = await import('./aipanel.js');
     const last = A.lastSent();
-    const docs = (await S.allDocs()).filter(d => d.kind !== 'notebook');
+    const docs = (await S.allDocs()).filter(d => d.kind !== 'notebook' && d.kind !== 'video');
     const cur = last && docs.find(d => d.id === last.docId) || (this.reader.doc && docs.find(d => d.id === this.reader.doc.id)) || null;
     const pick = h('select', [h('option', { value: '' }, '— só no Digest, sem documento —')].concat(docs.map(d => h('option', { value: d.id }, S.docTitle(d)))));
     pick.value = cur ? cur.id : '';
@@ -194,7 +205,11 @@ class App {
       if (t.sideOpen) { t.toggleSide(); return true; }
       this.showLibrary(); return true;
     }
-    if (this.digestScreen.root.isConnected) { this.showLibrary(); return true; }
+    if (this.digestScreen.root.isConnected || this.videos[0].root.isConnected) { this.showLibrary(); return true; }
+    if (this.libs[0].root.isConnected) {
+      if (this.libs[0].nav && this.libs[0].nav.classList.contains('open')) { this.libs[0].nav.classList.remove('open'); return true; }
+      if (!soBiblioteca()) { this.showInicio(); return true; }
+    }
     return false;
   }
 
@@ -231,11 +246,18 @@ class App {
   async dropAt(x, y, p) {
     const el = document.elementFromPoint(x, y);
     if (!el) return noDrop();
+    for (const l of this.libs) if (l.root.isConnected && l.root.contains(el)) return p.kind === 'doc' ? l.dropDoc(p.docId, el) : noDrop();
     for (const r of this.readers) {
       if (!r.root.isConnected || !r.root.contains(el)) continue;
       for (const v of r.viewers) {
         const hit = v.slotAt(x, y);
-        if (hit && v.isNb) return r.dropOnNotebook(v, hit, p);
+        if (hit && v.isNb) {
+          if (p.kind !== 'doc') return r.dropOnNotebook(v, hit, p);
+          const d = await S.getDoc(p.docId); if (!d) return;
+          await S.putAnnot({ kind: 'tbox', docId: v.doc.id, pageKey: hit.s.p.key, x: Math.max(12, Math.min(hit.x, hit.s.p.w - 252)), y: Math.max(8, hit.y - 8), w: 240, md: linkDoc(d) });
+          toast('Link para “' + S.docTitle(d) + '” colocado no caderno.');
+          return;
+        }
       }
       return noDrop();
     }
@@ -290,11 +312,17 @@ class App {
     if (this.side === i) return;
     this.side = i;
     this.slots.forEach((sl, k) => sl.classList.toggle('activeside', k === i));
+    this.pegaParte();
+  }
+  // a parte em que você está: vale para o que for criado ou importado agora
+  pegaParte() {
+    const l = this.libs.find(x => x.root.parentNode === this.slots[this.side]), sc = !l && this.screenOn(this.side);
+    if (l) S.setArea(l.area); else if (sc && sc.parte) S.setArea(sc.parte);
   }
   screenOn(side) {
-    if (!this.split) return [...this.readers, ...this.texts].find(x => x.root.isConnected) || null;
+    if (!this.split) return [...this.readers, ...this.texts, ...this.videos].find(x => x.root.isConnected) || null;
     const slot = this.slots[side];
-    return [...this.readers, ...this.texts].find(x => x.root.parentNode === slot) || null;
+    return [...this.readers, ...this.texts, ...this.videos].find(x => x.root.parentNode === slot) || null;
   }
   docOnSide(side) { const sc = this.screenOn(side); return sc && sc.doc ? sc.doc.id : ''; }
   posOf(sc) {
@@ -312,16 +340,38 @@ class App {
     const m = await pickDocument(this, {
       title: 'Dividir a tela: o que abrir do outro lado?',
       exclude: curDoc ? curDoc.id : '',
-      same: curDoc && curDoc.kind !== 'text' ? { label: 'Este mesmo documento', hint: 'para ver duas partes ao mesmo tempo', onpick: () => this.openSplit(curDoc.id, this.posOf(this.screenOn(0))) } : null,
+      partes: !soBiblioteca() && (a => this.dividirPartes(a)),
+      same: curDoc && curDoc.kind !== 'text' && curDoc.kind !== 'video' ? { label: 'Este mesmo documento', hint: 'para ver duas partes ao mesmo tempo', onpick: () => this.openSplit(curDoc.id, this.posOf(this.screenOn(0))) } : null,
       onpick: d => this.openSplit(d.id),
     });
     void m;
   }
+  // tela dividida com a lista de uma parte do outro lado. Sem escolher, abre uma parte diferente da atual.
+  async dividirPartes(a) {
+    if (isEink() || soBiblioteca()) { toast('No e-ink a tela dividida fica desligada.'); return; }
+    if (form.form === 'phone') { toast('Na tela estreita do celular a tela dividida fica desligada. Abra o Fold ou use o DeX.'); return; }
+    const naLista = this.libs[0].root.isConnected;
+    if (naLista) a = a === 'biblioteca' ? 'curso' : 'biblioteca';
+    if (!this.dividir()) return;
+    this.libs[1].setArea(a);
+    this.slots[1].replaceChildren(this.libs[1].root);
+    if (naLista) await this.libs[0].render();
+    await this.libs[1].render();
+    this.pegaParte();
+  }
   async openSplit(docId, at) {
     const sd = await S.getDoc(docId);
     if (sd && sd.kind === 'html') return this.openDoc(docId);
-    const cur = this.screenOn(0);
-    if (!cur) return;
+    if (!this.dividir()) return;
+    if (this.libs[0].root.isConnected) await this.libs[0].render();
+    await this.openDoc(docId, at, 1);
+    const r0 = this.readers[0];
+    if (r0.root.parentNode === this.slots[0] && r0.active && r0.doc && r0.doc.kind !== 'notebook') r0.active.setCrop((await S.settings()).cropInSplit !== false);
+  }
+  // põe a tela atual no lado esquerdo e deixa o direito vazio
+  dividir() {
+    const cur = this.screenOn(0) || (this.libs[0].root.isConnected ? this.libs[0] : null);
+    if (!cur) return false;
     this.split = true;
     this.readers.forEach(r => { r.cropManual = undefined; });
     [...this.root.children].forEach(c => c.remove());
@@ -330,14 +380,13 @@ class App {
     this.slots[1].replaceChildren();
     this.side = -1; this.setSide(1);
     this.texts.forEach(t => t.mathPal.classList.remove('open'));
-    await this.openDoc(docId, at, 1);
-    const r0 = this.readers[0];
-    if (r0.root.parentNode === this.slots[0] && r0.active && r0.doc && r0.doc.kind !== 'notebook') r0.active.setCrop((await S.settings()).cropInSplit !== false);
+    return true;
   }
   async exitSplit(keep) {
     if (!this.split) return;
-    const sc = this.screenOn(keep);
+    const sc = this.screenOn(keep), lib = this.libs.find(l => l.root.parentNode === this.slots[keep]);
     const docId = sc && sc.doc ? sc.doc.id : '';
+    if (sc && sc.parte) S.setArea(sc.parte);
     const pos = this.posOf(sc);
     this.slots.forEach(sl => [...sl.children].forEach(c => this.leaving(c)));
     this.split = false;
@@ -346,7 +395,10 @@ class App {
     this.side = 0;
     this.readers.forEach(r => { r.cropManual = undefined; });
     if (docId) await this.openDoc(docId, pos || undefined, 0);
-    else this.showLibrary();
+    else {
+      if (lib) { S.setArea(lib.area); this.libs[0].setArea(lib.area); Object.assign(this.libs[0], { view: lib.view, folder: lib.folder, folderOf: lib.folderOf, ptab: lib.ptab }); }
+      await this.showLibrary();
+    }
     const r0 = this.readers[0];
     if (r0.root.isConnected && r0.active && r0.active.cropBox) r0.active.setCrop(false);
   }
@@ -376,9 +428,31 @@ class App {
     if (!el.isConnected) this.root.appendChild(el);
   }
 
+  // tela inicial: as três partes
+  showInicio(initial) {
+    if (soBiblioteca()) return this.showLibrary(initial);
+    S.setArea('biblioteca');
+    this.mount(this.inicio.root);
+    this.inicio.render();
+    if (!initial && history.state && history.state.screen !== 'inicio') history.pushState({ screen: 'inicio' }, '');
+  }
+  async abrirParte(a) { S.setArea(a); await this.showLibrary(); }
+  // trocar a parte de uma lista, sem mexer no outro lado
+  async trocarParte(side, a) { const l = this.libs[side]; l.setArea(a); S.setArea(a); await l.render(); }
+
   async showLibrary(initial) {
-    this.mount(this.library.root);
-    await this.library.render();
+    if (soBiblioteca()) S.setArea('biblioteca');
+    if (this.split) {   // na tela dividida, a lista abre neste lado
+      const slot = this.slots[this.side], l = this.libs[this.side];
+      l.setArea(S.area());
+      for (const c of [...slot.children]) if (c !== l.root) { this.leaving(c); c.remove(); }
+      if (l.root.parentNode !== slot) slot.appendChild(l.root);
+      await l.render();
+      return;
+    }
+    this.libs[0].setArea(S.area());
+    this.mount(this.libs[0].root);
+    await this.libs[0].render();
     if (!initial && history.state && history.state.screen !== 'library') history.pushState({ screen: 'library' }, '');
   }
 
@@ -394,8 +468,11 @@ class App {
     // página HTML: abre por cima de tudo, em tela cheia (iframe isolado)
     if (doc.kind === 'html') { (await import('./htmllib.js')).openHtmlView(doc); return; }
     side = this.split ? (side === undefined || side === null ? this.side : side) : 0;
-    const isText = doc.kind === 'text';
-    const scr = isText ? this.texts[side] : this.readers[side];
+    const isText = doc.kind === 'text', isVid = doc.kind === 'video';
+    const scr = isVid ? this.videos[side] : isText ? this.texts[side] : this.readers[side];
+    // a parte de onde ele foi aberto; por um link, a parte em que ele mora
+    if (!S.naArea(doc, S.area())) S.setArea(S.areaOf(doc));
+    scr.parte = S.area();
     if (this.split) {
       const slot = this.slots[side];
       for (const c of [...slot.children]) if (c !== scr.root) { this.leaving(c); c.remove(); }
@@ -404,7 +481,7 @@ class App {
       if (isText && this.textScreen.root.isConnected && this.textScreen.doc) this.textScreen.savePos();
       this.mount(scr.root);
     }
-    if (isText) {
+    if (isText || isVid) {
       await scr.open(doc, at);
       if (!this.split) history.pushState({ screen: 'text', id }, '');
       return;
@@ -421,7 +498,8 @@ class App {
     if (HL && HL.closeHtmlView()) return;
     if (this.split) { this.exitSplit(this.side); return; }
     // botão "voltar" do Android: do leitor/Digest para a biblioteca
-    if (this.reader.root.isConnected || this.digestScreen.root.isConnected || this.textScreen.root.isConnected) { this.mount(this.library.root); this.library.render(); }
+    if (this.reader.root.isConnected || this.digestScreen.root.isConnected || this.textScreen.root.isConnected || this.videos[0].root.isConnected) { this.libs[0].setArea(S.area()); this.mount(this.libs[0].root); this.libs[0].render(); return; }
+    if (this.libs[0].root.isConnected && !soBiblioteca()) this.showInicio(true);
   }
 
   openSettings(tab) { return openSettings(tab); }
@@ -433,7 +511,7 @@ class App {
     const htmls = [...files].filter(f => HLm.isHtmlFile(f));
     if (htmls.length) {
       const made = await HLm.importHtmlFiles(htmls, projectId);
-      if (made.length) toast(made.length + ' página(s) HTML guardada(s) na biblioteca.');
+      if (made.length) toast(made.length + ' página(s) HTML guardada(s).');
       files = [...files].filter(f => !htmls.includes(f));
       if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) this.openDoc(made[0].id); return; }
     }
@@ -514,7 +592,7 @@ class App {
 
   // texto de todas as páginas, para a busca geral (roda aos poucos, em segundo plano)
   async indexDoc(doc) {
-    if (!doc || doc.kind === 'notebook' || doc.kind === 'text' || doc.kind === 'html' || await S.getTexts(doc.id)) return;
+    if (!doc || doc.kind === 'notebook' || doc.kind === 'text' || doc.kind === 'html' || doc.kind === 'video' || await S.getTexts(doc.id)) return;
     try {
       const hd = await openPdf(doc);
       const pages = [];

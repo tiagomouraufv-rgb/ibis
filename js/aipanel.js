@@ -171,7 +171,7 @@ async function buildPdf(doc, pages, withAnn, notesMd) {
     const W = 595, H = 842, M = 50, size = 10, lh = 14;
     const clean = s => s.replace(/[\u201C\u201D\u201E]/g, '"').replace(/[\u2018\u2019]/g, "'").replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/[^\x20-\x7E\u00A0-\u00FF\n]/g, '?');
     const lines = [];
-    for (const raw of clean('Minhas anotações (Leitor de Pesquisa)\n\n' + notesMd).split('\n')) {
+    for (const raw of clean('Minhas anotações (Glaux Alexandria)\n\n' + notesMd).split('\n')) {
       let cur = '';
       for (const w of raw.split(' ')) { const t = cur ? cur + ' ' + w : w; if (font.widthOfTextAtSize(t, size) > W - 2 * M) { lines.push(cur); cur = w; } else cur = t; }
       lines.push(cur);
@@ -386,7 +386,7 @@ export async function buildAiPanel(host, ctx) {
         const how = await sendFiles(files, st.dest);
         remember({ docId: doc.id, dest: st.dest, page: isPdf ? sc.pages[0] : 0, scope: sc.desc });
         toast(how === 'android'
-          ? (st.dest === 'adobe' ? 'Enviado ao Acrobat. Lá, toque no AI Assistant.' : 'Escolha o notebook no NotebookLM.') + (yts.length ? ' Links do YouTube copiados.' : '') + ' Para guardar a resposta: Compartilhar → Leitor de Pesquisa.'
+          ? (st.dest === 'adobe' ? 'Enviado ao Acrobat. Lá, toque no AI Assistant.' : 'Escolha o notebook no NotebookLM.') + (yts.length ? ' Links do YouTube copiados.' : '') + ' Para guardar a resposta: Compartilhar → Glaux Alexandria.'
           : 'Arquivo(s) baixado(s); o site abriu no navegador. Arraste o arquivo para lá.' + (yts.length ? ' Links do YouTube copiados.' : ''), 7000);
       } catch (e) { console.error(e); toast('Não consegui preparar o envio: ' + e.message, 5000); }
       go.disabled = false; go.textContent = label;
@@ -398,7 +398,7 @@ export async function buildAiPanel(host, ctx) {
       pasteBox());
   };
   const pasteBox = () => {
-    const ta = h('textarea', { rows: 3, placeholder: 'Cole aqui a resposta da IA para guardar no Digest (no Android, dá também para usar Compartilhar → Leitor de Pesquisa).' });
+    const ta = h('textarea', { rows: 3, placeholder: 'Cole aqui a resposta da IA para guardar no Digest (no Android, dá também para usar Compartilhar → Glaux Alexandria).' });
     return h('details.aipaste', h('summary', 'Guardar uma resposta'), ta, h('button.sbtn.small', { type: 'button', onclick: async () => {
       if (!ta.value.trim()) return;
       const sc = scope();

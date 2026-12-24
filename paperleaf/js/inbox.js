@@ -71,11 +71,11 @@ export async function importar(pkg) {
       L.push({ ...base, k: 'fig', sup: sup && S.vivo(sup.sup) ? sup.sup : old?.sup, n: há ? old.n : it.n || 'Recorte', cap: há && old.cap && (!it.cap || old.cap !== old.cap0) ? old.cap : it.cap || '', cap0: it.cap || '', tags: old?.tags || it.tags || [], b: há && old.rev && it.auto && !it.para ? old.b : nb,
         auto: it.auto && !sup ? (há ? old.auto : 1) : undefined, pdf: (it.auto && !sup) || old?.pdf ? 1 : undefined, rev: it.para ? 1 : old?.rev, note: it.nota || old?.note, box: it.box || old?.box });
     } else if (it.tipo === 'trecho') {
-      if (it.era && S.vivo('d_' + it.id)) L.push({ ...S.get('d_' + it.id), del: Date.now() });     // deixou de ser dado ou citação-chave no Leitor
+      if (it.era && S.vivo('d_' + it.id)) L.push({ ...S.get('d_' + it.id), del: Date.now() });     // deixou de ser dado ou citação-chave no Glaux
       L.push({ ...base, ...cat, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
     } else if (it.tipo === 'nota') {
       const { art, ...r } = base;
-      L.push({ ...r, ...cat, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig ? (sup ? 'S' + String(it.fig).replace(/^\s*s/i, '') : it.fig) : undefined, criada: old?.criada || it.quando || Date.now(),
+      L.push({ ...r, ...cat, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Glaux', md: it.md || '', q: it.q, fig: it.fig ? (sup ? 'S' + String(it.fig).replace(/^\s*s/i, '') : it.fig) : undefined, criada: old?.criada || it.quando || Date.now(),
         voz: voz ? { b: await S.putBlob(b64ToBlob(voz.b64, voz.type)), dur: voz.dur, type: voz.type } : old?.voz });
     } else if (it.tipo === 'later') {
       const x = { w: it.w, doi: it.doi, t: it.t, au: it.au || [], j: it.j || '', y: it.y || '', c: it.c };
@@ -121,6 +121,6 @@ export function resumoEnvios(L) {
   const s = { dado: 0, fig: 0, trecho: 0, nota: 0, com: 0, later: 0, cita: 0, liv: 0 }; let t = 0;
   for (const r of L) { t += r.total - r.n.cat; for (const k in s) s[k] += r.n[k] || 0; }
   const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.cita, 'citação-chave', 'citações-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.com, 'comentário', 'comentários'], [s.nota, 'nota', 'notas'], [s.liv, 'nota de livro', 'notas de livro'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
-  return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : L.some(r => r.rep) ? 'O que chegou do Leitor já estava neste artigo.' : '';
+  return t ? 'Chegou do Glaux: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Glaux.' : L.some(r => r.rep) ? 'O que chegou do Glaux já estava neste artigo.' : '';
 }
 if (!nativeInbox && 'BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.onmessage = e => { if (e.data === 'envio') window.dispatchEvent(new Event('pl-envio')); }; }

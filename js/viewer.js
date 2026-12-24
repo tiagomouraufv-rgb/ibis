@@ -678,7 +678,7 @@ export class Viewer {
       if (r0 && (ci.sym || a.note || a.audioId || a.digestId)) {
         const bx = 3, by = r0[1] + r0[3] / 2;
         const mark = sv('g', { class: 'hlmark' });
-        mark.appendChild(sv('circle', { cx: bx + 5, cy: by, r: 5.5, fill: ci.sym ? darker(col) : '#1D5A8A' }));
+        mark.appendChild(sv('circle', { cx: bx + 5, cy: by, r: 5.5, fill: ci.sym ? darker(col) : '#1F4E79' }));
         const t = sv('text', { x: bx + 5, y: by + 2.6, 'text-anchor': 'middle', 'font-size': ci.sym.length > 1 ? 6 : 7.5, fill: '#fff', 'font-weight': 700 });
         t.textContent = ci.sym || (a.audioId ? '♪' : a.digestId ? 'D' : '✎');
         mark.appendChild(t);
@@ -712,8 +712,8 @@ export class Viewer {
     }
     for (const a of list.filter(a => a.kind === 'note')) {
       const n = sv('g', { class: 'notepin', transform: `translate(${a.x} ${a.y})`, 'data-id': a.id });
-      n.appendChild(sv('circle', { cx: 0, cy: 0, r: 8, fill: a.audioId && !a.text ? '#1D5A8A' : '#fff', stroke: '#1D5A8A', 'stroke-width': 1.4 }));
-      const t = sv('text', { x: 0, y: 3.2, 'text-anchor': 'middle', 'font-size': 9, fill: a.audioId && !a.text ? '#fff' : '#1D5A8A', 'font-weight': 700 });
+      n.appendChild(sv('circle', { cx: 0, cy: 0, r: 8, fill: a.audioId && !a.text ? '#1F4E79' : '#fff', stroke: '#1F4E79', 'stroke-width': 1.4 }));
+      const t = sv('text', { x: 0, y: 3.2, 'text-anchor': 'middle', 'font-size': 9, fill: a.audioId && !a.text ? '#fff' : '#1F4E79', 'font-weight': 700 });
       t.textContent = a.audioId ? '♪' : '✎';
       n.appendChild(t);
       g.appendChild(n);
@@ -736,7 +736,7 @@ export class Viewer {
         const w = 12 + label.length * 5.1;
         const x0 = s.p.w - w - 4, y0 = gr.y - 8;
         const m = sv('g', { class: 'inlink' });
-        m.appendChild(sv('rect', { x: x0, y: y0, width: w, height: 16, rx: 8, fill: '#1D5A8A', opacity: 0.92 }));
+        m.appendChild(sv('rect', { x: x0, y: y0, width: w, height: 16, rx: 8, fill: '#1F4E79', opacity: 0.92 }));
         const t = sv('text', { x: x0 + 6, y: y0 + 11.3, 'font-size': 9, fill: '#fff', 'font-weight': 600 });
         t.textContent = label;
         m.appendChild(t);

@@ -40,12 +40,23 @@ export function youtubeId(url) {
   return { id: m[1], t: sec };
 }
 
+// endereço de vídeo reconhecido: { tipo: 'yt', id, t } ou { tipo: 'od', url, dentro }.
+// dentro: é endereço de incorporação (código <iframe> do OneDrive), o único que toca dentro de outra página
+export function videoDe(url) {
+  const y = youtubeId(url);
+  if (y) return { tipo: 'yt', id: y.id, t: y.t };
+  let u; try { u = new URL(String(url || '')); } catch (e) { return null; }
+  if (u.protocol !== 'https:' || u.username || !/(^|\.)(sharepoint\.com|onedrive\.live\.com|onedrive\.com|1drv\.ms)$/i.test(u.hostname)) return null;
+  return { tipo: 'od', url: u.href, dentro: u.hash === '#incorporar' || /\/embed(\.aspx)?$/i.test(u.pathname) };
+}
+
 // trechos especiais do app (fora do código): vídeo, imagem, áudio, links internos, sumário
 function embedsIn(s) {
-  // linha só com o endereço do YouTube (ou ![…](endereço)): vira player
-  s = s.replace(/^[ \t]*(?:!\[[^\]\n]*\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm, (m, url) => {
-    const y = youtubeId(url);
-    return y ? '\n<div class="yt" data-yt="' + y.id + '" data-t="' + y.t + '"></div>\n' : m;
+  // linha só com o endereço do vídeo, YouTube ou OneDrive (ou ![título](endereço)): vira player
+  s = s.replace(/^[ \t]*(?:!\[([^\]\n]*)\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm, (m, tit, url) => {
+    const y = videoDe(url), t = encodeURIComponent(tit || '');
+    if (!y) return m;
+    return y.tipo === 'yt' ? '\n<div class="yt" data-yt="' + y.id + '" data-t="' + y.t + '" data-title="' + t + '"></div>\n' : '\n<div class="od" data-od="' + encodeURIComponent(url) + '" data-title="' + t + '"></div>\n';
   });
   s = s.replace(/^[ \t]*!\[([^\]\n]*)\]\(audio:([\w-]+)\)[ \t]*$/gm, (m, alt, id) => '\n<div class="aud" data-audio="' + id + '" data-title="' + escapeHtml(alt || 'Áudio') + '"></div>\n');
   s = s.replace(/!\[([^\]|\n]*)\|(\d+)\]\(img:([\w-]+)\)/g, (m, alt, w, id) => '<img src="#img-' + id + '" alt="' + escapeHtml(alt) + '" width="' + w + '">');
@@ -137,7 +148,7 @@ export function renderMarkdown(src, start = 0, labels = {}) {
   s = s.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
   s = restoreCode(s, code);
   let html = marked.parse(s);
-  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-t', 'data-audio', 'data-title', 'data-sim', 'data-code'] });
+  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-od', 'data-t', 'data-audio', 'data-title', 'data-sim', 'data-code'] });
   html = html.replace(/<p>KATEXPHD(\d+)X<\/p>/g, (_, i) => math[+i]).replace(/KATEXPH[DI](\d+)X/g, (_, i) => math[+i]);
   return html;
 }

@@ -48,7 +48,7 @@ function mdArt(id, c) {
   if (D.length) s += '## Dados-chave\n\n' + tabela(D);
   if (U.length) s += '## Técnicas experimentais\n\n' + U.map(u => `- **${u.tec.t}**${u.c || u.p ? ': ' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') : ''}`).join('\n') + '\n\n';
   if (N.length) s += '## Notas\n\n' + N.map(n => `### ${n.t}\n\n${n.arts.length > 1 ? `*${n.rel || 'Liga'}: ${n.arts.filter(x => x !== id).map(x => S.get(x).t).join('; ')}*\n\n` : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
-  if (C.length) s += '## Comentários feitos no Leitor\n\n' + C.map(n => `### ${n.t}${n.p ? ', ' + S.pgn(n) : ''}\n\n${n.q ? '> ' + n.q.replace(/\n/g, '\n> ') + '\n\n' : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
+  if (C.length) s += '## Comentários feitos no Glaux\n\n' + C.map(n => `### ${n.t}${n.p ? ', ' + S.pgn(n) : ''}\n\n${n.q ? '> ' + n.q.replace(/\n/g, '\n> ') + '\n\n' : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
   if (F.length) s += '## Gráficos\n\n' + F.map(f => figMd(f, c)).join('\n') + '\n';
   if (Q.length) s += '## Trechos\n\n' + S.CATS.map(([k, nome]) => [nome, Q.filter(q => (S.CATS.some(c => c[0] === q.cat) ? q.cat : '') === k)]).filter(x => x[1].length).map(([nome, L]) => `### ${nome}\n\n` + L.map(q => `> ${q.x}\n\n${S.pgn(q)}${q.note ? (q.p ? '. ' : '') + q.note : ''}\n\n`).join('')).join('');
   const W = S.supDe(id); if (W.length) s += '## Material suplementar\n\n' + W.map(x => `- [${cell(x.n)}](${(p => encodeURI(c.up + p) + (p.startsWith('figuras/') ? '.EXT:' + x.b : ''))(c.sup(x))})`).join('\n') + '\n\n';

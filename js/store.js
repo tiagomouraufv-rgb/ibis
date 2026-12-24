@@ -6,6 +6,16 @@ const listeners = new Map();
 export function on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); return () => listeners.get(ev).delete(fn); }
 export function emit(ev, data) { (listeners.get(ev) || []).forEach(fn => { try { fn(data); } catch (e) { console.error(e); } }); }
 
+// ---------- partes do app: Curso, Biblioteca e Pessoal ----------
+// Cada documento e cada projeto mora numa parte (campo "area"; sem o campo, é da Biblioteca) e pode
+// aparecer também em outras ("areas2"). O Digest é um só, das três.
+export const PARTES = ['curso', 'biblioteca', 'pessoal'];
+export const areaOf = x => (x && PARTES.includes(x.area) ? x.area : 'biblioteca');
+export const naArea = (x, a) => areaOf(x) === a || ((x && x.areas2) || []).includes(a);
+let parte = 'biblioteca';
+export const area = () => parte;
+export function setArea(a) { if (PARTES.includes(a)) parte = a; }   // onde você está agora: o que nasce aqui fica aqui
+
 // ---------- documentos ----------
 export async function allDocs() { return (await db.all('docs')).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)); }
 export function getDoc(id) { return db.get('docs', id); }
@@ -62,6 +72,7 @@ export function quietly(on) { quiet += on ? 1 : -1; }
 export function dirty() { if (!quiet) emit('dirty'); }
 async function stampFields(store, rec) {
   const old = await db.get(store, rec.id);
+  if (!old && !quiet && !rec.area && parte !== 'biblioteca') rec.area = parte;
   const now = Date.now();
   const fts = Object.assign({}, (old && old.fts) || rec.fts || {});
   let changed = !old;
@@ -329,6 +340,7 @@ export async function saveReadLaterItem(it) {
   const l = await readLater();
   if (!it.id) it.id = uid('rl');
   if (!it.added) it.added = Date.now();
+  if (!it.area) it.area = parte;
   it.updated = Date.now();
   const i = l.findIndex(x => x.id === it.id);
   if (i >= 0) l[i] = it; else l.push(it);

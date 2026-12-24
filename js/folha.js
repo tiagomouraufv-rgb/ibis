@@ -2,7 +2,7 @@
 // O que é guardado continua sendo Markdown puro. As marcas (#, **, $…) somem quando o cursor sai delas.
 // O editor é o CodeMirror 6; quem desenha equações, caixas, tabelas e mídia é o mesmo código do resto do app.
 import { EditorState, StateField, StateEffect, EditorView, Decoration, WidgetType, keymap, placeholder, defaultKeymap, indentMore, indentLess, ensureSyntaxTree, syntaxTree, markdown, markdownLanguage, insertNewlineContinueMarkup, deleteMarkupBackward } from '../vendor/codemirror.js';
-import { TRECHOS, renderMarkdown, numberAll, listEquations, headings, slugify, youtubeId } from './md.js';
+import { TRECHOS, renderMarkdown, numberAll, listEquations, headings, slugify, videoDe } from './md.js';
 import { hydrate } from './embeds.js';
 import { calloutType } from './callouts.js';
 
@@ -114,7 +114,7 @@ function montar(state, foco, ctx, luz) {
     if (m[1] === 'img') peca('fig', a, b, miolo(desenho(m[0])), 'nt-fig');
     else if (sozinha(a, b) && !entrou(a, b)) peca(m[1] === 'audio' ? 'aud' : 'sim', a, b, desenho(m[0]), 'nt-p nt-mid');
   }
-  for (const m of t.matchAll(/^[ \t]*(?:!\[[^\]\n]*\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm)) { const a = m.index, b = a + m[0].length; if (youtubeId(m[1]) && !cruza(a, b) && !entrou(a, b)) peca('yt', a, b, desenho(m[0]), 'nt-p nt-mid'); }
+  for (const m of t.matchAll(/^[ \t]*(?:!\[[^\]\n]*\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm)) { const a = m.index, b = a + m[0].length; if (videoDe(m[1]) && !cruza(a, b) && !entrou(a, b)) peca('yt', a, b, desenho(m[0]), 'nt-p nt-mid'); }
   for (const m of t.matchAll(/^[ \t]*\[\[(?:sumario|sumário|toc)\]\][ \t]*$/gim)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b) && !entrou(a, b)) peca('toc', a, b, desenho(m[0]), 'nt-p nt-mid', JSON.stringify(tit.map(x => [x.level, x.text]))); }
   // equações
   for (const f of F) {
@@ -300,9 +300,11 @@ export function criarFolha(pai, ctx) {
     setRangeText(x, a, b, modo) { v.dispatch({ changes: { from: a, to: b, insert: x }, selection: modo === 'end' ? { anchor: a + x.length } : undefined, userEvent: 'input', scrollIntoView: true }); },
     dispatchEvent() {}, focus() { v.dispatch({ effects: mudaFoco.of(true) }); v.focus(); },
   };
+  // cursor no ponto da tela (soltar algo ali); dentro de uma equação ou figura, vai para depois dela
+  const ponto = (x, y) => { const p = v.posAtCoords({ x, y }, false), q = v.state.field(campo).pecas.find(k => k.a < p && p < k.b); v.dispatch({ selection: { anchor: q ? q.b : p } }); v.focus(); };
   const topoDe = p => v.lineBlockAt(Math.min(p, v.state.doc.length)).top + v.documentTop;
   return {
-    v, ta, envolver, linha, tirar, cursor, topoDe,
+    v, ta, envolver, linha, tirar, cursor, topoDe, ponto,
     valor: () => v.state.doc.toString(),
     focada: () => v.hasFocus,
     // texto novo inteiro (outro documento aberto)

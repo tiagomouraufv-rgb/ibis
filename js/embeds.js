@@ -2,16 +2,17 @@
 // links internos (#título, outros documentos, Digest), caixas de destaque (> [!nota]) e sumário.
 import { h, icon } from './util.js';
 import { fileUrl } from './notebook.js';
-import { slugify } from './md.js';
+import { slugify, videoDe } from './md.js';
+import { openExternal } from './platform.js';
 import { decorateCallout } from './callouts.js';
 import { isEink, freezeIfGif } from './eink.js';
 import { hydrateSim } from './htmllib.js';
 
 
-export function ytPlayer(id, t) {
+export function ytPlayer(id, t, titulo) {
   const box = h('div.ytbox');
   // e-ink não mostra vídeo: fica só o link (abre no navegador/app do YouTube)
-  if (isEink()) { box.classList.add('ytlinkonly'); box.append(h('a.ytlink', { href: 'https://youtu.be/' + id + (t ? '?t=' + t : '') }, '▶ Vídeo do YouTube — abrir ↗')); return box; }
+  if (isEink()) { box.classList.add('ytlinkonly'); box.append(h('a.ytlink', { href: 'https://youtu.be/' + id + (t ? '?t=' + t : '') }, '▶ ' + (titulo || 'Vídeo do YouTube') + ' — abrir ↗')); return box; }
   const thumb = h('button.ytthumb', { type: 'button', 'aria-label': 'Assistir ao vídeo aqui' },
     h('img', { src: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg', alt: '', loading: 'lazy' }), h('span.ytplay', '▶'));
   thumb.addEventListener('click', ev => {
@@ -23,9 +24,31 @@ export function ytPlayer(id, t) {
     });
     thumb.replaceWith(f);
   });
-  box.append(thumb, h('a.ytlink', { href: 'https://youtu.be/' + id + (t ? '?t=' + t : '') }, 'Abrir no YouTube ↗'));
+  box.append(thumb, h('div.vidpe', titulo ? h('span.vidtit', titulo) : null, h('a.ytlink', { href: 'https://youtu.be/' + id + (t ? '?t=' + t : '') }, 'Abrir no YouTube ↗')));
   return box;
 }
+
+// vídeo do OneDrive/SharePoint: com o código de incorporação toca aqui; com link comum, abre a página do OneDrive
+// (no app Android, dentro do próprio app: window.AndroidBridge.openPage)
+export function odPlayer(url, titulo) {
+  const v = videoDe(url), box = h('div.ytbox.odbox'), fora = String(url).replace(/#incorporar$/, ''), N = window.AndroidBridge, noApp = !!(N && N.openPage);
+  if (!v || v.tipo !== 'od') return box;
+  const link = h('a.ytlink', { href: fora }, 'Abrir no OneDrive ↗');
+  if (isEink()) { box.classList.add('ytlinkonly'); link.textContent = '▶ ' + (titulo || 'Vídeo do OneDrive') + ' — abrir ↗'; box.append(link); return box; }
+  const pagina = () => { if (noApp) N.openPage(fora, titulo || 'Vídeo do OneDrive'); else openExternal(fora); };
+  const capa = h('button.ytthumb.odthumb', { type: 'button', 'aria-label': v.dentro ? 'Assistir ao vídeo aqui' : 'Abrir o vídeo' },
+    h('span.odnome', titulo || 'Vídeo do OneDrive'), h('span.ytplay', '▶'), h('span.oddica', v.dentro ? 'OneDrive' : noApp ? 'OneDrive · abre dentro do app' : 'OneDrive · abre em outra aba'));
+  capa.addEventListener('click', ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (!v.dentro) { pagina(); return; }
+    capa.replaceWith(h('iframe', { src: fora, allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, referrerpolicy: 'strict-origin-when-cross-origin', title: titulo || 'Vídeo do OneDrive', frameborder: '0' }));
+  });
+  box.append(capa, h('div.vidpe', titulo ? h('span.vidtit', titulo) : null,
+    noApp && v.dentro ? h('button.ytlink', { type: 'button', title: 'Use também para entrar na conta Microsoft', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); pagina(); } }, 'Abrir em página inteira') : null, link));
+  return box;
+}
+
+const tituloDe = d => { try { return decodeURIComponent(d.dataset.title || ''); } catch (e) { return ''; } };
 
 export function hydrate(el, ctx = {}) {
   // títulos com identificador (para links internos e sumário)
@@ -45,8 +68,9 @@ export function hydrate(el, ctx = {}) {
   // vídeo do YouTube: miniatura; toque para assistir aqui mesmo
   el.querySelectorAll('div.yt[data-yt]').forEach(d => {
     const id = d.dataset.yt; const t = +d.dataset.t || 0;
-    d.replaceWith(ytPlayer(id, t));
+    d.replaceWith(ytPlayer(id, t, tituloDe(d)));
   });
+  el.querySelectorAll('div.od[data-od]').forEach(d => d.replaceWith(odPlayer(decodeURIComponent(d.dataset.od), tituloDe(d))));
   // simulação HTML: cartão com ▶ (roda num iframe isolado só depois do toque)
   el.querySelectorAll('div.simcard').forEach(d => hydrateSim(d));
   // áudio (nota de voz)

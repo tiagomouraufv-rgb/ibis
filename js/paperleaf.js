@@ -167,11 +167,11 @@ function entrada(id, pkg) {
 const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.' };
 function porque() {
   const c = motivo && motivo.code;
-  if (c === 'login' || c === 'noclient' || c === 'auth') return 'Guardado, mas ainda não foi: falta entrar no Google. Toque em Sincronizar no Leitor e o envio segue sozinho.';
+  if (c === 'login' || c === 'noclient' || c === 'auth') return 'Guardado, mas ainda não foi: falta entrar no Google. Toque em Sincronizar no Glaux e o envio segue sozinho.';
   if (c === 'net') return 'Guardado para o Paperleaf. Sem internet agora; vai sozinho depois.';
   if (motivo) return 'Guardado, mas o envio ao Paperleaf falhou: ' + motivo.message;
   return isAndroidApp ? 'Guardado para o Paperleaf. Vai quando ele estiver instalado aqui ou com a sincronização do Drive ligada.'
-    : 'Guardado, mas ainda não foi: o Paperleaf não foi aberto neste navegador. Abra-o aqui, ou ligue o Google Drive no Leitor.';
+    : 'Guardado, mas ainda não foi: o Paperleaf não foi aberto neste navegador. Abra-o aqui, ou ligue o Google Drive no Glaux.';
 }
 export const avisar = (r, oq) => { const t = AVISO[r] || porque(); toast(oq ? oq + ': ' + t[0].toLowerCase() + t.slice(1) : t, AVISO[r] ? 2600 : 8000); };
 
@@ -192,7 +192,7 @@ function tituloNota(a) {
   const l = textoNota(a).split('\n').map(x => x.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || '';
   const t = l.length > 60 ? l.slice(0, 60).replace(/\s+\S*$/, '') + '…' : l;
   // título cortado no meio de uma fórmula ficaria quebrado
-  return t && (t.match(/\$/g) || []).length % 2 === 0 ? t : (a.audioId && !t ? 'Nota de voz, ' : 'Nota do Leitor, ') + pageLabel(a.pageKey);
+  return t && (t.match(/\$/g) || []).length % 2 === 0 ? t : (a.audioId && !t ? 'Nota de voz, ' : 'Nota do Glaux, ') + pageLabel(a.pageKey);
 }
 async function itemNota(a) {
   const it = Object.assign({ tipo: 'nota', id: a.id, t: tituloNota(a), md: textoNota(a), q: (a.kind === 'hl' ? a.text : a.quote) || '', cat: a.cat || '', fig: a.plFig || '', quando: a.created }, onde(a));
@@ -322,13 +322,13 @@ function blocoDoi(doc, aoMudar) {
     else if (e === 'antigo') sit.append('Para conferir o que já foi enviado, atualize o Paperleaf para a versão 1.1.0 e abra-o uma vez. O envio funciona assim mesmo.');
     else if (!isAndroidApp) {
       const d = await temDrive(); if (st.art !== a) return;
-      sit.append(h('p', 'O Paperleaf ainda não foi aberto neste navegador, onde está o Leitor. ' + (d ? 'O envio vai pelo Google Drive e aparece no Paperleaf quando ele sincronizar.' : 'Para o envio chegar, abra o Paperleaf aqui ou ligue o Google Drive no Leitor.')));
+      sit.append(h('p', 'O Paperleaf ainda não foi aberto neste navegador, onde está o Glaux. ' + (d ? 'O envio vai pelo Google Drive e aparece no Paperleaf quando ele sincronizar.' : 'Para o envio chegar, abra o Paperleaf aqui ou ligue o Google Drive no Glaux.')));
       if (!d) sit.append(h('button.sbtn.small', { type: 'button', onclick: () => window.open(new URL('paperleaf/', location.origin + location.pathname.replace(/[^/]*$/, '')), 'paperleaf') }, 'Abrir o Paperleaf neste navegador'));
     }
     else sit.append('O Paperleaf não está neste aparelho, então não dá para conferir aqui o que ele já tem. Ao receber, ele junta pelo DOI.');
     if (a && a.doi) {
       const c = await cfg(), o = (await S.allDocs()).find(d => d.id !== doc.id && isArticle(d) && [d.meta && d.meta.doi, c.metas[d.id] && c.metas[d.id].doi].some(x => norm(x) === a.doi));
-      if (o && artigo && st.art === a) sit.append(h('p.muted', 'Você também tem este artigo no Leitor como “' + S.docTitle(o) + '”.'));
+      if (o && artigo && st.art === a) sit.append(h('p.muted', 'Você também tem este artigo no Glaux como “' + S.docTitle(o) + '”.'));
     }
     aoMudar && aoMudar(st);
   };
@@ -390,7 +390,7 @@ async function itensTexto(d) {
     if (b) figs.push({ tipo: 'fig', id: m[2], n: m[1].split('|')[0].trim() || 'Imagem de “' + d.name + '”', cap: '', b: { type: b.type || 'image/png', b64: await blobToB64(b) } });
   }
   md = md.replace(/!\[([^\]\n]*)\]\(img:([\w-]+)\)/g, (m, l, id) => figs.some(f => f.id === id) ? '![' + l.split('|')[0] + '](fig:f_' + id + ')' : '')
-    .replace(/!?\[([^\]\n]*)\]\(audio:[\w-]+\)/g, (m, l) => '*(áudio no Leitor' + (l ? ': ' + l : '') + ')*');
+    .replace(/!?\[([^\]\n]*)\]\(audio:[\w-]+\)/g, (m, l) => '*(áudio no Glaux' + (l ? ': ' + l : '') + ')*');
   return [...figs, { tipo: 'nota', id: d.id, t: d.name, md: md.trim(), q: '', fig: '', quando: d.added }];
 }
 export async function openSendText(doc) {
@@ -427,6 +427,7 @@ export async function criarNota(app, doc) {
   d.md = '# ' + t + '\n\n[Abrir o PDF](leitor://' + doc.id + '/p1)\n\n';
   d.meta = Object.assign({}, d.meta, { artigo: doc.id }, art.doi ? { doi: art.doi } : {});
   d.projects = (doc.projects || []).slice();
+  d.area = S.areaOf(doc);
   await S.saveDoc(d, { noUndo: true });
   await app.openDoc(d.id);
   toast(art.doi ? 'Nota presa ao DOI ' + art.doi + '.' : 'Não achei o DOI deste PDF. Informe-o no alto da nota.', 5000);
@@ -705,7 +706,7 @@ export async function openLink(app, q) {
   const titDe = d => [S.docTitle(d), c.metas[d.id] && c.metas[d.id].title, d.name].map(x => fold(x || '').replace(/[^a-z0-9]+/g, ' ').trim());
   const d = todos.find(x => x.id === q.get('doc')) || (doi && docs.find(x => doisDe(x).includes(doi))) || (t && docs.find(x => titDe(x).includes(t)));
   if (!d) {
-    modal(doi || t ? 'Este artigo não está neste Leitor' : 'Este documento não está neste Leitor', h('div', h('p', 'Importe o arquivo aqui, ou ligue a sincronização do Leitor neste aparelho, e tente de novo pelo Paperleaf.'), doi ? h('p.muted', 'DOI ' + doi) : null), [
+    modal(doi || t ? 'Este artigo não está neste Glaux' : 'Este documento não está neste Glaux', h('div', h('p', 'Importe o arquivo aqui, ou ligue a sincronização do Glaux neste aparelho, e tente de novo pelo Paperleaf.'), doi ? h('p.muted', 'DOI ' + doi) : null), [
       doi ? { label: 'Abrir a página da revista', onclick: f => { f(); openExternal('https://doi.org/' + encodeURI(doi)); } } : null, { label: 'Fechar', primary: true, onclick: f => f() }]);
     return;
   }
@@ -741,7 +742,7 @@ export async function abrirSupl(app, s, ler, q) {
     if (!bytes || bytes[0] !== 0x25 || bytes[1] !== 0x50) throw new Error('o arquivo não é um PDF');
     d = await (await import('./export.js')).importPdfBytes(txt(s.arq, 200) || 'suplementar.pdf', bytes);
     d.name = titS({ art, n: supl.n }); d.supl = supl; delete d.restored; delete d.adobe;
-    const p = artigoDe(docs, d); if (p) d.projects = (p.projects || []).slice();
+    const p = artigoDe(docs, d); d.area = S.areaOf(p); if (p) d.projects = (p.projects || []).slice();
     await S.saveDoc(d, { noUndo: true });
     if (app.library && app.library.root.isConnected) app.library.renderMain();
     app.indexAll();

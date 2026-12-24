@@ -52,7 +52,7 @@ export async function cortar(id, sozinho) {
       novas.push({ id: fid, k: 'fig', art: s.art, sup: id, n: 'Fig. ' + num, p: String(f.n), cap: semNumero(f.cap), cap0: semNumero(f.cap), tags: [], src: { sup: id, pg: 'p' + f.n, y: Math.round(f.box[1]) }, box: [f.n, ...f.box], b: await S.putBlob(await (await fetch(f.img)).blob()) });
     }
     await S.saveMany([...novas, { ...S.get(id), pags: pdf.numPages, cf: F.length }]);
-    say(F.length ? pl(F.length, 'figura do suplementar está', 'figuras do suplementar estão') + ' em Gráficos. Confira os cortes.' : 'Não achei figuras com legenda neste PDF. Dá para recortar à mão pelo Leitor.', 7000);
+    say(F.length ? pl(F.length, 'figura do suplementar está', 'figuras do suplementar estão') + ' em Gráficos. Confira os cortes.' : 'Não achei figuras com legenda neste PDF. Dá para recortar à mão pelo Glaux.', 7000);
   } catch (e) { console.error(e); say('O PDF foi guardado, mas não consegui cortar as figuras: ' + (e.name === 'PasswordException' ? 'ele tem senha.' : e.message), 7000); }
   finally { tarefa?.destroy(); cortando.delete(id); D.nav.render(); }
 }
@@ -74,9 +74,9 @@ export async function abrir(id, extra = {}) {
   if (s.tipo === 'video') return tocar(s, b);
   const a = S.get(s.art), limpo = Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== ''));
   if (!isAndroidApp) { openLeitor({ sup: id, ...limpo }); return; }
-  say('Abrindo no Leitor…');
+  say('Abrindo no Glaux…');
   const r = await abrirArquivo(s.b, b, (s.arq || s.n + '.pdf'), 'application/pdf', JSON.stringify({ id, n: s.n, arq: s.arq, art: S.paraLeitor(a), q: limpo }));
-  if (r) say(r === 'ausente' ? 'O Leitor de Pesquisa não está instalado neste aparelho.' : r === 'antigo' ? 'Atualize o Leitor de Pesquisa para a versão 1.19.0: ela liga o PDF suplementar ao artigo.' : 'Não consegui abrir: ' + r, 8000);
+  if (r) say(r === 'ausente' ? 'O Glaux Alexandria não está instalado neste aparelho.' : r === 'antigo' ? 'Atualize o Glaux Alexandria para a versão 1.19.0: ela liga o PDF suplementar ao artigo.' : 'Não consegui abrir: ' + r, 8000);
 }
 async function tocar(s, b) {
   if (isAndroidApp) {
@@ -98,6 +98,6 @@ export function secao(id, A, pits) {
     const F = S.figsDeSup(s.id), img = s.tipo === 'img', falta = s.tipo === 'pdf' && s.cf === undefined && !emCorte(s.id);
     const info = [{ pdf: 'PDF', img: 'Figura', video: 'Vídeo' }[s.tipo], s.pags && pl(s.pags, 'página', 'páginas'), tamanho(s.size), s.tipo === 'pdf' && F.length && pl(F.length, 'figura em Gráficos', 'figuras em Gráficos'), emCorte(s.id) && 'procurando figuras…'].filter(Boolean).join(', ');
     const mini = img ? `<button type="button" class="zm" data-a="ver" data-v="b:${s.b}" data-l="${esc(s.n)}" title="Ver em tela cheia"><img data-b="${s.b}" alt="${esc(s.n)}"></button>` : `<button type="button" class="sic" data-a="abrirSup" data-v="${s.id}" aria-hidden="true" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${IC[s.tipo]}</svg></button>`;
-    return `<li>${mini}<div><b>${esc(s.n)}</b><small>${info}</small><div class="act">${img ? '' : A('abrirSup', s.id, s.tipo === 'pdf' ? 'Abrir no Leitor' : 'Reproduzir')}${falta ? A('cortarSup', s.id, 'Procurar figuras') : ''}${A('nomeSup', s.id, 'Mudar nome')}${A('apagar', s.id, 'Apagar')}</div></div></li>`;
-  }).join('')}</ul>` : '<p class="s">Anexe aqui o PDF, as figuras ou os vídeos suplementares do artigo. O PDF abre no Leitor, ligado a este artigo, e as figuras dele entram em Gráficos.</p>'}</section>`;
+    return `<li>${mini}<div><b>${esc(s.n)}</b><small>${info}</small><div class="act">${img ? '' : A('abrirSup', s.id, s.tipo === 'pdf' ? 'Abrir no Glaux' : 'Reproduzir')}${falta ? A('cortarSup', s.id, 'Procurar figuras') : ''}${A('nomeSup', s.id, 'Mudar nome')}${A('apagar', s.id, 'Apagar')}</div></div></li>`;
+  }).join('')}</ul>` : '<p class="s">Anexe aqui o PDF, as figuras ou os vídeos suplementares do artigo. O PDF abre no Glaux, ligado a este artigo, e as figuras dele entram em Gráficos.</p>'}</section>`;
 }

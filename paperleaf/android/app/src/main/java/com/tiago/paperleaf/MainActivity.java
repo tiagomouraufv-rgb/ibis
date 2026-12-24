@@ -218,14 +218,14 @@ public class MainActivity extends Activity {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    // fundo e ícones da barra de status de acordo com o tema do app
+    // fundo e ícones da barra de status sobre o azul do cabeçalho, nos dois temas
     @SuppressWarnings("deprecation")
     private void pintarBarras(boolean escuro) {
-        root.setBackgroundColor(escuro ? 0xFF121715 : 0xFFFEFAF0);
+        root.setBackgroundColor(0xFF0F253A);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
             int m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (c != null) c.setSystemBarsAppearance(escuro ? 0 : m, m);
+            if (c != null) c.setSystemBarsAppearance(0, m);
         } else {
             int f = root.getSystemUiVisibility(), m = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             root.setSystemUiVisibility(escuro ? f & ~m : f | m);
@@ -780,7 +780,7 @@ public class MainActivity extends Activity {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (i.resolveActivity(getPackageManager()) == null) return false;
             runOnUiThread(() -> {
-                try { startActivity(i); } catch (Exception e) { toast("Não consegui abrir o Leitor: " + e.getMessage()); }
+                try { startActivity(i); } catch (Exception e) { toast("Não consegui abrir o Glaux: " + e.getMessage()); }
             });
             return true;
         }

@@ -14,42 +14,67 @@ import * as TX from './textdoc.js';
 import { openExternal } from './platform.js';
 import * as PL from './paperleaf.js';
 import { aoMudarIndice } from './plindex.js';
+import { NOME, MIME_DOC, trocador, levar, levarProjeto } from './partes.js';
+import { arrastaLinha } from './dnd.js';
+import { soBiblioteca } from './form.js';
 
+
+// botão Sincronizar (biblioteca e tela inicial)
+export function pintaSync(b) {
+  const st = SY.syncStatus();
+  const label = { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
+  clear(b);
+  b.dataset.state = st.state;
+  b.title = st.msg || (st.last ? 'Última: ' + new Date(st.last).toLocaleString('pt-BR') : '');
+  b.append(icon('sync', 20), h('span.grow', label));
+}
+export async function clicaSync() {
+  const st = SY.syncStatus();
+  if (st.state === 'off') return openSettings('sync');
+  try { const r = await SY.syncNow({ interactive: true }); if (r && !r.skipped) toast('Sincronizado.'); }
+  catch (e) { toast(e.message, 6000); if (e.code === 'noclient') openSettings('sync'); }
+}
+
+const VISTA = () => ({ view: 'todos', folder: null, folderOf: null, ptab: 'docs' });
+let guardandoCapa = false;   // gravar a miniatura não redesenha as listas
+
+// uma lista por lado da tela dividida; cada uma mostra uma parte (Curso, Biblioteca ou Pessoal)
 export class Library {
-  constructor(app) {
+  constructor(app, side = 0) {
     this.app = app;
+    this.sideIdx = side;
+    this.area = 'biblioteca';
+    this.mem = {};   // onde você estava em cada parte
     this.root = h('div.screen.library');
-    this.view = 'todos';   // todos | projeto:<id> | gravacoes
+    Object.assign(this, VISTA());   // view: todos | projeto:<id> | gravacoes | lerdepois
     this.q = '';
-    S.on('docs', () => { if (this.root.isConnected && !this.busy) this.renderMain(); });
+    S.on('docs', () => { if (this.root.isConnected && !guardandoCapa) this.renderMain(); });
     S.on('projects', () => { if (this.root.isConnected) this.render(); });
     S.on('readLater', () => { if (this.root.isConnected && (this.view === 'lerdepois' || this.ptab === 'ler')) this.renderMain(); });
-    aoMudarIndice(() => { if (this.root.isConnected && !this.busy) this.renderMain(); });
+    aoMudarIndice(() => { if (this.root.isConnected && !guardandoCapa) this.renderMain(); });
     S.on('sync', () => this.paintSync());
   }
 
-  paintSync() {
-    const b = this.syncBtn; if (!b) return;
-    const st = SY.syncStatus();
-    const label = { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
-    clear(b);
-    b.dataset.state = st.state;
-    b.title = st.msg || (st.last ? 'Última: ' + new Date(st.last).toLocaleString('pt-BR') : '');
-    b.append(icon('sync', 20), h('span.grow', label));
-  }
+  paintSync() { if (this.syncBtn) pintaSync(this.syncBtn); }
 
-  async syncClick() {
-    const st = SY.syncStatus();
-    if (st.state === 'off') return openSettings('sync');
-    try { const r = await SY.syncNow({ interactive: true }); if (r && !r.skipped) toast('Sincronizado.'); }
-    catch (e) { toast(e.message, 6000); if (e.code === 'noclient') openSettings('sync'); }
+  setArea(a) {
+    if (a === this.area) return;
+    this.mem[this.area] = { view: this.view, folder: this.folder, folderOf: this.folderOf, ptab: this.ptab };
+    this.area = a; this.q = '';
+    Object.assign(this, VISTA(), this.mem[a]);
   }
+  async docs() { return (await S.allDocs()).filter(d => S.naArea(d, this.area)); }
+  async projetos() { return (await S.projects()).filter(p => S.areaOf(p) === this.area); }
 
   async render() {
     clear(this.root);
     this.nav = h('nav.lnav', { 'aria-label': 'Seções' });
     this.main = h('main.lmain');
-    this.root.append(this.nav, this.main);
+    if (this.app.split) {   // tela dividida: cada lado escolhe a sua parte
+      this.root.append(h('header.partebar', trocador(this.area, a => this.app.trocarParte(this.sideIdx, a)), h('div.grow'),
+        btn('close', '', () => this.app.exitSplit(1 - this.sideIdx), { title: 'Fechar este lado', iconOnly: true })));
+    }
+    this.root.append(h('div.libbody', this.nav, this.main));
     await this.renderNav();
     await this.renderMain();
   }
@@ -57,30 +82,37 @@ export class Library {
   async renderNav() {
     const n = this.nav; clear(n);
     const item = (id, ic, label, extra) => h('button.navitem', { type: 'button', 'aria-pressed': String(this.view === id), onclick: () => { this.view = id; this.q = ''; n.classList.remove('open'); this.renderNav(); this.renderMain(); } }, icon(ic, 20), h('span.grow', label), extra || null);
-    n.append(h('div.brand', 'Leitor de Pesquisa'),
-      item('todos', 'library', 'Biblioteca'),
+    const so = soBiblioteca(), marca = h('img', { src: 'icons/glaux/' + (so ? 'logo-claro' : 'logo-escuro') + '.webp', alt: 'Glaux Alexandria', width: 900, height: 327 });
+    n.append(so ? h('div.brand', marca) : h('button.brand', { type: 'button', title: 'Tela inicial', onclick: () => this.app.showInicio() }, marca));
+    if (!so && !this.app.split) n.append(trocador(this.area, a => { n.classList.remove('open'); this.app.trocarParte(this.sideIdx, a); }));
+    n.append(
+      item('todos', 'library', NOME[this.area]),
       h('button.navitem', { type: 'button', onclick: () => this.app.showDigest() }, icon('digest', 20), h('span.grow', 'Digest')),
       item('gravacoes', 'mic', 'Gravações'),
       item('lerdepois', 'bookmark', 'Ler depois'),
       h('div.navhead', h('span', 'PROJETOS'), btn('plus', '', async () => { const name = await promptBox('Novo projeto', 'Nome do projeto', '', 'Criar'); if (name && name.trim()) { const p = await S.saveProject({ name: name.trim() }); this.view = 'projeto:' + p.id; this.render(); } }, { iconOnly: true, title: 'Novo projeto', cls: 'ibtn small' })));
-    for (const p of await S.projects()) n.appendChild(item('projeto:' + p.id, 'folder', p.name));
-    this.syncBtn = h('button.navitem.syncitem', { type: 'button', onclick: () => this.syncClick() });
+    for (const p of await this.projetos()) n.appendChild(item('projeto:' + p.id, 'folder', p.name));
+    this.syncBtn = h('button.navitem.syncitem', { type: 'button', onclick: () => clicaSync() });
     this.paintSync();
     n.append(h('div.grow'), this.syncBtn, h('button.navitem', { type: 'button', onclick: () => openSettings() }, icon('gear', 20), h('span.grow', 'Configurações')));
   }
 
   async renderMain() {
     const m = this.main; if (!m) return;
+    const vez = this.vez = (this.vez || 0) + 1, titulo = await this.title();
+    if (vez !== this.vez || m !== this.main) return;   // já tem outro desenho mais novo a caminho
     clear(m);
-    const search = h('input', { type: 'search', placeholder: 'Buscar em tudo: títulos, texto dos PDFs, notas, Digest…', value: this.q });
+    const search = h('input', { type: 'search', placeholder: 'Buscar em ' + NOME[this.area] + ': títulos, texto dos PDFs, notas, Digest…', value: this.q });
     const fileIn = h('input', { type: 'file', accept: 'application/pdf,.pdf,.djvu,.djv,image/vnd.djvu,image/x-djvu,.md,.markdown,.txt,text/markdown,text/plain,image/*,.html,.htm,text/html', multiple: true, style: { display: 'none' } });
     fileIn.addEventListener('change', () => this.app.importFiles([...fileIn.files], this.view.startsWith('projeto:') ? this.view.slice(8) : null));
-    m.append(h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), h('h1', await this.title()), h('div.grow'),
+    m.append(h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), h('h1', titulo), h('div.grow'),
       h('div.newgroup', { role: 'group', 'aria-label': 'Novo' },
         h('button.ng', { type: 'button', onclick: () => fileIn.click() }, icon('plus', 18), h('span', 'Abrir PDF, DjVu ou .md')),
         h('button.ng', { type: 'button', onclick: () => this.newText() }, icon('text', 18), h('span', 'Novo texto')),
         h('button.ng', { type: 'button', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno')),
-        h('button.ng', { type: 'button', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML'))), fileIn),
+        h('button.ng', { type: 'button', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML')),
+        this.area === 'curso' ? h('button.ng', { type: 'button', onclick: () => this.newVideo() }, icon('video', 18), h('span', 'Anexar vídeo')) : null),
+      this.app.split || soBiblioteca() ? null : h('button.sbtn.divide', { type: 'button', title: 'Dividir a tela', 'aria-label': 'Dividir a tela', onclick: () => this.app.dividirPartes(this.area) }, icon('split', 18)), fileIn),
       h('div.lsearch', h('div.searchbox', icon('search', 18), search)));
     const body = h('div.lbody');
     m.appendChild(body);
@@ -92,7 +124,7 @@ export class Library {
     if (this.view === 'gravacoes') return 'Gravações';
     if (this.view === 'lerdepois') return 'Ler depois';
     if (this.view.startsWith('projeto:')) { const p = (await S.projects()).find(x => x.id === this.view.slice(8)); return p ? p.name : 'Projeto'; }
-    return 'Biblioteca';
+    return NOME[this.area];
   }
 
   async renderBody(body) {
@@ -100,25 +132,26 @@ export class Library {
     if (this.q.trim().length >= 2) return this.renderSearch(body, this.q.trim());
     if (this.view === 'gravacoes') return this.renderRecordings(body);
     if (this.view === 'lerdepois') {
-      const all = (await S.readLater()).slice().sort((a, b) => a.added - b.added);
+      const all = (await this.lerDepois()).sort((a, b) => a.added - b.added);
       body.appendChild(h('p.muted', 'Artigos citados que você marcou com “Ler depois” (toque numa citação de um PDF para ver o artigo). Os de PDFs que estão em projetos aparecem também na aba “Para ler” do projeto.'));
       this.renderReadLater(body, all, true);
       return;
     }
-    let docs = await S.allDocs();
+    let docs = await this.docs();
     let proj = null;
     if (this.view.startsWith('projeto:')) {
       const pid = this.view.slice(8);
-      proj = (await S.projects()).find(p => p.id === pid);
+      proj = (await this.projetos()).find(p => p.id === pid);
       if (!proj) { this.view = 'todos'; return this.render(); }
       docs = docs.filter(d => (d.projects || []).includes(pid));
       body.appendChild(h('div.btnrow',
         h('button.sbtn', { type: 'button', onclick: () => this.projectContext(proj) }, icon('ai', 18), proj.aiContext ? 'Contexto da IA ✓' : 'Contexto da IA'),
         h('button.sbtn', { type: 'button', onclick: () => openBriefing(docs, 'Projeto ' + (proj ? proj.name : ''), { ctx: proj.aiContext }) }, icon('ai', 18), 'Resumo do projeto (IA)'),
         h('button.sbtn', { type: 'button', onclick: async () => { toast('Gerando…'); downloadBlob(await vaultZip(docs.map(d => d.id)), 'Obsidian-' + (proj ? proj.name : 'projeto') + '.zip'); } }, icon('share', 18), 'Pacote do projeto para o Obsidian'),
-        h('button.sbtn', { type: 'button', onclick: () => this.addToProject(pid) }, icon('plus', 18), 'Adicionar PDFs da biblioteca'),
+        h('button.sbtn', { type: 'button', onclick: () => this.addToProject(pid) }, icon('plus', 18), 'Adicionar daqui de ' + NOME[this.area]),
+        soBiblioteca() ? null : h('button.sbtn', { type: 'button', onclick: () => levarProjeto(proj, () => { this.view = 'todos'; this.render(); }) }, icon('fwd', 18), 'Levar para outra parte'),
         h('button.sbtn', { type: 'button', onclick: async () => { const n = await promptBox('Renomear projeto', 'Nome', proj.name, 'Salvar'); if (n && n.trim()) { proj.name = n.trim(); await S.saveProject(proj); } } }, 'Renomear'),
-        h('button.dbtn', { type: 'button', onclick: async () => { if (await confirmBox('Apagar projeto', 'Apagar o projeto “' + proj.name + '”? Os PDFs continuam na biblioteca.', 'Apagar', true)) { await S.deleteProject(pid); this.view = 'todos'; this.render(); } } }, 'Apagar projeto')));
+        h('button.dbtn', { type: 'button', onclick: async () => { if (await confirmBox('Apagar projeto', 'Apagar o projeto “' + proj.name + '”? Os documentos continuam em ' + NOME[this.area] + '.', 'Apagar', true)) { await S.deleteProject(pid); this.view = 'todos'; this.render(); } } }, 'Apagar projeto')));
       const dg = await S.digest();
       const ids = new Set(docs.map(d => d.id));
       const items = dgFilter(dg, {}, 'recentes').filter(it => ids.has(it.src.doc));
@@ -158,11 +191,12 @@ export class Library {
     }
     // biblioteca principal: três colunas (PDF, caderno, texto), em ordem alfabética
     const cols = h('div.libcols');
-    for (const [kind, label, ic] of [['pdf', 'PDFs', 'doc'], ['notebook', 'Cadernos', 'notebook'], ['text', 'Textos', 'text'], ['html', 'HTML', 'html']]) {
+    for (const [kind, label, ic] of [['pdf', 'PDFs', 'doc'], ['notebook', 'Cadernos', 'notebook'], ['text', 'Textos', 'text'], ['video', 'Vídeos', 'video'], ['html', 'HTML', 'html']]) {
       const list = sortDocs(docs.filter(d => docKind(d) === kind), 'alfa');
+      if (kind === 'video' && !list.length && this.area !== 'curso') continue;
       const col = h('section.libcol', h('h2.libcolh', icon(ic, 18), h('span', label), h('span.muted', String(list.length))));
       const sc = h('div.libcolscroll');
-      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
+      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'video' ? 'Nenhum vídeo. Use “Anexar vídeo” (OneDrive ou YouTube).' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
       for (const d of list) sc.appendChild(this.row(d));
       col.appendChild(sc);
       cols.appendChild(col);
@@ -176,10 +210,11 @@ export class Library {
     const n = (this.annCount && this.annCount.get(d.id)) || 0;
     const r = h('div.docrow', { 'data-id': d.id },
       h('button.docrowopen', { type: 'button', onclick: () => this.app.openDoc(d.id), 'aria-label': 'Abrir ' + S.docTitle(d) }, thumb,
-        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', metaLine(d) + (n ? ' · ' + n + ' anot.' : '') + (PL.noPaperleaf(d) ? ' · no Paperleaf' : '')))),
+        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', metaLine(d) + (n ? ' · ' + n + ' anot.' : '') + this.tambem(d) + (PL.noPaperleaf(d) ? ' · no Paperleaf' : '')))),
       h('button.ibtn.small', { type: 'button', 'aria-label': 'Opções', onclick: e => this.docMenu(d, e.clientX, e.clientY) }, icon('more', 18)));
     r.addEventListener('contextmenu', e => { e.preventDefault(); this.docMenu(d, e.clientX + 220, e.clientY); });
     this.dragCard(r, d);
+    arrastaLinha(r, d, (x, y) => this.docMenu(d, x + 220, y));
     this.thumb(d, thumb, true);
     return r;
   }
@@ -192,20 +227,54 @@ export class Library {
       h('button.cardopen', { type: 'button', onclick: () => this.app.openDoc(d.id), 'aria-label': 'Abrir ' + S.docTitle(d) }, thumb),
       h('div.cardinfo',
         h('div.ctitle', S.docTitle(d)),
-        h('div.cmeta', metaLine(d)),
+        h('div.cmeta', metaLine(d) + this.tambem(d)),
         h('div.cmeta', (d.opened ? 'Aberto em ' + fmtDate(d.opened) : 'Novo') + (n ? ' · ' + n + ' anotações' : '') + (PL.noPaperleaf(d) ? ' · no Paperleaf' : ''))),
       h('button.ibtn.cardmenu', { type: 'button', 'aria-label': 'Opções', onclick: e => this.docMenu(d, e.clientX, e.clientY) }, icon('more', 20)));
     card.addEventListener('contextmenu', e => { e.preventDefault(); this.docMenu(d, e.clientX + 220, e.clientY); });
     this.dragCard(card, d);
+    arrastaLinha(card, d, (x, y) => this.docMenu(d, x + 220, y));
     this.thumb(d, thumb);
     return card;
   }
 
-  // arrastar um documento (mouse) para uma pasta do projeto
+  tambem(d) { const x = S.PARTES.filter(a => a !== this.area && S.naArea(d, a)); return x.length && !soBiblioteca() ? ' · também em ' + x.map(a => NOME[a]).join(' e ') : ''; }
+
+  // soltaram um documento aqui: numa pasta, no emblema de uma parte ou na lista
+  async dropDoc(id, el) {
+    const d = await S.getDoc(id); if (!d) return;
+    const tile = el.closest('.foldertile'), parte = el.closest('.parte'), pid = this.view.startsWith('projeto:') ? this.view.slice(8) : '';
+    if (parte) { const a = parte.dataset.parte; if (S.naArea(d, a) && a === S.areaOf(d)) toast('Já está em ' + NOME[a] + '.'); else levar(id, a); return; }
+    if (S.naArea(d, this.area)) {
+      if (tile) return this.moveDoc(id, pid, tile.dataset.folder);
+      if (pid && !(d.projects || []).includes(pid)) { d.projects = (d.projects || []).concat([pid]); await S.saveDoc(d); toast('Adicionado ao projeto.'); return; }
+      toast('Já aparece em ' + NOME[this.area] + '.'); return;
+    }
+    levar(id, this.area, pid);
+  }
+
+  async newVideo() {
+    const V = await import('./video.js'), r = await V.anexarVideo();
+    if (!r) return;
+    const x = {}; this.placeNew(x);
+    const d = await V.criarVideo(r, x);
+    toast('Vídeo guardado em ' + NOME[this.area] + '.'); this.app.openDoc(d.id);
+  }
+
+  // “Ler depois” desta parte: vale a parte do documento onde o artigo foi citado
+  async lerDepois() {
+    const docs = new Map((await S.allDocs()).map(d => [d.id, d]));
+    return (await S.readLater()).filter(x => S.naArea(docs.get(x.fromDocId) || x, this.area));
+  }
+
+  // arrastar um documento (mouse): pasta do projeto, outra parte, nota aberta ao lado ou Paperleaf
   dragCard(el, d) {
     if (!matchMedia('(pointer: fine)').matches) return;
     el.setAttribute('draggable', 'true');
-    el.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-leitor-doc', d.id); e.dataTransfer.effectAllowed = 'move'; });
+    el.addEventListener('dragstart', e => { 
+      e.dataTransfer.setData(MIME_DOC, d.id);
+      e.dataTransfer.setData('application/x-leitor', JSON.stringify({ kind: 'doc', docId: d.id, pageKey: d.kind === 'text' ? 'top' : d.kind ? '' : 'p1', title: S.docTitle(d) }));   // o Paperleaf lê este
+      e.dataTransfer.effectAllowed = 'copyMove';
+    });
   }
 
   // ---------- projeto: ordem, pastas e subpastas ----------
@@ -237,9 +306,6 @@ export class Library {
         const tile = h('div.foldertile', { 'data-folder': sf.id },
           h('button.folderopen', { type: 'button', onclick: () => { this.folder = sf.id; this.renderBody(body); } }, icon('folder', 22), h('span.clamp', sf.name), h('span.muted', String(countIn(sf.id)))),
           h('button.ibtn.small', { type: 'button', 'aria-label': 'Opções da pasta', onclick: e => this.folderMenu(proj, sf, e.clientX, e.clientY) }, icon('more', 18)));
-        tile.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('application/x-leitor-doc')) { e.preventDefault(); tile.classList.add('dropok'); } });
-        tile.addEventListener('dragleave', () => tile.classList.remove('dropok'));
-        tile.addEventListener('drop', async e => { const id = e.dataTransfer.getData('application/x-leitor-doc'); if (!id) return; e.preventDefault(); await this.moveDoc(id, pid, sf.id); });
         fl.appendChild(tile);
       }
       body.appendChild(fl);
@@ -250,7 +316,7 @@ export class Library {
       return;
     }
     const groups = sort === 'tipo'
-      ? [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs'], ['html', 'HTML']].map(([k, l]) => [l, sortDocs(here.filter(d => docKind(d) === k), 'alfa')]).filter(g => g[1].length)
+      ? [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs'], ['video', 'Vídeos'], ['html', 'HTML']].map(([k, l]) => [l, sortDocs(here.filter(d => docKind(d) === k), 'alfa')]).filter(g => g[1].length)
       : [[null, sortDocs(here, sort, this.annEdit)]];
     for (const [label, list] of groups) {
       if (label) body.appendChild(h('h2.sech', label + ' (' + list.length + ')'));
@@ -389,6 +455,7 @@ export class Library {
   }
 
   async thumb(d, el, small) {
+    if (d.kind === 'video') { el.classList.add('txcover', 'vidcover'); if (small) el.appendChild(icon('video', 22)); else el.appendChild(h('div.txthumb', h('div.txt-t', S.docTitle(d)), h('div.txt-b', '▶ ' + metaLine(d) + ' · toque para assistir'))); return; }
     if (d.kind === 'html') { el.classList.add('txcover', 'htmlcover'); if (small) el.appendChild(icon('html', 22)); else el.appendChild(h('div.txthumb', h('div.txt-t', S.docTitle(d)), h('div.txt-b', '⟨/⟩ Página HTML · toque para abrir'))); return; }
     if (small && d.kind === 'text') { el.classList.add('txcover'); el.appendChild(icon('text', 22)); return; }
     if (d.kind === 'text') {
@@ -413,36 +480,38 @@ export class Library {
       await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
       d.thumb = c.toDataURL('image/jpeg', 0.7);
       el.appendChild(h('img', { src: d.thumb, alt: '' }));
-      this.busy = true; await S.saveDoc(d); this.busy = false;
+      guardandoCapa = true; try { await S.saveDoc(d); } finally { guardandoCapa = false; }
     } catch (e) { el.appendChild(h('div.muted', 'PDF')); }
   }
 
   async docMenu(d, x, y) {
     const supl = PL.menuSupl(this.app, await S.allDocs(), d);
     const HL = d.kind === 'html' ? await import('./htmllib.js') : null;
+    const vid = d.kind === 'video';
     popMenu(x - 220, y, [
       { icon: 'doc', label: 'Abrir', onclick: () => this.app.openDoc(d.id) },
-      HL ? null : { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
+      HL || vid ? null : { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
       ...(HL ? HL.htmlDocItems(d, { reload: () => this.renderMain() }) : []),
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); } },
       { icon: 'pages', label: 'Abrir em nova janela', onclick: () => this.app.newWindow(d.id) },
       d.kind ? null : { icon: 'tag', label: 'Dados do artigo (DOI, ABNT, BibTeX)', onclick: () => openMetaDialog(d) },
       { icon: 'folder', label: 'Projetos…', onclick: () => openProjectsDialog(d) },
+      soBiblioteca() ? null : { icon: 'fwd', label: 'Levar para outra parte…', onclick: () => levar(d.id) },
       this.view.startsWith('projeto:') ? { icon: 'folder', label: 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
-      d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
+      vid ? null : d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
       ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : d.kind === 'text' ? { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: () => PL.openSendText(d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: 'Paperleaf: nota de livro (capítulo ou seção)…', onclick: async () => (await import('./ligapl.js')).abrirNota(d) } : null,
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },
-      d.kind === 'notebook' || d.kind === 'html' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
+      vid || d.kind === 'notebook' || d.kind === 'html' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
       d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => (await import('./rmnb.js')).toggleDialog(d) } : null,
       d.kind === 'notebook' ? { icon: 'notebook', label: 'Capa…', onclick: () => this.app.reader.coverMenu(d, x - 220, y, () => this.renderMain()) } : null,
-      { icon: 'ai', label: 'Resumo das anotações (IA)', onclick: () => openBriefing([d], S.docTitle(d)) },
+      vid ? null : { icon: 'ai', label: 'Resumo das anotações (IA)', onclick: () => openBriefing([d], S.docTitle(d)) },
       d.kind ? null : { icon: 'ai', label: 'Resumo por capítulo/seção (IA)', onclick: async () => { const { openSectionBriefing } = await import('./dialogs.js'); openSectionBriefing(d); } },
       { icon: 'note', label: 'Renomear', onclick: async () => { const n = await promptBox('Renomear', 'Nome', d.name, 'Salvar'); if (n && n.trim()) { d.name = n.trim(); await S.saveDoc(d); } } },
       '-',
-      { icon: 'trash', label: 'Apagar da biblioteca', danger: true, onclick: async () => { if (await confirmBox('Apagar PDF', 'Apagar “' + S.docTitle(d) + '” e todas as anotações dele? Com a sincronização ligada, ele some também dos outros aparelhos. Cópias que você salvou fora do app não são afetadas.', 'Apagar', true)) await S.deleteDoc(d.id); } },
+      { icon: 'trash', label: d.areas2 && d.areas2.length ? 'Apagar de todas as partes' : 'Apagar', danger: true, onclick: async () => { if (await confirmBox('Apagar documento', 'Apagar “' + S.docTitle(d) + '” e todas as anotações dele? Com a sincronização ligada, ele some também dos outros aparelhos. Cópias que você salvou fora do app não são afetadas.', 'Apagar', true)) await S.deleteDoc(d.id); } },
     ]);
   }
 
@@ -457,8 +526,8 @@ export class Library {
   }
 
   async addToProject(pid) {
-    const docs = (await S.allDocs()).filter(d => !(d.projects || []).includes(pid));
-    if (!docs.length) { toast('Todos os PDFs já estão neste projeto.'); return; }
+    const docs = (await this.docs()).filter(d => !(d.projects || []).includes(pid));
+    if (!docs.length) { toast('Todos os documentos daqui já estão neste projeto.'); return; }
     const { modal } = await import('./util.js');
     const sel = new Set();
     modal('Adicionar ao projeto', h('div.picklist', docs.map(d => { const i = h('input', { type: 'checkbox' }); i.addEventListener('change', () => i.checked ? sel.add(d.id) : sel.delete(d.id)); return h('label.check', i, h('span', S.docTitle(d))); })), [
@@ -467,8 +536,8 @@ export class Library {
   }
 
   async renderRecordings(body) {
-    const recs = (await S.allRecordings()).sort((a, b) => b.started - a.started);
-    const docs = await S.allDocs();
+    const docs = await S.allDocs(), por = new Map(docs.map(d => [d.id, d]));
+    const recs = (await S.allRecordings()).filter(r => S.naArea(por.get(r.docId), this.area)).sort((a, b) => b.started - a.started);
     if (!recs.length) { body.appendChild(h('div.empty', h('p', 'Nenhuma gravação.'), h('p.muted', 'No leitor, toque no botão ● para gravar enquanto escreve. Depois, tocar num traço toca o áudio daquele momento.'))); return; }
     for (const r of recs) {
       const d = docs.find(x => x.id === r.docId);
@@ -484,7 +553,7 @@ export class Library {
     const fq = fold(q);
     const words = fq.split(/\s+/).filter(Boolean);
     const has = t => { const f = fold(t); return words.every(w => f.includes(w)); };
-    const docs = await S.allDocs();
+    const docs = await this.docs(), meus = new Set(docs.map(d => d.id));
     const sec = (t, n) => h('h2.sech', t + ' (' + n + ')');
     const byDoc = docs.filter(d => has(S.docTitle(d) + ' ' + (d.fileName || '') + ' ' + JSON.stringify(d.meta || {})));
     body.appendChild(sec('Documentos', byDoc.length));
@@ -525,7 +594,7 @@ export class Library {
     const pending = docs.filter(d => !d.kind && !texts.some(t => t.docId === d.id)).length;
     if (pending) body.appendChild(h('p.muted', pending + ' PDF(s) ainda sendo indexados para a busca.'));
     // anotações
-    const anns = (await S.allAnnots()).filter(a => has((a.text || '') + ' ' + (a.note || '') + ' ' + (a.md ? plainText(a.md) : '')));
+    const anns = (await S.allAnnots()).filter(a => meus.has(a.docId) && has((a.text || '') + ' ' + (a.note || '') + ' ' + (a.md ? plainText(a.md) : '')));
     body.appendChild(sec('Destaques e notas', anns.length));
     for (const a of anns.slice(0, 100)) {
       const d = docs.find(x => x.id === a.docId); if (!d) continue;
@@ -535,7 +604,7 @@ export class Library {
     // Digest
     const dg = await S.digest();
     const its = dgFilter(dg, { text: q }, 'recentes');
-    body.appendChild(sec('Digest', its.length));
+    body.appendChild(sec('Digest (das três partes)', its.length));
     for (const it of its.slice(0, 100)) body.appendChild(h('button.srow.big', { type: 'button', onclick: () => this.app.showDigest(it.id) }, icon('digest', 18), h('div.grow', h('div.clamp', it.quote), h('div.muted', it.src.name + ' · ' + dgPages(it)))));
   }
 }
@@ -543,8 +612,8 @@ export class Library {
 // ---------- ordem e rótulos ----------
 const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
 function cmp(a, b) { return collator.compare(a || '', b || ''); }
-export function docKind(d) { return d.kind === 'notebook' ? 'notebook' : d.kind === 'text' ? 'text' : d.kind === 'html' ? 'html' : 'pdf'; }
-function kindIcon(d) { return docKind(d) === 'notebook' ? 'notebook' : docKind(d) === 'text' ? 'text' : docKind(d) === 'html' ? 'html' : 'doc'; }
+export function docKind(d) { return d.kind === 'notebook' ? 'notebook' : d.kind === 'text' ? 'text' : d.kind === 'html' ? 'html' : d.kind === 'video' ? 'video' : 'pdf'; }
+function kindIcon(d) { return docKind(d) === 'notebook' ? 'notebook' : docKind(d) === 'text' ? 'text' : docKind(d) === 'html' ? 'html' : docKind(d) === 'video' ? 'video' : 'doc'; }
 // campos que só registram leitura (não contam como edição)
 const VIEW_FIELDS = new Set(['opened', 'lastKey', 'lastY', 'thumb', 'textPos', 'updated', 'fts', 'colSetup', 'colMode', 'inkOpen', 'fav']);
 export function lastEdit(d, annEdit) {
@@ -559,6 +628,7 @@ export function sortDocs(list, how, annEdit) {
   return out;
 }
 function metaLine(d) {
+  if (d.kind === 'video') return /youtu\.?be/.test(d.url || '') ? 'YouTube' : 'OneDrive';
   if (d.kind === 'html') return 'HTML · ' + Math.max(1, Math.round((d.html || '').length / 1024)) + ' KB';
   if (d.kind === 'text') return 'Texto · ' + plainText(d.md || '').split(/\s+/).filter(Boolean).length + ' palavras';
   if (d.kind === 'notebook') return 'Caderno · ' + (d.pages || []).length + ' página(s)';
@@ -566,6 +636,7 @@ function metaLine(d) {
 }
 function resumeWhere(d) {
   if (d.kind === 'html') return 'HTML';
+  if (d.kind === 'video') return 'vídeo';
   if (d.kind === 'text') return 'texto';
   const k = d.lastKey || '';
   if (d.kind === 'notebook') return 'caderno';

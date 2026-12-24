@@ -4,7 +4,7 @@ import * as Drive from './drive.js';
 import { esc, quando, pl } from './util.js';
 import { isAndroidApp } from './platform.js';
 
-export const VERSAO = '1.6.0';
+export const VERSAO = '1.7.0';
 // certificado público da chave que assina os APKs deste repositório (não é segredo)
 const SHA1 = '25:4D:5F:9C:E2:AB:4A:F4:60:CD:1F:AE:6B:A1:DD:72:5A:5D:15:84';
 const pc = '💻 ', cel = '📱 ', web = '🌐 ';
@@ -13,7 +13,7 @@ export async function config() {
   const st = Drive.status, on = Drive.ligado(), cid = isAndroidApp ? '' : await Drive.clienteId(), n = S.lixeira().length, tema = localStorage.getItem('paperleaf-tema') || '';
   return `<div class="w sec cfg"><h1>Configurações</h1>
 <section><h2>Google Drive</h2><p>${on ? st.state === 'login' ? 'Falta entrar na conta Google.' : st.state === 'error' ? 'Não deu certo da última vez: ' + esc(st.msg) : st.last ? 'Última sincronização: ' + quando(st.last) + '.' : 'Ligado.' : 'Ligue para ter a mesma biblioteca no celular, no tablet e no PC. Tudo fica na pasta “Paperleaf (sincronização)” do seu Drive.'}</p>${st.email ? `<p class="s">Conta: ${esc(st.email)}</p>` : ''}
-${isAndroidApp ? '' : `<label>ID do cliente do Google (versão web): o do tipo “Aplicativo da Web”<input id="cid" autocomplete="off" placeholder="1234…apps.googleusercontent.com" value="${esc(cid)}"></label>${cid && !S.cfg.clientId ? '<p class="s">Peguei o mesmo ID que você já usa no Leitor.</p>' : ''}`}
+${isAndroidApp ? '' : `<label>ID do cliente do Google (versão web): o do tipo “Aplicativo da Web”<input id="cid" autocomplete="off" placeholder="1234…apps.googleusercontent.com" value="${esc(cid)}"></label>${cid && !S.cfg.clientId ? '<p class="s">Peguei o mesmo ID que você já usa no Glaux.</p>' : ''}`}
 <div class="bar"><button class="pri" data-a="ligarDrive">${on ? st.state === 'login' ? 'Entrar na conta Google' : 'Sincronizar agora' : 'Entrar na conta Google e ligar'}</button>${on ? '<button data-a="desligarDrive">Desligar neste aparelho</button>' : ''}</div>
 <label>Nome deste aparelho, para o histórico de edições<input id="nome" autocomplete="off" value="${esc(S.me.name)}"></label>
 <details style="margin-top:14px"><summary>Preparar o Google uma única vez (app Android)</summary><p style="margin-bottom:8px">O app Android precisa ser cadastrado no mesmo projeto do Google Cloud que você criou para o Leitor. Na versão web não é preciso: ela usa o mesmo ID do Leitor.</p><ol>

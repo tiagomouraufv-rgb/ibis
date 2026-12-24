@@ -5,7 +5,7 @@ import { simItems } from './htmllib.js';
 import { calloutMenu, calloutMd, listCallouts, calloutIcon } from './callouts.js';
 import * as S from './store.js';
 import { h, clear, btn, icon, toast, modal, popMenu, promptBox, copyText, uid, downloadBlob, shareFile, safeName, bindTwoFingerSwipe } from './util.js';
-import { renderMarkdown, numberAll, headings, slugify, youtubeId, markdownForObsidian, plainText } from './md.js';
+import { renderMarkdown, numberAll, headings, slugify, videoDe, markdownForObsidian, plainText } from './md.js';
 import { MdEditBase, parseTable, tableMarkdown } from './mdedit.js';
 import { parseGo } from './embeds.js';
 import { abrirLink } from './plindex.js';
@@ -19,7 +19,7 @@ import { digestPanel } from './digestui.js';
 import { openExternal, openUri } from './platform.js';
 import { translatePop, wikiPop } from './lookup.js';
 import { openPdf, pageList, pageLabel } from './pdfdoc.js';
-import { makeDraggable, quoteMd, sourceLink } from './dnd.js';
+import { makeDraggable, quoteMd, sourceLink, linkDoc } from './dnd.js';
 
 export function isText(doc) { return !!doc && doc.kind === 'text'; }
 
@@ -140,7 +140,7 @@ export class TextScreen extends MdEditBase {
       rb('redo', 'Refazer', () => this.redo()),
       h('div.rsep'),
       rb('image', 'Figura: imagem, GIF ou simulação HTML', e => this.imageMenu(e)),
-      rb('video', 'Vídeo do YouTube', () => this.addVideo()),
+      rb('video', 'Anexar vídeo do OneDrive ou do YouTube', () => this.addVideo()),
       rb('mic', 'Nota de voz', () => this.addAudio()),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
@@ -401,11 +401,10 @@ export class TextScreen extends MdEditBase {
   }
 
   async addVideo() {
-    const url = await promptBox('Vídeo do YouTube', 'Cole o endereço do vídeo (ex.: https://youtu.be/… ou https://www.youtube.com/watch?v=…)', '', 'Inserir');
-    if (!url) return;
-    const y = youtubeId(url.trim());
-    if (!y) { toast('Não reconheci um vídeo do YouTube nesse endereço.'); return; }
-    this.poeBloco('https://youtu.be/' + y.id + (y.t ? '?t=' + y.t : ''));
+    const V = await import('./video.js'), r = await V.anexarVideo({ nota: true });
+    if (!r) return;
+    if (r.so) this.insert('[▶ ' + (r.titulo || 'Vídeo do ' + V.origemVideo(r.url)) + '](' + V.limpaUrl(r.url) + ')');
+    else this.poeBloco(V.mdVideo(r.url, r.titulo));
   }
 
   async addAudio() {
@@ -418,6 +417,14 @@ export class TextScreen extends MdEditBase {
 
   // figura ou trecho arrastado para cá: entra entre os parágrafos, onde foi solto
   async dropAt(x, y, p) {
+    if (p.kind === 'doc') {   // documento arrastado da biblioteca: vira link (ou o vídeo)
+      const d = await S.getDoc(p.docId); if (!d || d.id === this.doc.id) return;
+      this.folha.ponto(x, y);
+      if (d.kind === 'video') this.poeBloco((await import('./video.js')).mdVideo(d.url, S.docTitle(d).replace(/[[\]\n]/g, ' ')));
+      else this.insert(linkDoc(d));
+      toast(d.kind === 'video' ? 'Vídeo colocado na nota.' : 'Link para “' + S.docTitle(d) + '” colocado na nota.');
+      return;
+    }
     const f = this.faixas, fim = this.folha.valor().length;
     const i = f.findIndex((b, k) => y < (this.folha.topoDe(b.a) + (f[k + 1] ? this.folha.topoDe(f[k + 1].a) : this.folha.topoDe(fim) + 26)) / 2);
     const at = i < 0 ? fim : f[i].a;
@@ -822,7 +829,8 @@ async function obsidianMd(doc, files, folder) {
   }
   md = md.replace(/\[([^\]]*)\]\(leitor:\/\/([\w-]+)\/([\w-]*)[^)]*\)/g, (m, t, id, key) => { const d = docs.find(x => x.id === id); return t + (d ? ' (→ ' + S.docTitle(d) + (key ? ', ' + pageLabel(key, d) : '') + ')' : ''); });
   md = md.replace(/\[([^\]]*)\]\(digest:[\w-]+\)/g, '$1');
-  md = md.replace(/^[ \t]*(https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+)[ \t]*$/gm, '![]($1)');
+  md = md.replace(/^[ \t]*(https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+)[ \t]*$/gm, '![]($1)')
+    .replace(/^[ \t]*!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)[ \t]*$/gm, (m, t, u) => { const v = videoDe(u); return v && v.tipo === 'od' ? '[▶ ' + (t || 'Vídeo do OneDrive') + '](' + u.replace(/#incorporar$/, '') + ')' : m; });
   md = md.replace(/^[ \t]*\[\[(?:sumario|sumário|toc)\]\][ \t]*$/gim, '');
   return md;
 }
@@ -843,7 +851,7 @@ export async function textPdf(doc, opts = {}) {
   const { PDFDocument, rgb, StandardFonts } = PL;
   const rm = !!opts.rm;
   const pdf = await PDFDocument.create();
-  pdf.setTitle(doc.name); pdf.setCreator('Leitor de Pesquisa');
+  pdf.setTitle(doc.name); pdf.setCreator('Glaux Alexandria');
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const W = 595.28, H = 841.89, M = 56, CW = W - 2 * M;
   let page = pdf.addPage([W, H]); let y = M;
@@ -879,7 +887,7 @@ export async function textPdf(doc, opts = {}) {
     const b = blocks[i].trim();
     const im = b.match(/^!\[[^\]]*?(?:\|(\d+))?\]\(img:([\w-]+)\)$/);
     const au = b.match(/^!\[([^\]]*)\]\(audio:([\w-]+)\)$/);
-    const yt = youtubeId(b) && !/\s/.test(b) ? youtubeId(b) : null;
+    const vm = b.match(/^(?:!\[([^\]\n]*)\]\()?<?(https?:\/\/[^\s)>]+)>?\)?$/), yt = vm && videoDe(vm[2]);
     try {
       if (im) {
         const blob = await S.audioBlob(im[2]); if (!blob) continue;
@@ -897,7 +905,7 @@ export async function textPdf(doc, opts = {}) {
       }
       let html;
       if (au) { html = '<p>🎙 ' + (au[1] || 'Nota de voz') + ' <i>(áudio anexado a este PDF)</i></p>'; const blob = await S.audioBlob(au[2]); if (blob && !rm) await pdf.attach(new Uint8Array(await blob.arrayBuffer()), 'audio-' + au[2] + '.webm', { mimeType: blob.type || 'audio/webm', description: au[1] || 'Nota de voz' }); }
-      else if (yt) html = '<p>▶ Vídeo do YouTube: https://youtu.be/' + yt.id + (yt.t ? '?t=' + yt.t : '') + '</p>';
+      else if (yt) html = '<p>▶ ' + (vm[1] ? vm[1].replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;') + ' · ' : '') + (yt.tipo === 'yt' ? 'Vídeo do YouTube: https://youtu.be/' + yt.id + (yt.t ? '?t=' + yt.t : '') : 'Vídeo do OneDrive: ' + vm[2].replace(/#incorporar$/, '').replace(/&/g, '&amp;').replace(/</g, '&lt;')) + '</p>';
       else if (/^\[\[(sumario|sumário|toc)\]\]$/i.test(b)) html = tocHtml;
       else html = renderMarkdown(b, num.starts[i] || 0, num.labels);
       const r = await NB.rasterBox(html, CW, 3, { words: rm });

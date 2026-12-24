@@ -73,7 +73,7 @@ export async function copyText(t) {
 export function openLeitor(p) {
   const q = new URLSearchParams();
   for (const k in p) if (p[k] !== undefined && p[k] !== null && p[k] !== '') q.set(k, p[k]);
-  if (N) return N.openLeitor('leitor://abrir?' + q);          // false: o Leitor não está instalado (ou é antigo)
+  if (N) return N.openLeitor('leitor://abrir?' + q);          // false: o Glaux não está instalado (ou é antigo)
   window.open('../?' + q, 'leitor-pesquisa');
   return true;
 }

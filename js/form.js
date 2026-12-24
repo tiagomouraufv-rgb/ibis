@@ -13,6 +13,9 @@ export function deviceInfo() {
 }
 export function isBoox() { const d = deviceInfo(); return /onyx|boox/i.test([d.manufacturer, d.brand, d.model].join(' ')); }
 
+// no Boox o app abre direto na Biblioteca, e só ela
+export const soBiblioteca = () => isBoox() || !!form.eink;
+
 export const form = { form: 'tablet', eink: '', einkc: 0, fine: false };
 
 export function detect(st) {

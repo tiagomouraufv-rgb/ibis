@@ -72,7 +72,7 @@ D.conectar({ ir, render, escolher, link: abrirLink, rascunho: J.rascunho, fechou
 async function seguir(rota) { if (J.dividida()) { await J.noOutroLado(rota); return; } if (await E.salvarAberta()) ir(rota); }
 function abrirLink(u, de) {
   if (u[0] === '#') { const c = de?.closest?.('.draft,.pv'), h = c?.querySelector(`[data-h="${CSS.escape(u.slice(1))}"]`); if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' }); else E.aberta()?.F.secao(u.slice(1)); return; }
-  const l = LK.lerLeitor(u); if (l) { if (!openLeitor(l)) say('Não consegui abrir o Leitor. Instale ou atualize o Leitor de Pesquisa para a versão 1.20.0.', 7000); return; }
+  const l = LK.lerLeitor(u); if (l) { if (!openLeitor(l)) say('Não consegui abrir o Glaux. Instale ou atualize o Glaux Alexandria para a versão 1.20.0.', 7000); return; }
   const r = LK.rotaDe(u); if (r) { if (S.vivo(r.split('?')[0].split('/')[1])) seguir(r); else say('Esta página não está mais aqui. Ela pode estar na lixeira.', 5000); return; }
   if (/^(https?|mailto|obsidian):/i.test(u)) openExternal(u);
 }
@@ -147,16 +147,16 @@ function abrirNoLeitor(r, extra = {}) {
   // o trecho está no PDF suplementar, não no do artigo
   const sp = r.src?.sup && S.vivo(r.src.sup) && S.get(r.src.sup); if (sp) { Sup.abrir(sp.id, { pg: r.src.pg, y: r.src.y === undefined ? '' : Math.round(r.src.y), ...extra }); return; }
   const a = r.k === 'art' ? r : S.get(r.art || r.arts?.[0]), doc = r.src?.doc || (a.leitor || [])[0];
-  if (!doc && !a.doi) { say('Este artigo não tem DOI nem veio do Leitor, então não sei qual PDF abrir.', 6000); return; }
+  if (!doc && !a.doi) { say('Este artigo não tem DOI nem veio do Glaux, então não sei qual PDF abrir.', 6000); return; }
   const y = r.src?.y;
-  if (!openLeitor({ doc, doi: a.doi, t: doc ? '' : a.t, pg: r.src?.pg, p: r.src?.pg ? '' : r.p, y: y === undefined ? '' : Math.round(y), ...extra })) say('Não consegui abrir o Leitor. Instale ou atualize o Leitor de Pesquisa para a versão 1.16.0.', 7000);
+  if (!openLeitor({ doc, doi: a.doi, t: doc ? '' : a.t, pg: r.src?.pg, p: r.src?.pg ? '' : r.p, y: y === undefined ? '' : Math.round(y), ...extra })) say('Não consegui abrir o Glaux. Instale ou atualize o Glaux Alexandria para a versão 1.16.0.', 7000);
 }
 
 // ---------- apagar ----------
 function apagar(id) {
   const r = S.get(id), tipo = { art: 'o artigo', tema: 'o tema', tec: 'a técnica', nota: 'a nota', dado: S.ehCita(r) ? 'a citação-chave' : 'o dado-chave', fig: 'o gráfico', trecho: 'o trecho', post: 'o post-it', sup: 'este arquivo suplementar', aux: 'a nota auxiliar', liv: 'a nota de livro' }[r.k];
   let mais = '';
-  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id && !S.ehComentario(x)).length, 'nota', 'notas'], [S.comentariosDe(id).length, 'comentário', 'comentários'], [S.citasDe(id).length, 'citação-chave', 'citações-chave'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos'], [S.supDe(id).length, 'arquivo suplementar', 'arquivos suplementares']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Leitor não muda.'; }
+  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id && !S.ehComentario(x)).length, 'nota', 'notas'], [S.comentariosDe(id).length, 'comentário', 'comentários'], [S.citasDe(id).length, 'citação-chave', 'citações-chave'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos'], [S.supDe(id).length, 'arquivo suplementar', 'arquivos suplementares']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Glaux não muda.'; }
   if (r.k === 'tema') mais = ' Os artigos continuam na biblioteca.' + (S.kids(id).length ? ' Os subtemas vão junto.' : '') + (S.auxDe(id).length + S.livDe(id).length ? ' As notas auxiliares e as notas de livro dele também.' : '');
   if (r.k === 'sup') { const n = S.figsDeSup(id).length; mais = n ? ` ${n === 1 ? 'A figura cortada dele sai' : 'As ' + n + ' figuras cortadas dele saem'} de Gráficos junto, e ${n === 1 ? 'volta' : 'voltam'} se você restaurar.` : ''; }
   if (r.k === 'tec') mais = ' Ela some dos artigos que a usam até você restaurar.';
@@ -185,7 +185,7 @@ const T = {
   novaNota: id => E.editor({ tipo: 'nota', arts: [id], t: '', md: '' }), nota: E.abrirNota, gravar: D.gravar,
   ligar: E.ligar,
   novaAux: v => E.notaDoTema('aux', v), novoLiv: v => E.escolherLivro(L => E.notaDoTema('liv', v, { livro: L, t: L.sec || L.cap || '' }), () => E.notaDoTema('liv', v)), livLeitor: v => { const l = S.get(v).livro; abrirLink('leitor://' + l.doc + '/' + (l.key || (l.pg ? 'p' + l.pg : ''))); }, lerInteira: D.lerInteira,
-  copiarLink: async v => say(await copyText(LK.mdDe(S.get(v))) ? 'Link copiado. Cole em qualquer nota do Paperleaf ou do Leitor.' : 'Não consegui copiar.', 5000),
+  copiarLink: async v => say(await copyText(LK.mdDe(S.get(v))) ? 'Link copiado. Cole em qualquer nota do Paperleaf ou do Glaux.' : 'Não consegui copiar.', 5000),
   aoLado: v => J.aoLado(LK.rotaRec(S.get(v))), novaJanela: v => J.novaJanela(LK.rotaRec(S.get(v))), fecharLado: J.fecharLado,
   dividir: () => escolherPagina('O que abrir ao lado?', J.aoLado),
   simRodar: (v, b) => Sim.rodar(b), simTela: (v, b) => Sim.tela(b),

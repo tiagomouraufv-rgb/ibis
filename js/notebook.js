@@ -541,7 +541,7 @@ function measureWords(root) {
 export async function notebookPdf(doc) {
   const { PDFDocument, rgb, LineCapStyle, BlendMode, StandardFonts, degrees } = await import('../vendor/pdf-lib.esm.min.js');
   const pdf = await PDFDocument.create();
-  pdf.setTitle(doc.name); pdf.setCreator('Leitor de Pesquisa');
+  pdf.setTitle(doc.name); pdf.setCreator('Glaux Alexandria');
   const anns = await S.annots(doc.id);
   const num = numbering(doc, anns);
   const font = await pdf.embedFont(StandardFonts.Helvetica);

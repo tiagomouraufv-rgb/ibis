@@ -285,7 +285,8 @@ export async function openSectionBriefing(doc) {
 }
 
 export async function openProjectsDialog(doc) {
-  const projs = await S.projects();
+  const area = S.naArea(doc, S.area()) ? S.area() : S.areaOf(doc), todos = await S.projects();
+  const projs = todos.filter(p => S.areaOf(p) === area);
   const set = new Set(doc.projects || []);
   const list = h('div');
   const render = () => {
@@ -301,7 +302,7 @@ export async function openProjectsDialog(doc) {
   const nn = h('input', { type: 'text', placeholder: 'Novo projeto (ex.: Artigo 2)' });
   modal('Projetos de “' + S.docTitle(doc) + '”', h('div', list, h('div.inrow', nn, h('button.sbtn', { type: 'button', onclick: async () => {
     const n = nn.value.trim(); if (!n) return;
-    const p = await S.saveProject({ name: n }); projs.push(p); set.add(p.id); nn.value = ''; render();
+    const p = await S.saveProject({ name: n, area }); projs.push(p); set.add(p.id); nn.value = ''; render();
   } }, '+ Criar'))), [
     { label: 'Salvar', primary: true, onclick: async c => { doc.projects = [...set]; await S.saveDoc(doc); c(); } },
   ]);
@@ -575,7 +576,7 @@ function guideNodes() {
         'Minhas anotações: dentro do PDF (destaques, notas e desenhos) e/ou em texto à parte (o que a IA lê melhor). No Acrobat, o texto das anotações vai em páginas no fim do PDF.',
         'IA interna: escreva a pergunta (ou toque numa sugerida). A resposta cita as páginas [p. N]; toque nelas para ir ao lugar. “Guardar no Digest”, “Copiar” ou “Virar texto”. Trechos muito grandes: o app manda as páginas mais ligadas à pergunta.',
         'Acrobat e NotebookLM: no Android, o arquivo vai direto para o app (se estiver instalado; senão abre o Compartilhar). No computador, o arquivo é baixado e o site abre; arraste o arquivo para lá. Os vídeos do YouTube do texto (ou das notas do PDF) podem ir como fontes extras do NotebookLM: os links ficam copiados para colar em “Site / YouTube”.',
-        'Para guardar a resposta de lá: selecione o texto e use Compartilhar → Leitor de Pesquisa (Android) ou cole em “Guardar uma resposta” no painel. Vira nota no Digest, ligada ao trecho enviado.',
+        'Para guardar a resposta de lá: selecione o texto e use Compartilhar → Glaux Alexandria (Android) ou cole em “Guardar uma resposta” no painel. Vira nota no Digest, ligada ao trecho enviado.',
         'Livro escaneado (sem texto): o app avisa; a IA de fora pode não conseguir ler sem OCR.')),
     sec('Calculadora de materiais e tabela periódica',
       ul('Na Calculadora, escolha “Tabela periódica”: toque num elemento (ou busque) para ver massa, configuração, eletronegatividade, ionização, densidade, fusão/ebulição, estrutura e rede, condutividade térmica; nos metais, elétrons livres (n, E_F, T_F, v_F, ω_p) e Drude; nos semicondutores, gap (direto/indireto), mobilidades, n_i, ε. “Tabela grande” abre em janela.',

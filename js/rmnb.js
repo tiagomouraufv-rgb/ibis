@@ -624,7 +624,7 @@ export async function applyPack(o) {
   const out = { doc: null, added: 0, removed: 0, created: false };
   if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) { out.doc = doc; return out; }
   if (!doc) {
-    doc = { id: 'rmnb' + hex32(o.id).slice(0, 16), kind: 'notebook', name: name || o.name || 'Caderno do reMarkable', added: Date.now(), opened: 0,
+    doc = { id: 'rmnb' + hex32(o.id).slice(0, 16), area: 'biblioteca', kind: 'notebook', name: name || o.name || 'Caderno do reMarkable', added: Date.now(), opened: 0,
       lastKey: '', lastY: 0, meta: {}, projects: [], bookmarks: [], blanks: [], margins: {}, briefing: '', pages: [], tpl: 'lined', coverColor: '',
       rmNb: { rmId: o.id, origin: 'remarkable', pages: {}, items: {} } };
     const ex = await S.getDoc(doc.id);

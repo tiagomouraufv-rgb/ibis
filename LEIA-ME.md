@@ -1,10 +1,13 @@
-# Leitor de Pesquisa 1.20.0
+# Glaux Alexandria 2.0.0
+
+Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
 App de leitura de PDF para tablet, celular, Fold, DeX, computador e Boox (funciona no Chrome e pode ser instalado como app).
 Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armazenamento do Chrome) e, se você ligar a sincronização, numa pasta do **seu** Google Drive.
 
 ## O que tem nesta versão
 
+- **Novo na 2.0.0:** o Leitor virou **Glaux Alexandria**, com logo, ícone e cores novas (azul-marinho e dourado). **Tela inicial com três partes**: Curso, Biblioteca e Pessoal; tudo o que já existia ficou na Biblioteca. Cada parte tem os seus PDFs, cadernos, textos, HTML, projetos, busca, gravações e Ler depois; o **Digest é um só, das três**. No Boox o app abre direto na Biblioteca. **Tela dividida com duas partes**, arrastando de uma para a outra (o app pergunta se é para mover ou só indexar) e para notas, cadernos e o Paperleaf. **Vídeos do OneDrive e do YouTube**: dentro das notas ou pelo botão Anexar vídeo, sem baixar. Combina com o Paperleaf 1.7.0.
 - **Novo na 1.20.0:** **links com o Paperleaf** nos dois sentidos: na janela de link (textos, cadernos e PDF) há a aba **Paperleaf**, com artigos, notas, temas e técnicas; e o Paperleaf passa a ver os títulos, os sumários e as páginas daqui para apontar para um capítulo, seção ou página. **Nota de livro**: no menu ⋯ de um PDF ou DjVu (ou no painel IA, destino “Paperleaf”), escolha o capítulo, a seção ou as páginas e a nota vai para um tema do Paperleaf com título, autores, edição, ISBN e a página. **Arrastar** um trecho ou recorte para o Paperleaf ao lado. **Linha separadora** nos textos .md. Precisa do Paperleaf 1.6.0.
 - **Novo na 1.19.0:** os textos .md agora são escritos numa **página em branco** (sem os retângulos por parágrafo): o texto já aparece formatado enquanto você escreve, e as marcas do Markdown só aparecem onde o cursor está. Todo o resto continua: equações numeradas, caixas de nota, tabelas, figuras, vídeo, voz, simulações, links, sumário, Digest e a folha de escrita à mão (que agora acompanha o parágrafo mesmo quando o começo dele muda). Marca nova **## Citação-chave**, dourada, para a frase que resume o artigo; **Dado-chave** fica para valores e condições. O **material suplementar** anexado no Paperleaf abre aqui sabendo de que artigo é. Precisa do Paperleaf 1.5.0; no reMarkable, do RM2 Notas 0.14.0.
 - **Novo na 1.18.0:** o envio ao **Paperleaf** leva o **tipo do destaque** (Importante, Dúvida, Citar), também dos trechos que já tinham ido; as notas feitas dentro do PDF vão como **comentários**; e a nota .md criada a partir de um artigo sem DOI também fica presa a ele. Precisa do Paperleaf 1.4.0.
