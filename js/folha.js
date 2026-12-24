@@ -56,6 +56,7 @@ const PEDACO = { EmphasisMark: 1, StrikethroughMark: 1, CodeMark: 1, LinkMark: 1
 function destino(u) {
   let m;
   if ((m = /^leitor:\/\/([\w-]+)\/([\w-]*)(?:\?y=(\d+))?/.exec(u))) return ['#go=' + m[1] + '~' + m[2] + '~' + (m[3] || 0), 'golink'];
+  if (/^paperleaf:\/\//.test(u)) return ['#pl=' + encodeURIComponent(u), 'golink'];
   if ((m = /^digest:([\w-]+)/.exec(u))) return ['#dg=' + m[1], 'dglink'];
   if ((m = /^obsidian:\/\/(.+)/.exec(u))) return ['#ob=' + encodeURIComponent(m[1]), 'extlink'];
   if (/^[^\s:/]+@[^\s/]+$/.test(u)) return ['mailto:' + u, 'extlink'];

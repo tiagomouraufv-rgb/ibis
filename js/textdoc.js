@@ -8,6 +8,8 @@ import { h, clear, btn, icon, toast, modal, popMenu, promptBox, copyText, uid, d
 import { renderMarkdown, numberAll, headings, slugify, youtubeId, markdownForObsidian, plainText } from './md.js';
 import { MdEditBase, parseTable, tableMarkdown } from './mdedit.js';
 import { parseGo } from './embeds.js';
+import { abrirLink } from './plindex.js';
+import { escolher as escolherPl } from './ligapl.js';
 import { criarFolha } from './folha.js';
 import { blockKeys } from './inkpad.js';
 import { buildMathPal } from './mathpal.js';
@@ -143,6 +145,7 @@ export class TextScreen extends MdEditBase {
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
       rb('link', 'Link (selecione o texto antes, se quiser)', e => this.linkMenu(e)),
+      rb('hrule', 'Linha separadora', () => this.addBlock('---\n\n@')),
       rb('list', 'Sumário automático (pelos títulos #, ##, ###)', () => this.addBlock('[[sumario]]')),
       h('div.rsep'),
       rb('sigma', 'Mostrar/esconder os símbolos de matemática', () => { this.mathPal.setTab('math'); this.toggleMathPal(); }),
@@ -453,6 +456,7 @@ export class TextScreen extends MdEditBase {
       this.app.linkTarget({ docId: g.docId, pageKey: g.key || 'top', y: g.y }).then(done => { if (!done) this.app.openAt(g.docId, g.key, g.y); });
       return;
     }
+    if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
     if (/^#dg=/.test(href)) { this.app.showDigest(href.slice(4)); return; }
     if (/^#ob=/.test(href)) { openUri('obsidian://' + decodeURIComponent(href.slice(4))); return; }
     if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
@@ -577,7 +581,7 @@ export class TextScreen extends MdEditBase {
       b('translate', 'Traduzir', () => translatePop(text, rect, this.doc)),
       b('wiki', 'Wikipédia', () => wikiPop(text, rect)),
       b('sigma', 'Índice n,k', async () => (await import('./nkdb.js')).nkPop(text, rect)));
-    const dg = h('button.mbtn', { type: 'button', title: 'Arraste o trecho para um caderno ou outro texto' }, icon('grip', 18), h('span', 'Arrastar'));
+    const dg = h('button.mbtn', { type: 'button', title: 'Arraste o trecho para um caderno, outro texto ou o Paperleaf' }, icon('grip', 18), h('span', 'Arrastar'));
     makeDraggable(dg, () => ({ kind: 'text', text, docId: this.doc.id, pageKey: this.nearestHeading(a), y: 0, title: S.docTitle(this.doc), label: pageLabel(this.nearestHeading(a), this.doc) }));
     dg.addEventListener('pointerdown', e => (e.pointerType !== 'mouse' || window.AndroidBridge) && setTimeout(() => this.hideSel(), 60));
     this.selMenu.appendChild(dg);
@@ -670,14 +674,14 @@ export class TextScreen extends MdEditBase {
       const docs = await S.allDocs();
       const md = this.joined();
       const out = [];
-      md.replace(/\[([^\]]*)\]\((leitor:\/\/[^)]+|digest:[\w-]+|https?:[^)\s]+)\)/g, (m, t, href) => { out.push({ t, href }); return m; });
+      md.replace(/\[([^\]]*)\]\((leitor:\/\/[^)]+|digest:[\w-]+|paperleaf:\/\/[^)\s]+|https?:[^)\s]+)\)/g, (m, t, href) => { out.push({ t, href }); return m; });
       body.appendChild(h('div.shead', h('span', 'Saindo deste texto')));
       if (!out.length) body.appendChild(h('p.muted.pad', 'Use o botão 🔗 da barra (ou selecione um trecho e toque em Link).'));
       for (const o of out) {
         const go = /^leitor:\/\/([\w-]+)\/([\w-]*)/.exec(o.href);
         const d = go && docs.find(x => x.id === go[1]);
         const where = go ? (d ? S.docTitle(d) + (go[2] ? ', ' + pageLabel(go[2], d) : '') : 'documento apagado') : o.href.startsWith('digest:') ? 'Digest' : o.href;
-        body.appendChild(h('button.srow', { type: 'button', onclick: () => this.onLink(go ? '#go=' + go[1] + '~' + go[2] + '~0' : o.href.startsWith('digest:') ? '#dg=' + o.href.slice(7) : o.href) }, icon('fwd', 16), h('div.grow', h('div.clamp', o.t || '(link)'), h('div.muted.clamp', '→ ' + where))));
+        body.appendChild(h('button.srow', { type: 'button', onclick: () => this.onLink(go ? '#go=' + go[1] + '~' + go[2] + '~0' : o.href.startsWith('digest:') ? '#dg=' + o.href.slice(7) : o.href.startsWith('paperleaf:') ? '#pl=' + encodeURIComponent(o.href) : o.href) }, icon('fwd', 16), h('div.grow', h('div.clamp', o.t || '(link)'), h('div.muted.clamp', '→ ' + where))));
       }
       body.appendChild(h('div.shead', h('span', 'Chegando aqui')));
       await this.app.refreshLinkIndex();
@@ -712,6 +716,7 @@ export class TextScreen extends MdEditBase {
       { icon: 'bookmark', label: this.doc.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { this.doc.fav = !this.doc.fav; await S.saveDoc(this.doc); toast(this.doc.fav ? 'Nos favoritos.' : 'Fora dos favoritos.'); } },
       { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => { await this.saveNow(); (await import('./share.js')).shareDoc(this.doc); } },
       { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: async () => { await this.saveNow(); (await import('./paperleaf.js')).openSendText(this.doc); } },
+      { icon: 'link', label: 'Copiar link deste título (colar numa nota daqui ou do Paperleaf)', onclick: () => { this.savePos(); const k = this.doc.lastKey || 'top'; copyText('[' + S.docTitle(this.doc) + (k === 'top' ? '' : ', ' + pageLabel(k, this.doc)) + '](leitor://' + this.doc.id + '/' + (k === 'top' ? '' : k) + ')'); toast('Link copiado.'); } },
       { icon: 'list', label: 'Sumário, ligações e busca', onclick: () => this.toggleSide() },
       { icon: 'folder', label: 'Projetos…', onclick: async () => { const { openProjectsDialog } = await import('./dialogs.js'); openProjectsDialog(this.doc); } },
       { icon: 'digest', label: 'Abrir o Digest', onclick: () => this.app.showDigest() },
@@ -740,9 +745,10 @@ export async function pickLinkTarget(doc) {
     let type = 'secao', done = false;
     const state = { docId: '', key: '', url: 'https://', file: '', dg: '', sec: '' };
     const tabs = h('div.chips'); const panel = h('div.lbpanel');
+    let pl = null;
     const render = async () => {
       clear(tabs); clear(panel);
-      for (const [id, l] of [['secao', 'Seção deste texto'], ['doc', 'PDF, caderno ou texto'], ['digest', 'Digest'], ['obsidian', 'Obsidian'], ['url', 'Site']]) tabs.appendChild(h('button.chip', { type: 'button', 'aria-pressed': String(type === id), onclick: () => { type = id; render(); } }, l));
+      for (const [id, l] of [['secao', 'Seção deste texto'], ['doc', 'PDF, caderno ou texto'], ['pl', 'Paperleaf'], ['digest', 'Digest'], ['obsidian', 'Obsidian'], ['url', 'Site']]) tabs.appendChild(h('button.chip', { type: 'button', 'aria-pressed': String(type === id), onclick: () => { type = id; render(); } }, l));
       if (type === 'secao') {
         const hs = headings(doc.md || '');
         if (!hs.length) { panel.appendChild(h('p.muted', 'Este texto ainda não tem títulos (#, ##, ###).')); return; }
@@ -763,7 +769,8 @@ export async function pickLinkTarget(doc) {
         const ps = h('select', { onchange: () => { state.key = ps.value; } }, pages.map(p => h('option', { value: p.key }, p.kind === 'hd' ? p.label : p.kind === 'nb' ? (p.n ? 'Página ' + p.n : 'Capa') : p.kind === 'pdf' ? 'Página ' + p.n : 'Página em branco')));
         ps.value = state.key;
         panel.append(h('label.field', h('span', 'Documento'), ds), h('label.field', h('span', d.kind === 'text' ? 'Seção' : 'Página'), ps));
-      } else if (type === 'digest') {
+      } else if (type === 'pl') pl = escolherPl(panel);
+      else if (type === 'digest') {
         const inp = h('input', { type: 'search', placeholder: 'Buscar no Digest…' });
         const list = h('div.picklist.short');
         const fill = () => { clear(list); for (const it of dgFilter(dg, { text: inp.value }, 'recentes').slice(0, 40)) list.appendChild(h('button.pickrow', { type: 'button', 'aria-pressed': String(state.dg === it.id), onclick: () => { state.dg = it.id; fill(); } }, h('span.clamp', it.quote || it.note), h('span.muted', it.src.name))); };
@@ -786,9 +793,10 @@ export async function pickLinkTarget(doc) {
         let r = null;
         if (type === 'secao') { if (!state.sec) return; r = { wiki: state.sec, label: state.sec }; }
         else if (type === 'doc') { const d = docs.find(x => x.id === state.docId); if (!d) return; r = { href: 'leitor://' + d.id + '/' + (state.key === 'top' ? '' : state.key), label: S.docTitle(d) + (state.key && state.key !== 'top' ? ', ' + pageLabel(state.key, d) : '') }; }
+        else if (type === 'pl') { r = pl && pl.valor(); if (!r) { toast('Escolha uma página do Paperleaf.'); return; } }
         else if (type === 'digest') { if (!state.dg) { toast('Escolha um trecho do Digest.'); return; } const it = dgFind(dg, state.dg); r = { href: 'digest:' + state.dg, label: 'Digest: ' + ((it && (it.quote || it.note)) || '').slice(0, 40) }; }
         else if (type === 'obsidian') { if (!state.file.trim()) return; r = { href: 'obsidian://open?' + (st.obsidianVault ? 'vault=' + encodeURIComponent(st.obsidianVault) + '&' : '') + 'file=' + encodeURIComponent(state.file.trim()), label: state.file.trim() }; }
-        else { if (!/^https?:\/\/.+\..+/.test(state.url)) { toast('Endereço inválido.'); return; } r = { href: state.url.trim(), label: state.url.trim() }; }
+        else { if (!/^(https?:\/\/.+\..+|(paperleaf|leitor):\/\/\w+\/.*)/.test(state.url)) { toast('Endereço inválido.'); return; } r = { href: state.url.trim(), label: state.url.trim() }; }
         done = true; c(); resolve(r);
       } },
     ], { wide: true, focus: false, onclose: () => { if (!done) resolve(null); } });

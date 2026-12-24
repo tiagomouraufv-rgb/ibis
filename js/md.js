@@ -51,6 +51,7 @@ function embedsIn(s) {
   s = s.replace(/!\[([^\]|\n]*)\|(\d+)\]\(img:([\w-]+)\)/g, (m, alt, w, id) => '<img src="#img-' + id + '" alt="' + escapeHtml(alt) + '" width="' + w + '">');
   s = s.replace(/\]\(img:([\w-]+)\)/g, '](#img-$1)');
   s = s.replace(/\]\(leitor:\/\/([\w-]+)\/([\w-]*)(?:\?y=(\d+))?\)/g, (m, d, k, y) => '](#go=' + d + '~' + (k || '') + '~' + (y || 0) + ')');
+  s = s.replace(/\]\((paperleaf:\/\/[\w/?=&%.-]+)\)/g, (x, u) => '](#pl=' + encodeURIComponent(u) + ')');
   s = s.replace(/\]\(digest:([\w-]+)\)/g, '](#dg=$1)');
   s = s.replace(/\]\(obsidian:\/\/([^)\s]+)\)/g, (x, r) => '](#ob=' + encodeURIComponent(r) + ')');
   s = s.replace(/\[\[#([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (m, t, label) => '[' + (label || t) + '](#' + slugify(t) + ')');

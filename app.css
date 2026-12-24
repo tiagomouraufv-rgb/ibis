@@ -932,3 +932,7 @@ input.plnum { width: 76px; min-height: 40px; text-align: center; }
 .pltudo { align-items: center; margin-top: 10px; }
 .tddoi { max-width: 820px; margin: 0 auto 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; }
 .tddoi .grow { overflow-wrap: anywhere; }
+
+/* Paperleaf: nota de livro */
+.plcampos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; } .plcampos .field:first-child, .plcampos .field:nth-child(2) { grid-column: 1 / -1; }
+.plivro input[type=text], .plivro select, .plivro textarea { width: 100%; box-sizing: border-box; } .plivro .muted:empty { display: none; } .plivrob select { max-width: 100%; }

@@ -72,7 +72,7 @@ export function hydrate(el, ctx = {}) {
   // links
   el.querySelectorAll('a[href]').forEach(a => {
     const href = a.getAttribute('href');
-    if (/^#go=/.test(href)) a.classList.add('golink');
+    if (/^#(go|pl)=/.test(href)) a.classList.add('golink');
     else if (/^#dg=/.test(href)) a.classList.add('dglink');
     else if (/^#h-/.test(href)) a.classList.add('inlink');
     else if (/^https?:/i.test(href)) a.classList.add('extlink');

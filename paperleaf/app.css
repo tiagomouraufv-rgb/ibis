@@ -195,3 +195,26 @@ dialog.visor{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;i
 
 /* material suplementar */
 #suplementar{padding-bottom:56px}.supt{margin:34px 0 14px;padding-top:18px;border-top:1px solid var(--line)}.sups{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}.sups li{display:grid;grid-template-columns:84px 1fr;gap:14px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--panel)}.sups b{display:block;overflow-wrap:anywhere;line-height:1.3}.sups .zm img{width:84px;height:84px;object-fit:contain;background:#fff;border-radius:8px}.sic{width:84px;height:84px;min-height:0;padding:0;border-radius:8px;display:grid;place-items:center;color:var(--acc);background:var(--low);border:0}.sic svg{width:38px;height:38px}.dvid video{display:block;width:100%;max-height:70vh;background:#000;border-radius:10px;margin-top:10px}
+
+/* ---- 1.6: áudio, HTML, caixas de nota, equações citadas ---- */
+.aud{display:block;margin:8px 0}.aud small{display:block}.pfig.bl .aud{margin:0}
+.sim{display:block;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0;font:15px/1.4 'IBM Plex Sans',sans-serif;background:var(--panel);max-width:900px}.simh{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;flex-wrap:wrap}.simh b{flex:1 1 140px;overflow-wrap:anywhere}.simh button{display:inline-flex;align-items:center;gap:6px;min-height:38px}.sim iframe{display:block;width:100%;height:380px;border:0;border-top:1px solid var(--line);background:#fff}
+#sim iframe{width:100%;height:100%;border:0;background:#fff}#sim[open]{grid-template-rows:auto minmax(0,1fr)}
+.cxn,details.cxn{border:0;border-left:4px solid var(--co);border-radius:6px;background:color-mix(in srgb,var(--co) 9%,transparent);padding:10px 14px;margin:14px 0}.cxt,.cxn>summary.cxt{display:flex;align-items:center;gap:8px;font:600 16px/1.35 'IBM Plex Sans',sans-serif;color:color-mix(in srgb,var(--co) 72%,var(--ink));min-height:0}.cxt svg{flex:none}.cxn>summary::before{order:9;margin-left:auto;width:auto}.cxn>:last-child{margin-bottom:0}.cxn>p{margin:6px 0}
+.pcx{white-space:normal;cursor:text}.folha .pcx{border:0;max-height:none;overflow:visible;padding-inline:0}.pcx .cxn{margin:4px 0}
+.folha .cm-line.fco{border-left:4px solid var(--co);background:color-mix(in srgb,var(--co) 9%,transparent);padding-left:14px}.folha .cm-line.fco.um{font-weight:600}
+.frf{color:var(--acc);cursor:text}.fl[data-href]{cursor:pointer}
+.cxs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:14px 0}.cxs button{display:flex;align-items:center;gap:10px;border-left:4px solid var(--co)}.cxs svg{color:var(--co);flex:none}
+.eqo{display:flex;align-items:center;gap:14px;justify-content:space-between}.eqo>span{overflow-x:auto}.eqo>b{flex:none;font-size:15px}
+/* ---- tema: janelas com rolagem, notas auxiliares e de livro ---- */
+.jan{max-height:min(64vh,680px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:6px 20px 20px;max-width:none;scrollbar-width:thin}
+.lvr{display:flex;gap:10px;align-items:start;font-size:15px;margin:6px 0}.lvr svg{width:22px;height:22px;flex:none;color:var(--acc);margin-top:1px}.lvr b{display:block}
+.lgs{padding:4px 16px 12px}.lgs section+section{border-top:1px solid var(--line);margin-top:10px}.lgs h3{display:flex;justify-content:space-between;gap:10px;align-items:baseline;position:sticky;top:-4px;background:var(--bg);padding:12px 0 8px;z-index:1}.lgs h3 .lk{min-height:0;font-weight:600}.lgs ul{list-style:none;margin:0;padding:0}.lgs li{padding:8px 0}.lgs li>.lk{display:block;min-height:0;font-weight:500;line-height:1.35}.lgs .note{padding:10px 14px;margin:8px 0 4px;font-size:15px}.lgs .note p{-webkit-line-clamp:2}
+.lendo .ftit{margin-bottom:10px}
+/* ---- links ---- */
+:is(.draft,.pv) a[href^="paperleaf:"]::before,:is(.draft,.pv) a[href^="leitor:"]::before,.fl[data-href^="paperleaf:"]::before,.fl[data-href^="leitor:"]::before{content:'';display:inline-block;width:.78em;height:.78em;margin-right:.22em;background:currentColor;mask:url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.4" stroke-linejoin="round" d="M6 3h8l5 5v13H6zM14 3v5h5"/></svg>') center/contain no-repeat}
+.lks{height:34dvh;overflow:auto;border-block:1px solid var(--line);margin-top:10px}.lkg{margin-top:10px;gap:6px}.lkg button{min-height:34px!important;font-size:14px}.lkg [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}#pop .ftabs button{min-height:40px}#lkc>input{margin-top:0}
+/* ---- duas páginas ---- */
+#ladx,[data-lado] #divb{display:none}[data-lado] #ladx{display:inline-flex}[data-lado] header .home{font-size:0;gap:0}
+[data-solta] body{outline:4px dashed var(--acc);outline-offset:-4px}[data-solta] dialog.folha{outline:4px dashed var(--acc);outline-offset:-4px}
+@media(max-width:760px){.jan{padding:4px 14px 16px}.lks{height:30dvh}.hd .bar button{padding-inline:10px}}

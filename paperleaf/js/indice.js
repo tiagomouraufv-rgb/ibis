@@ -16,7 +16,9 @@ export function montar() {
       if (r.de === 'Leitor' || r.sup) (r.del ? e.d : e.i).push(r.id);     // d: apagado aqui, o Leitor não marca para enviar de novo
     }
   }
-  return JSON.stringify({ v: 3, arts: [...M.values()] });
+  // v 4: o Leitor pode montar links para notas, temas e técnicas, e escolher o tema de uma nota de livro
+  const p = [...S.notas(), ...S.auxs(), ...S.livs(), ...S.tecs()].map(n => ({ id: n.id, k: n.k === 'tec' ? 'tecnica' : 'nota', t: (n.t || '').slice(0, 160), s: n.k === 'nota' ? n.arts.map(a => S.autoresCurto(S.get(a))).join(', ') : n.tema ? S.path(S.get(n.tema)) : '' }));
+  return JSON.stringify({ v: 4, arts: [...M.values()], temas: S.temas().map(t => ({ id: t.id, t: S.path(t) })), pag: p });
 }
 let ultimo = '';
 export async function publicar() {

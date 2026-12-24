@@ -41,7 +41,7 @@ jobs:
         run: |
           W=paperleaf/android/app/src/main/assets/web
           rm -rf "$W" && mkdir -p "$W"
-          for f in index.html app.css manifest.webmanifest sw.js js vendor icons fonts; do cp -r "paperleaf/$f" "$W/"; done
+          for f in index.html dois.html app.css manifest.webmanifest sw.js js vendor icons fonts; do cp -r "paperleaf/$f" "$W/"; done
       - name: Gerar o APK assinado
         if: steps.v.outputs.skip != '1'
         working-directory: paperleaf/android

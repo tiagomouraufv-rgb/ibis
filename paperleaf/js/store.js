@@ -6,8 +6,8 @@ import { uid, hash, norm, cleanDoi } from './util.js';
 import { deviceLabel } from './platform.js';
 
 export const DIA = 86400000, PRAZO = 30 * DIA, POR_APARELHO = 2;
-export const TIPOS = { art: 'Artigo', tema: 'Tema', tec: 'Técnica', nota: 'Nota', dado: 'Dado-chave', fig: 'Gráfico', trecho: 'Trecho', post: 'Post-it', later: 'Ler depois', sup: 'Material suplementar' };
-const COM_HISTORICO = new Set(['art', 'tema', 'tec', 'nota', 'dado', 'fig', 'trecho', 'post', 'sup']);
+export const TIPOS = { art: 'Artigo', tema: 'Tema', tec: 'Técnica', nota: 'Nota', dado: 'Dado-chave', fig: 'Gráfico', trecho: 'Trecho', post: 'Post-it', later: 'Ler depois', sup: 'Material suplementar', aux: 'Nota auxiliar', liv: 'Nota de livro' };
+const COM_HISTORICO = new Set(['art', 'tema', 'tec', 'nota', 'dado', 'fig', 'trecho', 'post', 'sup', 'aux', 'liv']);
 
 export const R = new Map();        // todos os registros, na memória
 export const H = new Map();        // versões anteriores
@@ -72,11 +72,20 @@ export async function saveMany(list, { silent } = {}) {
     ops.push(...histOps(old, n.up), ['recs', n]);
     R.set(n.id, n); out.push(n);
   }
-  if (ops.length) { bump(); await db.batch(ops); emit({ local: true, silent }); }
+  if (ops.length) { bump(); await db.batch(ops); emit({ local: true, silent }); avisa(ops); }
   return out;
 }
 export const save = async (r, o) => (await saveMany([r], o))[0];
 export const patch = (id, o, opt) => save({ ...R.get(id), ...o }, opt);
+
+// ---------- outras janelas do Paperleaf neste aparelho ----------
+let avisa = () => {};
+export const ligarJanelas = f => { avisa = ops => f(ops.filter(o => o[0] === 'recs' || o[0] === 'hist').map(o => [o[0], o[2] ? o[1] : o[1].id])); };
+// outra janela gravou: relê do banco só o que mudou
+export async function reler(L) {
+  for (const [s, id] of L) { const v = await db.get(s, id), M = s === 'recs' ? R : H; if (v) M.set(id, v); else M.delete(id); }
+  bump(); emit({ remote: true, janela: true });
+}
 
 // ---------- receber de outro aparelho ----------
 export async function receber(recs, hists) {
@@ -100,7 +109,7 @@ export async function receber(recs, hists) {
     H.set(h.id, h); ops.push(['hist', h]); tocados.add(h.rec);
   }
   for (const id of tocados) ops.push(...podar(id));
-  if (ops.length) { bump(); await db.batch(ops); }
+  if (ops.length) { bump(); await db.batch(ops); avisa(ops); }
   if (n) emit({ remote: true });
   return n;
 }
@@ -121,16 +130,18 @@ export async function limpar() {
       if (f.z || !(f.art === r.id || (f.k === 'nota' && f.arts?.length === 1 && f.arts[0] === r.id) || (f.k === 'post' && f.em === 'art:' + r.id))) continue;
       fora(f);
     }
+    if (r.k === 'tema') for (const f of [...R.values()]) if (!f.z && (f.tema === r.id || (f.k === 'post' && f.em === 'tema:' + r.id))) fora(f);
     if (r.k === 'sup') for (const f of [...R.values()]) if (!f.z && f.k === 'fig' && f.sup === r.id) fora(f);
     fora(r);
   }
   for (const h of [...H.values()]) if (now - h.at > PRAZO || R.get(h.rec)?.z) { H.delete(h.id); ops.push(['hist', h.id, true]); }
   // imagens e áudios que ninguém mais usa
   const usados = blobsUsados();
-  for (const id of await db.keys('blobs')) if (!usados.has(id) && !recentes.has(id)) ops.push(['blobs', id, true]);
+  const novo = id => now - parseInt(id.slice(1, 9), 36) < 2 * DIA;      // pode ser de um texto ainda aberto em outra janela
+  for (const id of await db.keys('blobs')) if (!usados.has(id) && !recentes.has(id) && !novo(id)) ops.push(['blobs', id, true]);
   if (ops.length) { bump(); await db.batch(ops); }
 }
-export const blobsDe = r => [r.b, r.b0, r.voz?.b, ...(r.carta?.im || []).map(x => x.b), ...(r.md?.includes('](img:') ? [...r.md.matchAll(/\]\(img:([\w-]+)\)/g)].map(m => m[1]) : [])].filter(Boolean);
+export const blobsDe = r => [r.b, r.b0, r.voz?.b, ...(r.carta?.im || []).map(x => x.b), ...(/\]\((?:img|audio|html):/.test(r.md || '') ? [...r.md.matchAll(/\]\((?:img|audio|html):([\w-]+)\)/g)].map(m => m[1]) : [])].filter(Boolean);
 export function blobsUsados() {
   const s = new Set();
   for (const r of R.values()) blobsDe(r).forEach(b => s.add(b));
@@ -163,6 +174,13 @@ export const dados = () => once('dados', () => doArt('dado').filter(d => !ehCita
 // uma nota que liga vários artigos continua viva se um deles for apagado
 export const notas = () => once('notas', () => todos('nota').map(n => n.arts.every(vivo) ? n : { ...n, arts: n.arts.filter(vivo) }).filter(n => n.arts.length).sort((a, b) => (b.criada || b.up) - (a.criada || a.up)));
 export const posts = () => todos('post');
+// notas que pertencem a um tema: auxiliares da revisão e notas de livro (capítulo ou seção de um livro do Leitor)
+const doTema = k => once('dt:' + k, () => { const T = new Set(temas().map(t => t.id)); return todos(k).filter(n => T.has(n.tema)).sort((a, b) => (a.criada || 0) - (b.criada || 0)); });
+export const auxs = () => doTema('aux'), livs = () => doTema('liv');
+export const auxDe = t => auxs().filter(n => n.tema === t), livDe = t => livs().filter(n => n.tema === t);
+// "Silva, 3ª ed. · cap. 2 · p. 45 a 60"
+export const refLivro = l => [autoresCurto({ au: String(l.au || '').split(/\s*;\s*/).filter(Boolean) }), l.ed, l.y].filter(Boolean).join(', ');
+export const parteLivro = l => [l.cap, l.sec, l.pg && (l.fim && l.fim !== l.pg ? `p. ${l.pg} a ${l.fim}` : 'p. ' + l.pg)].filter(Boolean).join(' · ');
 // o que vem do suplementar fica depois do que é do artigo
 export const doSup = r => !!(r.sup || r.src?.sup);
 export const pgn = r => r.p ? (doSup(r) ? 'supl., p. ' : 'p. ') + r.p : '';

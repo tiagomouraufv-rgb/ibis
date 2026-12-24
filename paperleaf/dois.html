@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#24584c">
+<title>Paperleaf, duas páginas</title>
+<link rel="icon" href="icons/simbolo.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fefaf0,#121715);--line:light-dark(#cdd3c8,#37423e);--acc:light-dark(#24584c,#85c9b4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
+#d{display:grid;height:100dvh;grid-template-columns:minmax(0,var(--a,1fr)) 12px minmax(0,var(--b,1fr))}
+#d.um{grid-template-columns:minmax(0,1fr)}
+iframe{width:100%;height:100%;border:0;display:block;background:var(--bg)}
+#b{border:0;padding:0;background:var(--line);cursor:col-resize;touch-action:none;display:grid;place-items:center}#b::after{content:'';width:4px;height:44px;border-radius:4px;background:var(--acc)}
+#b:focus-visible{outline:3px solid var(--acc);outline-offset:-3px}
+.um #b,iframe[hidden]{display:none}.puxa iframe{pointer-events:none}
+@media(max-width:700px) and (orientation:portrait){#d{grid-template:minmax(0,var(--a,1fr)) 16px minmax(0,var(--b,1fr))/minmax(0,1fr)}#d.um{grid-template:minmax(0,1fr)/minmax(0,1fr)}#b{cursor:row-resize}#b::after{width:44px;height:4px}}
+</style>
+<script>try{const t=localStorage.getItem('paperleaf-tema')||(window.AndroidBridge?(AndroidBridge.isNight()?'dark':'light'):'');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<div id="d"><iframe id="e" title="Página da esquerda" allow="microphone; autoplay; fullscreen; clipboard-write; clipboard-read"></iframe><button id="b" aria-label="Arraste para mudar o tamanho das duas páginas; ou use as setas"></button><iframe id="r" title="Página da direita" allow="microphone; autoplay; fullscreen; clipboard-write; clipboard-read"></iframe></div>
+<script src="js/dois.js"></script>
+</body>
+</html>

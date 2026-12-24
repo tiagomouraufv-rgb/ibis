@@ -433,6 +433,7 @@ export class Library {
       ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : d.kind === 'text' ? { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: () => PL.openSendText(d) } : null,
+      PL.isArticle(d) ? { icon: 'article', label: 'Paperleaf: nota de livro (capítulo ou seção)…', onclick: async () => (await import('./ligapl.js')).abrirNota(d) } : null,
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },
       d.kind === 'notebook' || d.kind === 'html' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
       d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => (await import('./rmnb.js')).toggleDialog(d) } : null,

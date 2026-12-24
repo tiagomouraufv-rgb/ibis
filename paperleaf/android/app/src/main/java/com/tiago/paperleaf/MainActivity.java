@@ -2,8 +2,10 @@ package com.tiago.paperleaf;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -13,11 +15,15 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.Display;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -67,6 +73,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -86,7 +93,10 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 3;
     private static final int REQ_DRIVE = 4;
     private static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+    private static final String ARRASTO = "application/x-leitor";   // trecho ou recorte arrastado do Leitor
+    private static final String ROTA = "(home|art|nota|tema|tec)(/[A-Za-z0-9_-]{1,80})*(\\?[A-Za-z0-9_=&%.-]{0,200})?";
     private static WeakReference<MainActivity> aberta = new WeakReference<>(null);
+    private static final List<WeakReference<MainActivity>> JANELAS = new CopyOnWriteArrayList<>();   // DeX, tela dividida
 
     private FrameLayout root;
     private WebView web;
@@ -101,12 +111,16 @@ public class MainActivity extends Activity {
     private Object backCallback;
     private View telaCheia;   // vídeo em tela cheia
     private WebChromeClient.CustomViewCallback fimTelaCheia;
-    private String rota;   // artigo que o Leitor pediu para abrir
+    private String rota;   // página que um link do Leitor pediu para abrir
+
+    /** Janela extra (JanelaActivity): o voltar, sem nada aberto, fecha a janela. */
+    protected boolean janelaExtra() { return false; }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         aberta = new WeakReference<>(this);
+        JANELAS.add(new WeakReference<>(this));
         root = new FrameLayout(this);
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -141,8 +155,10 @@ public class MainActivity extends Activity {
         // a única página de fora é o vídeo do YouTube de uma nota; a ponte exige a chave (ver Bridge)
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
         setupBack();
+        setupSoltar();
         lerRota(getIntent());
-        web.loadUrl(START_URL);
+        String r = janelaExtra() ? getIntent().getStringExtra("rota") : null;
+        web.loadUrl(START_URL + (r != null && r.matches(ROTA) ? "#/" + r : ""));
     }
 
     @Override
@@ -152,11 +168,13 @@ public class MainActivity extends Activity {
         if (lerRota(i)) js("window.__rota&&window.__rota()");
     }
 
-    /** paperleaf://artigo/ID, vindo do Leitor. */
+    /** paperleaf://artigo|nota|tema|tecnica/ID?em=lugar, vindo do Leitor. */
     private synchronized boolean lerRota(Intent i) {
         Uri u = i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? null : i.getData();
         if (u == null || !"paperleaf".equals(u.getScheme()) || !InboxProvider.nomeOk(u.getLastPathSegment())) return false;
-        rota = u.getLastPathSegment();
+        String h = u.getHost(), q = u.getEncodedQuery();
+        if (h == null || !h.matches("artigo|nota|tema|tecnica")) return false;
+        rota = h + "/" + u.getLastPathSegment() + (q != null && q.matches("[A-Za-z0-9_=&%.-]{1,200}") ? "?" + q : "");
         return true;
     }
 
@@ -232,7 +250,9 @@ public class MainActivity extends Activity {
     private void handleBack() {
         if (telaCheia != null) { if (fimTelaCheia != null) fimTelaCheia.onCustomViewHidden(); return; }   // sai da tela cheia do vídeo
         web.evaluateJavascript("(window.__voltar&&window.__voltar())?'1':'0'", v -> {
-            if (!"\"1\"".equals(v)) moveTaskToBack(true);
+            if ("\"1\"".equals(v)) return;
+            if (janelaExtra()) finishAndRemoveTask();
+            else moveTaskToBack(true);
         });
     }
 
@@ -240,6 +260,83 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         handleBack();   // Android 12 ou anterior
+    }
+
+    // ---------- arrastar do Leitor e soltar aqui (telas lado a lado, DeX) ----------
+    private void setupSoltar() {
+        web.setOnDragListener((v, ev) -> {
+            ClipDescription d = ev.getClipDescription();
+            if (d == null || !d.hasMimeType(ARRASTO)) return false;   // de outros apps, o próprio WebView cuida
+            if (ev.getAction() == DragEvent.ACTION_DROP) soltou(ev);
+            return true;
+        });
+    }
+
+    private void soltou(DragEvent ev) {
+        final float dens = getResources().getDisplayMetrics().density;
+        final float x = ev.getX() / dens, y = ev.getY() / dens;
+        ClipData c = ev.getClipData();
+        if (c == null || c.getItemCount() == 0) return;
+        ClipDescription d = c.getDescription();
+        final String json = d != null && d.getExtras() != null ? d.getExtras().getString("leitor", "") : "";
+        final Uri uri = c.getItemAt(0).getUri();
+        if (uri == null) { entregar(x, y, json, "", ""); return; }
+        final DragAndDropPermissions perm = requestDragAndDropPermissions(ev);
+        io.execute(() -> {
+            String b64 = "", mime = "";
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("sem acesso à figura");
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bo.write(buf, 0, n);
+                    if (bo.size() > 25_000_000) throw new IOException("a figura é grande demais");
+                }
+                b64 = Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+                String t = getContentResolver().getType(uri);
+                mime = t != null ? t : "image/png";
+            } catch (Exception e) {
+                toast("Não consegui ler o que foi solto: " + e.getMessage());
+                return;
+            } finally {
+                if (perm != null) runOnUiThread(perm::release);
+            }
+            entregar(x, y, json, b64, mime);
+        });
+    }
+
+    private void entregar(float x, float y, String json, String b64, String mime) {
+        js("window.__nativeDrop&&window.__nativeDrop(" + x + "," + y + "," + JSONObject.quote(json) + "," + JSONObject.quote(b64) + "," + JSONObject.quote(mime) + ")");
+    }
+
+    // ---------- outra janela (DeX, telas lado a lado) ----------
+    private void abrirJanela(String r) {
+        Intent i = new Intent(this, JanelaActivity.class);
+        if (r != null && r.matches(ROTA)) i.putExtra("rota", r);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        Display outra = outraTela();   // DeX com monitor: a janela nova abre na outra tela
+        if (outra != null) {
+            try {
+                startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(outra.getDisplayId()).toBundle());
+                return;
+            } catch (Exception e) { /* o sistema não deixou: abre na tela atual */ }
+        }
+        try { startActivity(i); } catch (Exception e) { toast("Não foi possível abrir outra janela: " + e.getMessage()); }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Display outraTela() {
+        DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (dm == null) return null;
+        Display minha = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        int id = minha != null ? minha.getDisplayId() : Display.DEFAULT_DISPLAY;
+        for (Display d : dm.getDisplays()) {
+            if (d.getDisplayId() == id || d.getState() != Display.STATE_ON || (d.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
+            return d;
+        }
+        return null;
     }
 
     // Resposta sem permissão para outras origens: o vídeo não consegue ler.
@@ -351,6 +448,8 @@ public class MainActivity extends Activity {
             if (joined.contains("image")) mimes.add("image/*");
             if (joined.contains("pdf")) mimes.add("application/pdf");
             if (joined.contains("video")) mimes.add("video/*");
+            if (joined.contains("audio")) mimes.add("audio/*");
+            if (joined.contains("html")) mimes.add("text/html");
             if (joined.contains("zip")) {
                 mimes.add("application/zip");
                 mimes.add("application/x-zip-compressed");
@@ -717,6 +816,25 @@ public class MainActivity extends Activity {
             synchronized (MainActivity.this) { String r = rota; rota = null; return r == null ? "" : r; }
         }
 
+        // ---- mais de uma janela ----
+        @JavascriptInterface
+        public void novaJanela(String r, String k) { if (!minha(k)) return; runOnUiThread(() -> abrirJanela(r)); }
+
+        // recado de uma janela para as outras: "esta nota mudou"
+        @JavascriptInterface
+        public void transmitir(String json, String k) {
+            if (!minha(k)) return;
+            String c = "window.__janMsg&&window.__janMsg(" + JSONObject.quote(json) + ")";
+            for (WeakReference<MainActivity> w : JANELAS) {
+                MainActivity a = w.get();
+                if (a != null && a != MainActivity.this) a.js(c);
+            }
+        }
+
+        // o que há no Leitor (títulos, sumários), para montar links
+        @JavascriptInterface
+        public String leitorIndice(String k) { return minha(k) ? ler(InboxProvider.doLeitor(MainActivity.this)) : ""; }
+
         // ---- resumo para o Leitor conferir o que já está aqui ----
         @JavascriptInterface
         public void guardarIndice(String json, String k) {
@@ -743,7 +861,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String inboxRead(String name, String k) {
             if (!minha(k)) return "";
-            File f = entrada(name);
+            return ler(entrada(name));
+        }
+
+        private String ler(File f) {
             if (f == null || !f.isFile()) return "";
             try (InputStream in = new FileInputStream(f)) {
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -804,6 +925,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
+        aberta = new WeakReference<>(this);
         chegou();
     }
 
@@ -812,7 +934,8 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
         }
-        if (aberta.get() == this) aberta = new WeakReference<>(null);
+        for (WeakReference<MainActivity> w : JANELAS) if (w.get() == null || w.get() == this) JANELAS.remove(w);
+        if (aberta.get() == this) aberta = JANELAS.isEmpty() ? new WeakReference<>(null) : JANELAS.get(0);
         io.shutdown();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();

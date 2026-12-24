@@ -2,8 +2,10 @@
 import { zipSync, unzipSync, Zip, ZipDeflate, strToU8, strFromU8 } from '../vendor/fflate.js';
 import * as S from './store.js';
 import { safeName, dia, norm, tempo } from './util.js';
+import { rotaDe } from './links.js';
+import { equacoes, nomesDe } from './md.js';
 
-const ext = t => /jpe?g/.test(t) ? 'jpg' : /webp/.test(t) ? 'webp' : /svg/.test(t) ? 'svg' : /png/.test(t) ? 'png' : /mp4/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'webm' : /pdf/.test(t) ? 'pdf' : 'bin';
+const ext = t => /jpe?g/.test(t) ? 'jpg' : /webp/.test(t) ? 'webp' : /gif/.test(t) ? 'gif' : /html/.test(t) ? 'html' : /mpeg|mp3/.test(t) ? 'mp3' : /wav/.test(t) ? 'wav' : /svg/.test(t) ? 'svg' : /png/.test(t) ? 'png' : /mp4/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'webm' : /pdf/.test(t) ? 'pdf' : 'bin';
 const val = d => [d.v, d.u].filter(Boolean).join(' ');
 const cell = x => String(x ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
@@ -16,12 +18,16 @@ function ctx(up = '') {
   };
   return { arq, up, fig: f => por(f.b, 'figuras', S.autoresCurto(S.get(f.art) || {}) + ' ' + (S.get(f.art)?.y || '') + ' ' + f.n), som: n => por(n.voz.b, 'audios', n.t),
     // o arquivo suplementar guarda o nome e a extensão que ele já tinha
-    ex, sup: s => { const e = (s.arq || '').match(/\.(\w{1,5})$/); ex.set(s.b, e ? '.' + e[1].toLowerCase() : ''); if (arq.get(s.b)?.startsWith('figuras/')) return arq.get(s.b); return por(s.b, 'suplementar', S.autoresCurto(S.get(s.art) || {}) + ' ' + (S.get(s.art)?.y || '') + ' ' + s.n) + ex.get(s.b); }, img: (b, l) => por(b, 'figuras', l || 'imagem') };
+    ex, sup: s => { const e = (s.arq || '').match(/\.(\w{1,5})$/); ex.set(s.b, e ? '.' + e[1].toLowerCase() : ''); if (arq.get(s.b)?.startsWith('figuras/')) return arq.get(s.b); return por(s.b, 'suplementar', S.autoresCurto(S.get(s.art) || {}) + ' ' + (S.get(s.art)?.y || '') + ' ' + s.n) + ex.get(s.b); }, img: (b, l) => por(b, 'figuras', l || 'imagem'), aud: (b, l) => por(b, 'audios', l || 'audio'), html: (b, l) => por(b, 'html', l || 'pagina') };
 }
 // troca as marcas internas (fig:, dado:) por texto e caminho que qualquer programa entende
-const externo = (md, c) => String(md || '')
+// as equações citadas saem com o número já escrito, que qualquer programa entende
+const numerado = t => { const L = equacoes(t), N = nomesDe(L); if (!L.length) return t; let r = '', p = 0; for (const e of L) { r += t.slice(p, e.at) + (/\s$/.test(t.slice(0, e.at)) ? '' : ' ') + '\\tag{' + e.n + '} '; p = e.at; } r += t.slice(p); return r.replace(/\\label\{[^}\n]+\}/g, '').replace(/\\eqn(?![a-z])/g, '').replace(/\\eqref\{([^}\n]+)\}/g, (m, k) => '(' + (N[k] || '?') + ')').replace(/\\ref\{([^}\n]+)\}/g, (m, k) => N[k] || '?'); };
+const externo = (md, c) => numerado(String(md || ''))
   .replace(/!\[([^\]]*)\]\(fig:([\w-]+)\)/g, (m, l, id) => { const f = S.get(id); return f?.b ? `![${l || f.n}](${c.up}${c.fig(f)}.EXT:${f.b})\n*${f.n}${f.p ? ', ' + S.pgn(f) : ''}. ${cell(f.cap)}*` : `(${l || 'figura apagada'})`; })
   .replace(/!\[([^\]]*)\]\(img:([\w-]+)\)/g, (m, l, b) => `![${l}](${c.up}${c.img(b, l)}.EXT:${b})`)
+  .replace(/!\[([^\]]*)\]\((audio|html):([\w-]+)\)/g, (m, l, k, b) => `[${l || (k === 'audio' ? 'Áudio' : 'Página HTML')}](${c.up}${c[k === 'audio' ? 'aud' : 'html'](b, l)}.EXT:${b})`)
+  .replace(/(!?\[[^\]]*\]\()(paperleaf:\/\/[^)\s]+)\)/g, (m, a, u) => { const [k, i] = rotaDe(u).split('?')[0].split('/'), r = S.get(i); return r?.doi ? `${a}https://doi.org/${r.doi})` : m; })
   .replace(/\[([^\]]*)\]\(dado:([\w-]+)\)/g, (m, l, id) => { const d = S.get(id); return d && !d.z ? `${val(d) || l} (${S.cita(d)})` : l; });
 const figMd = (f, c) => `### ${f.n}${f.p ? ', ' + S.pgn(f) : ''}\n\n${f.b ? `![${cell(f.n)}](${c.up}${c.fig(f)}.EXT:${f.b})\n\n` : ''}${f.cap || ''}\n${f.tec && S.vivo(f.tec) ? '\nTécnica: ' + S.get(f.tec).t + '\n' : ''}${f.tags?.length ? '\nEtiquetas: ' + f.tags.join(', ') + '\n' : ''}${f.note ? '\n> ' + f.note.replace(/\n/g, '\n> ') + '\n' : ''}`;
 const somMd = (n, c) => n.voz ? `[Nota de voz, ${tempo(n.voz.dur)}](${c.up}${c.som(n)}.EXT:${n.voz.b})\n\n` : '';
@@ -49,16 +55,18 @@ function mdArt(id, c) {
   if (L.length) s += '## Ler depois\n\n' + L.map(l => `- ${l.t}${l.doi ? ` (https://doi.org/${l.doi})` : ''}`).join('\n') + '\n';
   return s;
 }
+const livroMd = (l = {}) => `*${[l.t, l.au && String(l.au).replace(/\s*;\s*/g, ', '), l.ed && (/ed/i.test(l.ed) ? l.ed : l.ed + 'ª ed.'), l.pub, l.y, l.isbn && 'ISBN ' + l.isbn, S.parteLivro(l)].filter(Boolean).join('. ')}*\n\n`;
+const mdDoTema = (id, c) => { const n = S.get(id); return `# ${n.t}\n\nTema: ${S.path(S.get(n.tema))}\n\n${n.livro ? livroMd(n.livro) : ''}${externo(n.md, c)}\n`; };
 function mdTema(id, c) {
   const t = S.get(id), A = S.artsDoTema(t), D = S.dados().filter(d => A.includes(d.art)).sort((a, b) => norm(a.g).localeCompare(norm(b.g)));
-  return `# ${S.path(t)}\n\n${pits('tema:' + id)}${externo(t.md, c)}\n\n${D.length ? '## Dados-chave lado a lado\n\n' + tabela(D, true) : ''}${A.length ? '## Artigos\n\n' + A.map(i => { const a = S.get(i); return `- ${S.autoresCurto(a)}${a.y ? ', ' + a.y : ''}. ${a.t}${a.doi ? `. https://doi.org/${a.doi}` : ''}`; }).join('\n') + '\n' : ''}`;
+  return `# ${S.path(t)}\n\n${pits('tema:' + id)}${externo(t.md, c)}\n\n${S.auxDe(id).length ? '## Notas auxiliares\n\n' + S.auxDe(id).map(n => `### ${n.t}\n\n${externo(n.md, c)}\n\n`).join('') : ''}${S.livDe(id).length ? '## Notas de livro\n\n' + S.livDe(id).map(n => `### ${n.t}\n\n${livroMd(n.livro)}${externo(n.md, c)}\n\n`).join('') : ''}${D.length ? '## Dados-chave lado a lado\n\n' + tabela(D, true) : ''}${A.length ? '## Artigos\n\n' + A.map(i => { const a = S.get(i); return `- ${S.autoresCurto(a)}${a.y ? ', ' + a.y : ''}. ${a.t}${a.doi ? `. https://doi.org/${a.doi}` : ''}`; }).join('\n') + '\n' : ''}`;
 }
 function mdTec(id, c) {
   const t = S.get(id), U = S.usosDe(id);
   return `# ${t.t}\n\n${pits('tec:' + id)}${externo(t.md, c)}\n\n${U.length ? '## Artigos que usam\n\n' + U.map(u => `- ${S.get(u.art).t}${u.c || u.p ? ' (' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') + ')' : ''}`).join('\n') + '\n' : ''}`;
 }
 const mdNota = (id, c) => { const n = S.get(id); return `# ${n.t}\n\n${n.arts.map(a => '*' + S.get(a).t + '*' + (S.get(a).doi ? ` DOI: [${S.get(a).doi}](https://doi.org/${S.get(a).doi})` : '')).join('\n')}\n\n${somMd(n, c)}${externo(n.md, c)}\n`; };
-const FAZ = { art: mdArt, tema: mdTema, tec: mdTec, nota: mdNota };
+const FAZ = { art: mdArt, tema: mdTema, tec: mdTec, nota: mdNota, aux: mdDoTema, liv: mdDoTema };
 const lf = s => s.replace(/\n{3,}/g, '\n\n').trim() + '\n';
 
 // põe a extensão certa e devolve os arquivos citados
@@ -80,7 +88,7 @@ export async function paginaZip(id) {
   const r = S.get(id), c = ctx(), { out, textos } = await anexos(c, { x: lf(FAZ[r.k](id, c)) }), n = nomePag(r);
   return zip(n + '.zip', { [n + '.md']: strToU8(textos.x), ...out });
 }
-const STORE = /\.(png|jpe?g|webp|m4a|ogg|webm|mp4|m4v|mov|mkv|avi|wmv|pdf)$/i;
+const STORE = /\.(gif|mp3|png|jpe?g|webp|m4a|ogg|webm|mp4|m4v|mov|mkv|avi|wmv|pdf)$/i;
 const zipMem = (name, files) => ({ name, blob: new Blob([zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [v, { level: STORE.test(k) ? 0 : 6 }]])))], { type: 'application/zip' }) });
 
 // com vídeos e PDFs suplementares, o .zip é montado aos pedaços para não encher a memória
@@ -131,7 +139,7 @@ export async function copiaZip(temaId) {
   // o que o app precisa para voltar igual
   const ids = new Set([...A, ...TM.map(x => x.id), ...TC.map(x => x.id)]);
   if (t) for (let p = t.pai && S.get(t.pai); p; p = p.pai && S.get(p.pai)) ids.add(p.id);
-  const meu = r => !t || ids.has(r.id) || (r.art && sA.has(r.art)) || (r.k === 'nota' && r.arts.some(a => sA.has(a))) || (r.k === 'post' && ids.has(r.em.split(':')[1])) || (r.k === 'later' && sA.has(r.art));
+  const meu = r => !t || ids.has(r.id) || (r.tema && ids.has(r.tema)) || (r.art && sA.has(r.art)) || (r.k === 'nota' && r.arts.some(a => sA.has(a))) || (r.k === 'post' && ids.has(r.em.split(':')[1])) || (r.k === 'later' && sA.has(r.art));
   const recs = [...S.R.values()].filter(r => !r.z && r.k !== 'dev' && meu(r)), rid = new Set(recs.map(r => r.id)), hist = [...S.H.values()].filter(h => rid.has(h.rec));
   files['paperleaf-dados/dados.json'] = strToU8(JSON.stringify({ app: 'Paperleaf', v: 1, em: new Date().toISOString(), tema: t ? S.path(t) : undefined, recs, hist }));
   const bl = new Set(); for (const r of [...recs, ...hist.map(h => h.v)]) for (const b of S.blobsDe(r)) bl.add(b);

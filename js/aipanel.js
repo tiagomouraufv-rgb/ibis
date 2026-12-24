@@ -4,6 +4,7 @@
 //   • Adobe Acrobat (só PDF) e NotebookLM / Gemini: o app monta um arquivo só com o trecho escolhido (PDF inteiro,
 //     capítulo, seção ou páginas), com ou sem as suas anotações, e entrega ao app (Android) ou ao site (computador).
 //     A resposta volta quando você a compartilha para o Leitor de Pesquisa (vira nota no Digest).
+import { formNota } from './ligapl.js';
 import { h, clear, toast, copyText, downloadBlob, safeName } from './util.js';
 import * as S from './store.js';
 import { openExternal, isAndroidApp } from './platform.js';
@@ -219,7 +220,8 @@ export async function saveAnswer(docId, text, info = {}) {
 }
 
 // ---------- painel ----------
-const DESTS = [['int', 'IA interna (sua chave)'], ['adobe', 'Adobe Acrobat (IA do Acrobat)'], ['nlm', 'NotebookLM / Gemini']];
+const DESTS = [['int', 'IA interna (sua chave)'], ['adobe', 'Adobe Acrobat (IA do Acrobat)'], ['nlm', 'NotebookLM / Gemini'], ['pl', 'Paperleaf (nota de livro)']];
+const SO_PDF = ['adobe', 'pl'];
 const QUICK = [
   'Qual é o objetivo e a principal conclusão?',
   'Quais são o método e os parâmetros experimentais (λ, potência, NA, amostras)?',
@@ -229,7 +231,7 @@ const QUICK = [
 ];
 
 /**
- * ctx: { kind: 'pdf'|'text', doc(), viewer() (pdf), selection() → texto selecionado ou '', goTo(pageNum) }
+ * ctx: { kind: 'pdf'|'text', doc(), viewer() (pdf), selection() → texto selecionado ou '', goTo(pageNum), so: destino fixo }
  */
 export async function buildAiPanel(host, ctx) {
   clear(host);
@@ -239,8 +241,9 @@ export async function buildAiPanel(host, ctx) {
   const key = 'leitor-ai-' + doc.id;
   let st = { dest: 'int', scope: 'chap', chap: -1, sec: -1, pages: '', annIn: false, annFile: true, yt: {} };
   try { Object.assign(st, JSON.parse(localStorage.getItem(key) || '{}')); } catch (e) {}
-  const save = () => { try { localStorage.setItem(key, JSON.stringify(st)); } catch (e) {} };
-  if (!isPdf && st.dest === 'adobe') st.dest = 'nlm';
+  const save = () => { if (ctx.so) return; try { localStorage.setItem(key, JSON.stringify(st)); } catch (e) {} };
+  if (!isPdf && SO_PDF.includes(st.dest)) st.dest = 'nlm';
+  if (ctx.so) { st.dest = ctx.so; if (st.scope === 'sel') st.scope = 'chap'; clear(host); }
 
   // estrutura
   let tree = null, hd = null, tsec = null;
@@ -252,10 +255,10 @@ export async function buildAiPanel(host, ctx) {
   const curPage = () => { const v = ctx.viewer && ctx.viewer(); const k = v && v.currentKey ? v.currentKey() : 'p1'; return k && k[0] === 'p' ? parseInt(k.slice(1)) || 1 : 1; };
   if (isPdf && st.chap < 0 && tree.chapters.length) { const p = curPage(); st.chap = Math.max(0, tree.chapters.findIndex(c => p >= c.page && p <= c.end)); }
 
-  const destSel = h('select.tpsel2', { 'aria-label': 'Para onde' }, DESTS.filter(d => isPdf || d[0] !== 'adobe').map(([v, l]) => h('option', { value: v }, l)));
+  const destSel = h('select.tpsel2', { 'aria-label': 'Para onde' }, DESTS.filter(d => isPdf || !SO_PDF.includes(d[0])).map(([v, l]) => h('option', { value: v }, l)));
   destSel.value = st.dest;
   const scopeBox = h('div.aiscope'), annBox = h('div.aiann'), ytBox = h('div.aiyt'), info = h('div.cnote'), actBox = h('div.aiact');
-  host.append(destSel, h('div.csec', 'O que mandar'), scopeBox, annBox, ytBox, info, actBox);
+  host.append(...(ctx.so ? [] : [destSel]), h('div.csec', 'O que mandar'), scopeBox, annBox, ytBox, info, actBox);
 
   // ---- escopo ----
   const radio = (val, label, extra) => {
@@ -301,11 +304,11 @@ export async function buildAiPanel(host, ctx) {
         ch.length ? radio('chap', 'Capítulo', chapSel) : null,
         ch.length && (c && c.kids.length) ? radio('sec', 'Seção do capítulo', secSel) : null,
         radio('pages', 'Páginas', pin),
-        dest === 'int' ? radio('sel', 'Só o trecho selecionado') : null,
+        dest === 'int' || (dest === 'pl' && !ctx.so) ? radio('sel', 'Só o trecho selecionado') : null,
         !ch.length ? h('div.cnote', 'Este PDF não tem sumário: use “Páginas”.') : null].filter(Boolean));
       // anotações
       const chk = (k, label) => { const c2 = h('input', { type: 'checkbox' }); c2.checked = !!st[k]; c2.addEventListener('change', () => { st[k] = c2.checked; save(); updInfo(); }); return h('label.check.aiopt', c2, h('span', label)); };
-      annBox.append(h('div.csec', 'Minhas anotações'),
+      if (dest !== 'pl') annBox.append(h('div.csec', 'Minhas anotações'),
         dest === 'int' ? chk('annFile', 'Incluir os meus destaques, notas e Digest do trecho na pergunta')
           : h('div', chk('annIn', 'Dentro do PDF (destaques, notas e desenhos, como o Acrobat mostra)'),
             chk('annFile', dest === 'adobe' ? 'Em texto, em páginas no fim do PDF (o Acrobat recebe um arquivo só)' : 'Em arquivo de texto à parte (o que a IA lê melhor)')));
@@ -348,10 +351,18 @@ export async function buildAiPanel(host, ctx) {
     } else info.textContent = sc.desc + ' · ' + (sc.md || '').length + ' caracteres';
   };
 
+  // ---- nota de livro ----
+  let livro = null, formPl = null;
+  const formLivro = () => formPl || (formPl = formNota({ doc, hd, anotacoes: p => notesText(doc, p), trecho: () => {
+    const s = scope(), c = ['chap', 'sec'].includes(st.scope) && tree.chapters[st.chap];
+    return { pages: s.pages, sel: s.sel, cap: c ? c.title : '', sec: c && st.scope === 'sec' && c.kids[st.sec] ? c.kids[st.sec].title : '', rot: p => tree.labels ? tree.labels[p - 1] : p };
+  } }));
+
   // ---- ações ----
   const buildActions = () => {
-    clear(actBox);
+    clear(actBox); livro = null;
     if (st.dest === 'int') return buildInternal();
+    if (st.dest === 'pl') { livro = formLivro(); actBox.append(livro.el); livro.trocou(); return; }
     const label = st.dest === 'adobe' ? 'Enviar ao Acrobat' : 'Enviar ao NotebookLM / Gemini';
     const go = h('button.pbtn', { type: 'button', onclick: async () => {
       const sc = scope();

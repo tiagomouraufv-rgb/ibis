@@ -35,7 +35,7 @@ export function fechar(forcar) {
   estado.sujo = false; dlg.close(); return true;
 }
 dlg.addEventListener('cancel', e => { if (e.target === dlg) { e.preventDefault(); fechar(); } });
-dlg.addEventListener('close', e => { if (e.target !== dlg) return; const f = aoFechar; aoFechar = null; dlg.innerHTML = ''; dlg.oninput = dlg.onclick = null; dlg.className = ''; f?.(); db.setKv('rascunho', null); nav.fechou(); });
+dlg.addEventListener('close', e => { if (e.target !== dlg) return; const f = aoFechar; aoFechar = null; dlg.innerHTML = ''; dlg.oninput = dlg.onclick = null; dlg.className = ''; f?.(); nav.rascunho(null); nav.fechou(); });
 export const fim = msg => { fechar(true); nav.render(); if (msg) say(msg); };
 const BF = '<button type="button" data-a="fechar">Cancelar</button>';
 // uma gravação que falha não pode parecer que deu certo: a janela fica aberta com o texto
@@ -212,29 +212,34 @@ export function postit(id) {
 }
 
 // ---------- nota de áudio ----------
-export function gravar(art) {
-  let mr = null, st = null, pedacos = [], t0 = 0, dur = 0, iv = 0, blob = null;
-  const solta = () => { clearInterval(iv); st?.getTracks().forEach(t => t.stop()); st = null; };
-  abrir(`<h2>Nota de áudio</h2><form id="gf"><div class="rec"><button type="button" class="pri" id="gb">Gravar</button><output id="gt">0:00</output></div><audio id="ga" controls hidden></audio><p class="s" id="gm"></p><label>Título<input id="gi" autocomplete="off" placeholder="Nota de áudio"></label><label style="margin-top:10px">Texto, se quiser. É por ele que a busca acha o áudio${area('gx', '', 90)}</label>${fx('gx')}<div id="gv" class="pv pre" style="margin-top:10px"></div><label style="margin-top:12px">Número do gráfico, se for sobre um<input id="gn" autocomplete="off" style="display:block;max-width:120px"></label><div class="bar end">${BF}<button class="pri" id="gs" disabled>Salvar</button></div></form>`, { fechar: () => { if (mr?.state === 'recording') { mr.onstop = null; mr.stop(); } solta(); } });
-  previa('gx', 'gv');
-  $('#gb').onclick = async () => {
-    const b = $('#gb');
+// O gravador: botões e tempo dentro da caixa "el". Devolve como parar tudo e como pegar o que foi gravado.
+export function gravador(el, mudou) {
+  let mr = null, st = null, pedacos = [], t0 = 0, dur = 0, iv = 0, blob = null; const q = x => el.querySelector(x);
+  el.innerHTML = '<div class="rec"><button type="button" class="pri" data-g="b">Gravar</button><output>0:00</output></div><audio controls hidden></audio><p class="s"></p>';
+  const b = q('button'), solta = () => { clearInterval(iv); st?.getTracks().forEach(t => t.stop()); st = null; };
+  b.onclick = async () => {
     if (mr?.state === 'recording') { b.disabled = true; mr.stop(); return; }
     try {
       b.disabled = true;
       if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error('este navegador não grava áudio aqui');
       st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      if (!$('#gb')) { solta(); return; }
+      if (!b.isConnected) { solta(); return; }
       const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => MediaRecorder.isTypeSupported(m)) || '';
       mr = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); pedacos = [];
       mr.ondataavailable = e => { if (e.data.size) pedacos.push(e.data); };
-      mr.onstop = () => { dur = Math.max(0.5, (Date.now() - t0) / 1000); solta(); blob = new Blob(pedacos, { type: mr.mimeType || 'audio/webm' }); const a = $('#ga'); if (!a) return; a.src = URL.createObjectURL(blob); a.hidden = false; $('#gt').textContent = tempo(dur); b.textContent = 'Gravar de novo'; b.disabled = false; $('#gs').disabled = false; };
-      mr.start(1000); t0 = Date.now(); estado.sujo = true; $('#ga').hidden = true; $('#gs').disabled = true; $('#gm').textContent = 'Gravando. Toque em Parar quando terminar.'; b.textContent = 'Parar'; b.disabled = false;
-      iv = setInterval(() => { const o = $('#gt'); if (o) o.textContent = tempo((Date.now() - t0) / 1000); }, 250);
-    } catch (e) { solta(); if ($('#gm')) { $('#gm').textContent = 'Não consegui usar o microfone: ' + (e.name === 'NotAllowedError' ? 'a permissão foi negada. Libere o microfone para o Paperleaf nas configurações do ' + (isAndroidApp ? 'Android' : 'navegador') + '.' : e.message); b.disabled = false; } }
+      mr.onstop = () => { dur = Math.max(0.5, (Date.now() - t0) / 1000); solta(); blob = new Blob(pedacos, { type: mr.mimeType || 'audio/webm' }); if (!b.isConnected) return; const a = q('audio'); a.src = URL.createObjectURL(blob); a.hidden = false; q('output').textContent = tempo(dur); q('p').textContent = ''; b.textContent = 'Gravar de novo'; b.disabled = false; mudou(true); };
+      mr.start(1000); t0 = Date.now(); blob = null; q('audio').hidden = true; q('p').textContent = 'Gravando. Toque em Parar quando terminar.'; b.textContent = 'Parar'; b.disabled = false; mudou(false);
+      iv = setInterval(() => { q('output').textContent = tempo((Date.now() - t0) / 1000); }, 250);
+    } catch (e) { solta(); if (b.isConnected) { q('p').textContent = 'Não consegui usar o microfone: ' + (e.name === 'NotAllowedError' ? 'a permissão foi negada. Libere o microfone para o Paperleaf nas configurações do ' + (isAndroidApp ? 'Android' : 'navegador') + '.' : e.message); b.disabled = false; } }
   };
+  return { fechar: () => { if (mr?.state === 'recording') { mr.onstop = null; mr.stop(); } solta(); }, pega: () => blob && { blob, dur } };
+}
+export function gravar(art) {
+  let G = null;
+  abrir(`<h2>Nota de áudio</h2><form id="gf"><div id="gb"></div><label>Título<input id="gi" autocomplete="off" placeholder="Nota de áudio"></label><label style="margin-top:10px">Texto, se quiser. É por ele que a busca acha o áudio${area('gx', '', 90)}</label>${fx('gx')}<div id="gv" class="pv pre" style="margin-top:10px"></div><label style="margin-top:12px">Número do gráfico, se for sobre um<input id="gn" autocomplete="off" style="display:block;max-width:120px"></label><div class="bar end">${BF}<button class="pri" id="gs" disabled>Salvar</button></div></form>`, { fechar: () => G?.fechar() });
+  previa('gx', 'gv'); G = gravador($('#gb'), ok => { estado.sujo = true; $('#gs').disabled = !ok; });
   $('#gf').onsubmit = tentar(async () => {
-    if (!blob) return; const b = await S.putBlob(blob);
+    const x = G.pega(); if (!x) return; const { blob, dur } = x, b = await S.putBlob(blob);
     const n = await S.save({ id: uid('n'), k: 'nota', criada: Date.now(), arts: [art], t: $('#gi').value.trim() || 'Nota de áudio', md: $('#gx').value.trim(), voz: { b, dur, type: blob.type }, fig: S.nkey($('#gn').value).toUpperCase() || undefined });
     await S.puxar(n); const g = S.figDaNota(n); if (g) V.ft = 'meus'; fim(g ? `Áudio ligado a ${g.n}.` : 'Áudio nas notas do artigo.'); document.getElementById(g ? 'fig-' + g.id : 'notas')?.scrollIntoView();
   });
@@ -268,6 +273,8 @@ export function carta(id) {
     await S.patch(id, { carta: t || im.length ? { md: t, im, tx } : undefined }); fim(t || im.length ? 'Cover letter salva.' : 'Artigo sem cover letter.'); document.getElementById('carta')?.scrollIntoView({ block: 'center' });
   });
 }
+// a nota de revisão (ou a explicação da técnica) ocupando a tela, só para ler
+export const lerInteira = id => { const r = S.get(id); abrir(`<div class="fcab"><button type="button" data-a="fechar">Fechar</button><span class="fnome">${r.k === 'tema' ? 'Nota de revisão' : 'O que é'}</span><button type="button" class="pri" data-a="${r.k === 'tema' ? 'rascunho' : 'edTec'}" data-v="${id}">Editar</button></div><div class="fpag" style="cursor:auto"><div class="fcol"><h1 class="ftit">${esc(r.t)}</h1><div class="draft">${md(r.md)}</div></div></div>`, {}, 'folha lendo'); };
 export const lerCarta = id => abrir(`<div class="peek"><h2>Cover letter</h2><div class="draft">${md(S.get(id).carta.md)}</div><div class="bar end"><button data-a="fechar">Fechar</button><button class="pri" data-a="carta" data-v="${id}">Editar</button></div></div>`);
 
 // ---------- gráficos ----------
@@ -335,7 +342,7 @@ export function arrastar(st, get, set, fimArrasto, W, H, M) {
 }
 
 // ---------- histórico ----------
-const corpo = r => r.k === 'nota' || r.k === 'tema' || r.k === 'tec' ? `<p><b>${esc(r.t)}</b></p>` + (md(r.md, true) || '<p class="s">Sem texto.</p>')
+const corpo = r => ['nota', 'tema', 'tec', 'aux', 'liv'].includes(r.k) ? `<p><b>${esc(r.t)}</b></p>` + (md(r.md, true) || '<p class="s">Sem texto.</p>')
   : r.k === 'art' ? `<p><b>${rt(r.t)}</b></p><p class="s">${esc(S.autores(r))}</p>${r.brief ? `<p>Nota breve: ${rt(r.brief)}</p>` : ''}${r.abs ? `<p>${rt(r.abs)}</p>` : ''}<p class="s">Temas: ${esc((r.temas || []).map(S.get).filter(t => t && !t.z).map(S.path).join('; ') || 'nenhum')}</p>`
   : r.k === 'dado' ? `<p><b>${esc(r.g)}</b>: ${val(r)}</p><p>${esc(r.c)}</p>` : r.k === 'fig' ? desenho(r).replace('<img', '<img style="max-height:200px"') + `<p><b>${esc(r.n)}</b>. ${rt(r.cap)}</p>` : `<p>${rt(r.x)}</p>${r.note ? `<p>${rt(r.note)}</p>` : ''}`;
 export function historico(id) {

@@ -1,8 +1,9 @@
 // A página em branco das notas: um texto Markdown só, sem blocos, formatado enquanto se escreve.
 // O que é guardado continua sendo Markdown puro. As marcas (#, **, $…) somem quando o cursor sai delas.
 import { EditorState, StateField, StateEffect, EditorView, Decoration, WidgetType, keymap, placeholder, history, historyKeymap, defaultKeymap, undo, redo, indentMore, indentLess, ensureSyntaxTree, syntaxTree, markdown, markdownLanguage, insertNewlineContinueMarkup, deleteMarkupBackward } from '../vendor/codemirror.js';
-import { RE, YT, tex, youtubeId } from './md.js';
-import { md } from './pages.js';
+import { RE, YT, tex, youtubeId, equacoes, nomesDe, citar, slug } from './md.js';
+import { md as mdPag } from './pages.js';
+import { caixa } from './caixas.js';
 
 
 // a fórmula é uma peça só para o analisador: um * ou _ dentro dela não vira negrito nem itálico
@@ -12,6 +13,14 @@ const Formula = { defineNodes: [{ name: 'Formula' }], parseInline: [{ name: 'For
   return m ? cx.addElement(cx.elt('Formula', pos, pos + m[0].length)) : -1;
 } }] };
 
+// cada tecla refaz a página: o que não mudou sai daqui
+const feitos = new Map(), md = (src, p, mais) => {
+  const k = (mais ? mais.n0 + JSON.stringify(mais.nomes) : '') + '\u0001' + src; let r = feitos.get(k);
+  if (r === undefined) { if (feitos.size > 800) feitos.clear(); feitos.set(k, r = mdPag(src, p, mais)); }
+  return r;
+};
+const TEX = new Map(), texG = (t, s, n) => { const k = +!!s + '|' + n + '|' + t; let r = TEX.get(k); if (r === undefined) { if (TEX.size > 1500) TEX.clear(); TEX.set(k, r = tex(t, s, n)); } return r; };
+
 // ---------- peças desenhadas no meio do texto ----------
 class Peca extends WidgetType {
   constructor(html, cls, bloco, viva) { super(); this.html = html; this.cls = cls; this.bloco = bloco; this.viva = viva; }
@@ -19,7 +28,7 @@ class Peca extends WidgetType {
   toDOM() { const e = document.createElement(this.bloco ? 'div' : 'span'); e.className = this.cls; e.innerHTML = this.html; return e; }
   ignoreEvent() { return !!this.viva; }          // as peças vivas têm botões; nas outras, o clique leva o cursor até a marca
 }
-const some = Decoration.replace({}), cor = c => Decoration.mark({ class: c }), lin = c => Decoration.line({ class: c });
+const some = Decoration.replace({}), cor = (c, attributes) => Decoration.mark({ class: c, attributes }), lin = (c, attributes) => Decoration.line({ class: c, attributes });
 const barra = L => `<span class="pbar">${L.map(([a, t]) => `<button type="button" data-p="${a}">${t}</button>`).join('')}</span>`;
 const MARCA = { StrongEmphasis: 'fb', Emphasis: 'fi', Strikethrough: 'fs', InlineCode: 'fc', Link: 'fl' };
 const PEDACO = { EmphasisMark: 1, StrikethroughMark: 1, CodeMark: 1, LinkMark: 1, URL: 1, LinkTitle: 1 };
@@ -36,27 +45,52 @@ function montar(state, foco) {
     const d = Decoration.replace({ widget: new Peca(html + (bots ? barra(bots) : ''), cls + (s ? ' bl' : ''), !!s, !!bots), block: !!s });
     por(d, x, y); atomos.push(d.range(x, y)); pecas.push({ tipo, a: x, b: y, de: a, ate: b }); fora.push([x, y]);
   };
+  const linhas = (a, b, f) => { for (let p = a, i = 0; p <= b; i++) { const l = doc.lineAt(p); f(l, i); p = l.to + 1; } };
+  const entrou = (a, b) => foco && sel.some(r => r.from > a && r.to < b);
+  const eqs = equacoes(t), nomes = nomesDe(eqs), mais = p => ({ n0: eqs.filter(e => e.a < p).length, nomes });
   const T = ensureSyntaxTree(state, doc.length, 120) || syntaxTree(state), F = [];
 
-  for (const m of t.matchAll(RE)) { const a = m.index, b = a + m[0].length; if (m[1] !== undefined) fora.push([a, b]); else F.push({ a, b, x: m[2] ?? m[3] ?? m[4] ?? m[5], sep: m[2] !== undefined || m[3] !== undefined }); }
+  for (const m of t.matchAll(RE)) { const a = m.index, b = a + m[0].length; if (m[1] !== undefined) fora.push([a, b]); else F.push({ a, b, x: m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6], sep: (m[2] ?? m[3] ?? m[6]) !== undefined }); }
   T.iterate({ enter(n) {
-    if (n.name === 'FencedCode') { if (!dentro(n.from, n.to)) fora.push([n.from, n.to]); return false; }
+    if (n.name === 'Blockquote') {
+      const m = /^>\s*\[!([^\]\s]+)\][+-]?/.exec(t.slice(n.from, n.to)); if (!m) return false;
+      const a = doc.lineAt(n.from).from, b = doc.lineAt(n.to).to, src = t.slice(a, b);
+      if (!toca(a, b)) { for (let i = fora.length; i--;) if (fora[i][0] >= a && fora[i][1] <= b) fora.splice(i, 1); peca('caixa', a, b, md(src, true, mais(a)), 'pv pcx'); }
+      else { const c = (caixa(m[1]) || { color: '#086DDD' }).color; linhas(a, b, (l, i) => por(lin('fco' + (i ? '' : ' um'), { style: '--co:' + c }), l.from, l.from)); }
+      return false;
+    }
+    if (n.name === 'FencedCode') {
+      const src = t.slice(n.from, n.to), i = fora.findIndex(o => o[0] === n.from && o[1] === n.to);
+      if (/^```html\b/i.test(src) && /\n[ \t]*```[ \t]*$/.test(src) && !entrou(n.from, n.to)) { if (i >= 0) fora.splice(i, 1); peca('sim', n.from, n.to, soMiolo(md(src, true)), 'pfig', [['fonte', 'Editar o código'], ['tirar', 'Tirar']]); }
+      else if (!dentro(n.from, n.to)) fora.push([n.from, n.to]);
+      return false;
+    }
     if (n.name !== 'Table') return;
     const a = doc.lineAt(n.from).from, b = doc.lineAt(n.to).to;
-    if (!cruza(a, b)) { if (toca(a, b)) fora.push([a, b]); else peca('tabela', a, b, md(t.slice(a, b), true), 'pv ptab', [['editar', 'Editar tabela'], ['tirar', 'Tirar']]); }
+    if (!cruza(a, b)) { if (toca(a, b)) fora.push([a, b]); else peca('tabela', a, b, md(t.slice(a, b), true, mais(a)), 'pv ptab', [['editar', 'Editar tabela'], ['tirar', 'Tirar']]); }
     return false;
   } });
   for (const m of t.matchAll(/!\[[^\]\n]*\]\((?:fig|img):[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) peca('fig', a, b, soMiolo(md(m[0], true)), 'pfig', [['tirar', 'Tirar']]); }
+  for (const m of t.matchAll(/!\[[^\]\n]*\]\((audio|html):[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) peca(m[1] === 'audio' ? 'aud' : 'sim', a, b, soMiolo(md(m[0], true)), 'pfig', [['tirar', 'Tirar']]); }
   for (const m of t.matchAll(/\[[^\]\n]*\]\(dado:[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) { const d = Decoration.replace({ widget: new Peca(soMiolo(md(m[0], true)), 'pdado') }); por(d, a, b); atomos.push(d.range(a, b)); fora.push([a, b]); } }
   for (const m of t.matchAll(YT)) { const a = m.index, b = a + m[0].length; if (youtubeId(m[1]) && !cruza(a, b) && !toca(a, b)) peca('yt', a, b, soMiolo(md(m[0], true)), 'pyt', [['tirar', 'Tirar']]); }
   for (const f of F) {
     if (cruza(f.a, f.b)) continue; fora.push([f.a, f.b]);
-    const s = f.sep && sozinha(f.a, f.b), html = f.x.trim() ? tex(f.x, f.sep) : '';
+    const s = f.sep && sozinha(f.a, f.b), html = /[^\s]/.test(f.x.replace(/\\eqn(?![a-z])|\\label\{[^}]*\}/g, '')) ? texG(citar(f.x, nomes), f.sep, eqs.find(e => e.a === f.a)?.n || 0) : '';
     if (!html || toca(f.a, f.b)) {
       por(cor('fm'), f.a, f.b);
       if (html) por(Decoration.widget({ widget: new Peca(html, 'fprev' + (s ? ' bl' : ''), !!s), side: 1, block: !!s }), s ? s[1] : f.b, s ? s[1] : f.b);
     } else if (s) por(Decoration.replace({ widget: new Peca(html, 'feq', true), block: true }), s[0], s[1]);
     else por(Decoration.replace({ widget: new Peca(html, 'ftex') }), f.a, f.b);
+  }
+  for (const m of t.matchAll(/\\(?:eq)?ref\{[^}\n]+\}/g)) {
+    const a = m.index, b = a + m[0].length; if (cruza(a, b)) continue; fora.push([a, b]);
+    if (toca(a, b)) por(cor('fm'), a, b); else { const d = Decoration.replace({ widget: new Peca(citar(m[0], nomes), 'frf') }); por(d, a, b); }
+  }
+  for (const m of t.matchAll(/\[\[#([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g)) {
+    const a = m.index, b = a + m[0].length; if (cruza(a, b)) continue; fora.push([a, b]);
+    if (toca(a, b)) { por(cor('fl'), a, b); continue; }
+    const i = m[2] ? b - 2 - m[2].length : a + 3; por(some, a, i); por(cor('fl', { 'data-href': '#' + slug(m[1]) }), i, b - 2); por(some, b - 2, b);
   }
   for (const [re, c, k] of [[/<u>([^\n]*?)<\/u>/g, 'fu', [3, 4]], [/==(?=\S)([^\n]*?\S)==/g, 'fh', [2, 2]]]) for (const m of t.matchAll(re)) {
     const a = m.index, b = a + m[0].length; if (dentro(a, b) || cruza(a, a + k[0]) || cruza(b - k[1], b) || !m[1]) continue;
@@ -70,6 +104,7 @@ function montar(state, foco) {
     if (h) { const l = doc.lineAt(a); por(lin('fh' + h[1]), l.from, l.from); return; }
     if (name === 'HeaderMark') { const at = pai.name.startsWith('ATX'), e = at && a === pai.from && t[b] === ' ' ? b + 1 : b; por(tocaLinha(a) || !at ? cor('fmk') : some, a, e); return; }
     if (name === 'Link' && !n.node.getChild('URL')) return;          // [1] é só um número entre colchetes
+    if (name === 'Link' && b > a) { const u = n.node.getChild('URL'); por(cor('fl', toca(a, b) ? undefined : { 'data-href': t.slice(u.from, u.to) }), a, b); return; }
     if (MARCA[name] && b > a) { por(cor(MARCA[name]), a, b); return; }
     if (PEDACO[name] && b > a) { if (MARCA[pai?.name] && (pai.name !== 'Link' || pai.getChild('URL'))) por(toca(pai.from, pai.to) ? cor('fmk') : some, a, b); return; }
     if (name === 'Image') { if (!toca(a, b)) por(Decoration.replace({ widget: new Peca(soMiolo(md(t.slice(a, b), true)), 'pimg') }), a, b); return false; }
@@ -101,9 +136,10 @@ const campo = StateField.define({
 const fimDaLista = w => { const r = w.state.selection.main, l = w.state.doc.lineAt(r.head); if (!r.empty || r.head !== l.to || !/^(?:[-*+]|\d+[.)]) (?:\[[ xX]\] ?)?$/.test(l.text) || l.number === 1 || !w.state.doc.line(l.number - 1).text.trim()) return false; w.dispatch({ changes: { from: l.from, to: l.to, insert: '\n' }, selection: { anchor: l.from + 1 }, userEvent: 'input', scrollIntoView: true }); return true; };
 
 // ---------- a folha ----------
-export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota', muda, dado, editarTabela, imagens, salvar }) {
+export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota', muda, dado, editarTabela, imagens, salvar, link }) {
+  feitos.clear();
   let fimCmd = -1;                                  // logo depois de \alpha posto pelo painel, uma letra precisa de espaço
-  const formulaEm = (s, a, b) => { for (const m of s.doc.toString().matchAll(RE)) if (m[1] === undefined) { const x = m.index, y = x + m[0].length, k = m[2] !== undefined || m[3] !== undefined || m[5] !== undefined ? 2 : 1; if (a >= x + k && b <= y - k) return { x, y }; } return null; };
+  const formulaEm = (s, a, b) => { for (const m of s.doc.toString().matchAll(RE)) if (m[1] === undefined) { const x = m.index, y = x + m[0].length, k = m[6] ? 14 : m[4] === undefined ? 2 : 1; if (a >= x + k && b <= y - k) return { x, y }; } return null; };
   const sairDaFormula = w => { const r = w.state.selection.main, f = formulaEm(w.state, r.from, r.to); if (!f) return false; w.dispatch({ selection: { anchor: f.y }, scrollIntoView: true }); return true; };
   const v = new EditorView({ parent: pai, state: EditorState.create({ doc: texto, extensions: [
     history(), campo, EditorView.lineWrapping, placeholder(dica),
@@ -129,13 +165,15 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
     }),
   ] }) });
   // botões que ficam dentro das peças (sem tirar o cursor do texto)
-  v.contentDOM.addEventListener('mousedown', e => { if (e.target.closest?.('[data-p]')) e.preventDefault(); });
+  v.contentDOM.addEventListener('mousedown', e => { if (e.target.closest?.('[data-p]') || (!e.button && e.target.closest?.('[data-href]'))) { e.preventDefault(); if (e.target.closest('[data-href]')) e.stopPropagation(); } }, true);
   v.contentDOM.addEventListener('click', e => {
+    const h = e.target.closest?.('[data-href]'); if (h) { if (main().empty) { e.preventDefault(); link?.(h.dataset.href); } return; }
     const b = e.target.closest?.('[data-p]'); if (!b) return; e.preventDefault();
     const w = b.closest('.pfig,.ptab,.pyt,.fcx'), at = v.posAtDOM(w);
     if (b.dataset.p === 'marcar') { v.dispatch({ changes: { from: at + 1, to: at + 2, insert: /x/i.test(v.state.sliceDoc(at + 1, at + 2)) ? ' ' : 'x' }, userEvent: 'input' }); return; }
     const p = v.state.field(campo).pecas.find(p => p.a <= at && at <= p.b); if (!p) return;
     if (b.dataset.p === 'editar') { editarTabela(v.state.sliceDoc(p.a, p.b), t => { v.dispatch({ changes: { from: p.a, to: p.b, insert: t }, selection: { anchor: Math.min(p.a + t.length + 1, v.state.doc.length - (p.b - p.a) + t.length) }, userEvent: 'input' }); }); return; }
+    if (b.dataset.p === 'fonte') { v.dispatch({ selection: { anchor: p.a + v.state.sliceDoc(p.a, p.b).indexOf('\n') + 1 }, effects: mudaFoco.of(true) }); v.focus(); return; }
     const fimL = Math.min(v.state.doc.length, p.b + (p.a === p.de && v.state.sliceDoc(p.b, p.b + 1) === '\n' && v.state.doc.lineAt(p.a).from === p.a ? 1 : 0));
     v.dispatch({ changes: { from: p.a, to: fimL }, userEvent: 'delete' });
   });
@@ -162,10 +200,10 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
     const N = L.map(l => !l.trim() && L.length > 1 ? l : l.replace(PRE, (m, e) => e + (tira ? '' : num ? ++k + '. ' : p))), n = N.join('\n');
     troca(A.from, B.to, n, L.length > 1 ? A.from : A.from + Math.max(0, N[0].length - (A.to - s.head)), L.length > 1 ? A.from + n.length : undefined);
   }
-  function inserir(x, bloco) {
+  function inserir(x, bloco, k) {
     const { from, to } = main(); if (!bloco) { troca(from, to, x, from + x.length); return; }
     const a = doc(0, from), b = doc(to, v.state.doc.length), pre = !a.trim() || a.endsWith('\n\n') ? '' : a.endsWith('\n') ? '\n' : '\n\n', pos = b.startsWith('\n\n') ? '' : b.startsWith('\n') ? '\n' : '\n\n';
-    troca(from, to, pre + x + pos, from + pre.length + x.length + 2);
+    troca(from, to, pre + x + pos, from + pre.length + (k ?? x.length + 2));
   }
   function simbolo(c) {
     const { from, to } = main(), q = doc(from, to), vazia = doc(from - 1 < 0 ? 0 : from - 1, from) === '$' && doc(to, to + 1) === '$', f = vazia || formulaEm(v.state, from, to);
@@ -181,8 +219,14 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
     const a = doc(0, from), pre = !a.trim() || a.endsWith('\n\n') ? '' : a.endsWith('\n') ? '\n' : '\n\n', b = doc(to, v.state.doc.length), i = from + pre.length + 3;
     troca(from, to, pre + '$$\n' + q + '\n$$' + (b.startsWith('\n\n') ? '' : b.startsWith('\n') ? '\n' : '\n\n'), i, i + q.length);
   }
+  // figura ou trecho solto na página: o cursor vai para o fim do parágrafo (ou da citação) embaixo do ponteiro
+  const ponto = (x, y) => { const p = v.posAtCoords({ x, y }, false), q = v.state.field(campo).pecas.find(k => k.a <= p && p <= k.b), D = v.state.doc; let l = D.lineAt(q ? q.b : p); while (l.text.trim() && l.number < D.lines && D.line(l.number + 1).text.trim()) l = D.line(l.number + 1); v.dispatch({ selection: { anchor: l.to } }); };
+  // põe um \\label ou outro trecho num lugar do texto sem levar o cursor
+  const inserirEm = (p, x) => v.dispatch({ changes: { from: p, insert: x }, userEvent: 'input' });
+  // leva até o título com esse endereço
+  const secao = id => { for (let i = 1; i <= v.state.doc.lines; i++) { const l = v.state.doc.line(i), m = /^#{1,6}\s+(.+)$/.exec(l.text); if (m && slug(m[1].replace(/[*_`=$]/g, '')) === id) { v.dispatch({ effects: EditorView.scrollIntoView(l.from, { y: 'start', yMargin: 20 }) }); return true; } } return false; };
   return {
-    v, valor: () => v.state.doc.toString(), foco: () => v.focus(), envolver, linha, inserir, simbolo, equacao, sair: () => { sairDaFormula(v); v.focus(); },
+    v, ponto, inserirEm, secao, cursor: () => main().head, levar: p => { v.dispatch({ selection: { anchor: p }, scrollIntoView: true }); v.focus(); }, valor: () => v.state.doc.toString(), foco: () => v.focus(), envolver, linha, inserir, simbolo, equacao, sair: () => { sairDaFormula(v); v.focus(); },
     desfazer: () => { undo(v); v.focus(); }, refazer: () => { redo(v); v.focus(); },
     // o texto em volta do cursor, para o dado-chave combinar com o parágrafo; tira o \dadochave digitado
     volta: () => { const { from, to } = main(); return { a: doc(0, from).replace(/\\dadochave$/, ''), b: doc(to, v.state.doc.length) }; },

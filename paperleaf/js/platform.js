@@ -24,9 +24,11 @@ export function b64ToBlob(b64, type) {
   return new Blob([u], { type: type || 'application/octet-stream' });
 }
 
+// na tela dividida os dois lados usam a mesma ponte: o número da chamada leva a marca de quem pediu
+const janela = Math.random().toString(36).slice(2, 8) + '.';
 // chamada a uma função da ponte que responde por window.__nativeCb(id, ok, msg)
 export function nativeCall(fn, ...args) {
-  const id = String(++seq);
+  const id = janela + ++seq;
   const p = new Promise(r => { cbs[id] = r; });
   N[fn](id, ...args);
   return p;

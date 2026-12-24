@@ -22,10 +22,12 @@ export function payloadFromTransfer(o) {
 // começa a arrastar a partir de um toque/caneta/mouse em "el"
 // No app Android o arrastar é sempre o do sistema (passa entre janelas do DeX); o arrastar HTML do
 // próprio WebView fica desligado, porque ele não leva os dados do app para a outra janela.
-export function makeDraggable(el, getPayload) {
+// cedo: prepara os dados já (recorte), para o arrastar começar no primeiro movimento
+export function makeDraggable(el, getPayload, cedo) {
   el.classList.add('dragsrc');
   let ready = null, preparing = null;
   const prepare = () => { if (!preparing) preparing = (async () => { ready = await payloadForTransfer(await getPayload()); return ready; })(); return preparing; };
+  if (cedo) prepare().catch(e => console.warn('arrastar', e));
   if (!N) {
     el.setAttribute('draggable', 'true');
     // mouse no navegador: arrastar do próprio navegador (funciona entre janelas)

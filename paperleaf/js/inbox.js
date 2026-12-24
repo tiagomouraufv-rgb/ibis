@@ -16,7 +16,16 @@ export function lerValor(q) {
   return { g: g || '', v: m ? m[1].trim() : '', u: m ? m[2].replace(/cm(?:-1|\^-1)/, 'cm⁻¹') : '' };
 }
 
+// Nota de livro: capítulo ou seção de um livro do Leitor, com o que ele mandou junto
+async function importarLivro({ livro: L, id, t, md, tema, blobs = [], quando }) {
+  const x = 'v_' + id, old = S.get(x); if (!L?.t || !id || (old && !old.z)) return null;
+  const T = S.vivo(tema?.id) && S.get(tema.id).k === 'tema' ? tema.id : await S.garantirTema(tema?.t || 'Livros');
+  for (const b of blobs) if (/^[\w-]+$/.test(b.id) && !(await S.getBlob(b.id))) await S.putBlob(b64ToBlob(b.b64, b.type), b.id);
+  const r = await S.save({ id: x, k: 'liv', tema: T, t: t || L.sec || L.cap || L.t, md: md || '', livro: L, criada: quando || Date.now(), de: 'Leitor' });
+  return { nota: r, novo: false, n: { liv: 1, cat: 0 }, total: 1, rep: 0 };
+}
 export async function importar(pkg) {
+  if (pkg?.v === 1 && pkg.livro) return importarLivro(pkg);
   if (!pkg || pkg.v !== 1 || !pkg.art || !Array.isArray(pkg.itens)) return null;
   const A = { ...pkg.art, t: semTags(pkg.art.t).trim(), j: semTags(pkg.art.j).trim() };      // o Crossref manda <i>, <sub>…
   // anotações feitas no PDF suplementar: o artigo é o que está ligado a ele, e o PDF dele não é o do artigo
@@ -91,7 +100,7 @@ function abrirEntrada() {
 }
 const pr = r => new Promise((s, j) => { r.onsuccess = () => s(r.result); r.onerror = () => j(r.error); });
 let rodando = null;
-export function receberEnvios() { return rodando || (rodando = ler().finally(() => { rodando = null; })); }
+export function receberEnvios() { return rodando || (rodando = (navigator.locks ? navigator.locks.request('pl-entrada', ler) : ler()).finally(() => { rodando = null; })); }
 async function ler() {
   const out = [];
   if (nativeInbox) for (const nome of nativeInbox.list()) {
@@ -109,9 +118,9 @@ async function ler() {
   return out;
 }
 export function resumoEnvios(L) {
-  const s = { dado: 0, fig: 0, trecho: 0, nota: 0, com: 0, later: 0, cita: 0 }; let t = 0;
-  for (const r of L) { t += r.total - r.n.cat; for (const k in s) s[k] += r.n[k]; }
-  const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.cita, 'citação-chave', 'citações-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.com, 'comentário', 'comentários'], [s.nota, 'nota', 'notas'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
+  const s = { dado: 0, fig: 0, trecho: 0, nota: 0, com: 0, later: 0, cita: 0, liv: 0 }; let t = 0;
+  for (const r of L) { t += r.total - r.n.cat; for (const k in s) s[k] += r.n[k] || 0; }
+  const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.cita, 'citação-chave', 'citações-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.com, 'comentário', 'comentários'], [s.nota, 'nota', 'notas'], [s.liv, 'nota de livro', 'notas de livro'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
   return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : L.some(r => r.rep) ? 'O que chegou do Leitor já estava neste artigo.' : '';
 }
 if (!nativeInbox && 'BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.onmessage = e => { if (e.data === 'envio') window.dispatchEvent(new Event('pl-envio')); }; }

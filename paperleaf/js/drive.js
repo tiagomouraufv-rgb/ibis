@@ -110,6 +110,8 @@ async function enviar(name, blob, id) {
 const parte = id => parseInt(hash(id).slice(0, 6), 36) % PARTES;
 const ordem = (a, b) => a.id < b.id ? -1 : 1;
 let atual = null, outra = false;
+let mando = false;       // com mais de uma janela aberta, só uma fala com o Drive
+export async function mandar(v) { mando = v; if (v) { E = null; await iniciar(); agendar(1500); } }
 export function sincronizar(comLogin) {
   if (atual) { outra = true; return atual; }
   return (atual = rodar(comLogin).finally(() => { atual = null; if (outra) { outra = false; agendar(1500); } }));
@@ -188,13 +190,13 @@ export async function baixarBlob(id, type) {
   baixando.add(id); try { await S.putBlob(new Blob([await baixar(f.id)], { type: type || tipoDe(id) }), id); } finally { baixando.delete(id); }
   return S.getBlob(id);
 }
-const tipoDe = id => { for (const r of S.R.values()) { if (r.k === 'sup' && r.b === id) return r.type; if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; } return 'application/octet-stream'; };
+const tipoDe = id => { for (const r of S.R.values()) { if (r.k === 'sup' && r.b === id) return r.type; if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; if (r.md?.includes('(audio:' + id + ')')) return 'audio/webm'; if (r.md?.includes('(html:' + id + ')')) return 'text/html'; } return 'application/octet-stream'; };
 export async function desligar() { await estado(); E.on = false; await guardar(); tok = null; await db.setKv('token', null); st('off'); }
 
 let tm = 0;
-export function agendar(ms = 8000) { if (!ligado() || status.state === 'login') return; clearTimeout(tm); tm = setTimeout(() => sincronizar(), ms); }
+export function agendar(ms = 8000) { if (!mando || !ligado() || status.state === 'login') return; clearTimeout(tm); tm = setTimeout(() => sincronizar(), ms); }
 export function automatico() {
-  S.onChange(o => { if (o.local) agendar(); });
+  S.onChange(o => { if (o.local || o.janela) agendar(); });
   setInterval(() => { if (!document.hidden) agendar(0); }, 5 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - status.last > 60000) agendar(300); });
   window.addEventListener('online', () => agendar(500));

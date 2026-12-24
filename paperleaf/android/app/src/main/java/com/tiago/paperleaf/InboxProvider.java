@@ -28,6 +28,10 @@ public class InboxProvider extends ContentProvider {
 
     static File indice(Context c) { return new File(c.getFilesDir(), "indice.json"); }
 
+    /** O que há no Leitor deste aparelho (títulos e sumários), para o Paperleaf montar links. Não é um pacote. */
+    static final String LISTA = "leitor-indice";
+    static File doLeitor(Context c) { return new File(c.getFilesDir(), LISTA + ".json"); }
+
     static boolean nomeOk(String n) { return n != null && n.matches("[A-Za-z0-9_-]{1,80}"); }
 
     @Override public boolean onCreate() { return true; }
@@ -49,6 +53,10 @@ public class InboxProvider extends ContentProvider {
         if (c == null || c.checkCallingOrSelfPermission(PERMISSAO) != PackageManager.PERMISSION_GRANTED) throw new SecurityException("sem permissão");
         if (!"pronto".equals(method) || !nomeOk(arg)) throw new IllegalArgumentException("pedido inválido");
         File f = new File(pasta(c), arg + ".parte");
+        if (LISTA.equals(arg)) {
+            if (!f.renameTo(doLeitor(c))) throw new IllegalStateException("não consegui guardar");
+            return Bundle.EMPTY;
+        }
         if (!f.renameTo(new File(pasta(c), arg + ".json"))) throw new IllegalStateException("não consegui guardar");
         MainActivity.chegou();
         return Bundle.EMPTY;

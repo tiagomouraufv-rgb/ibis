@@ -10,6 +10,7 @@ import { h, clear, btn, modal, toast, uid, fold, debounce, catInfo } from './uti
 import { findDoi, crossref } from './ai.js';
 import { openPdf, getPage, pageText, pageNum, pageLabel, pdfjs, isDjvu } from './pdfdoc.js';
 import * as IX from './plindex.js';
+import { iniciar } from './ligapl.js';
 import { isAndroidApp, nativeCall, blobToB64, openExternal } from './platform.js';
 
 const KV = 'paperleaf', KV_FILA = 'paperleafFila';
@@ -99,6 +100,12 @@ export async function enviar(doc, itens, dados) {
   const r = await entregar();
   setTimeout(() => IX.lerIndice(), 3000);
   return r;
+}
+
+// um pacote já montado (nota de livro) entra na mesma fila
+export async function mandarPacote(pkg) {
+  await comTrava(async () => { const f = await fila(), id = Date.now().toString(36) + uid(''); await db.kvSet(KV_FILA + ':' + id, pkg); f.push(id); await db.kvSet(KV_FILA, f); });
+  const r = await entregar(); setTimeout(() => IX.lerIndice(), 3000); return r;
 }
 
 // Entrega o que está na fila. Resolve com 'local', 'drive' ou 'fila' (ainda não deu).
@@ -247,7 +254,7 @@ const rodar = debounce(async () => {
 export async function startPaperleaf() {
   const c = await cfg();
   S.on('annots', p => { if (p && p.docId) { filaDocs.add(p.docId); rodar(); } });
-  IX.lerIndice();
+  IX.lerIndice(); iniciar();
   if (window.BroadcastChannel && !isAndroidApp) new BroadcastChannel('paperleaf').onmessage = e => { if (e.data === 'indice') { IX.lerIndice(); tentar().catch(() => {}); } };
   const tentar = async () => {
     if ((await fila()).length) await entregar();
@@ -689,16 +696,16 @@ function arrastar(st, sel, get, set, fim, dim) {
 
 // ---------- abrir a partir do Paperleaf ----------
 // leitor://abrir?doc=&doi=&t=&pg=&p=&y=&recortar= (no navegador, os mesmos nomes no endereço da página)
-export const isLink = q => ['sup', 'doi', 't', 'pg', 'p', 'recortar'].some(k => q.has(k));
+export const isLink = q => q.get('de') === 'paperleaf' || ['sup', 'doi', 't', 'pg', 'p', 'recortar'].some(k => q.has(k));
 export async function openLink(app, q) {
   if (q.has('sup')) return suplDoNavegador(app, q);
-  const docs = (await S.allDocs()).filter(d => isArticle(d) && !supDe(d)), c = await cfg();
+  const todos = await S.allDocs(), docs = todos.filter(d => isArticle(d) && !supDe(d)), c = await cfg();
   const doi = norm(q.get('doi')), t = fold(q.get('t') || '').replace(/[^a-z0-9]+/g, ' ').trim();
   const doisDe = d => [d.meta && d.meta.doi, c.metas[d.id] && c.metas[d.id].doi].map(norm);
   const titDe = d => [S.docTitle(d), c.metas[d.id] && c.metas[d.id].title, d.name].map(x => fold(x || '').replace(/[^a-z0-9]+/g, ' ').trim());
-  const d = docs.find(x => x.id === q.get('doc')) || (doi && docs.find(x => doisDe(x).includes(doi))) || (t && docs.find(x => titDe(x).includes(t)));
+  const d = todos.find(x => x.id === q.get('doc')) || (doi && docs.find(x => doisDe(x).includes(doi))) || (t && docs.find(x => titDe(x).includes(t)));
   if (!d) {
-    modal('Este artigo não está neste Leitor', h('div', h('p', 'Importe o PDF aqui, ou ligue a sincronização do Leitor neste aparelho, e tente de novo pelo Paperleaf.'), doi ? h('p.muted', 'DOI ' + doi) : null), [
+    modal(doi || t ? 'Este artigo não está neste Leitor' : 'Este documento não está neste Leitor', h('div', h('p', 'Importe o arquivo aqui, ou ligue a sincronização do Leitor neste aparelho, e tente de novo pelo Paperleaf.'), doi ? h('p.muted', 'DOI ' + doi) : null), [
       doi ? { label: 'Abrir a página da revista', onclick: f => { f(); openExternal('https://doi.org/' + encodeURI(doi)); } } : null, { label: 'Fechar', primary: true, onclick: f => f() }]);
     return;
   }

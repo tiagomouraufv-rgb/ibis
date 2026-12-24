@@ -17,6 +17,8 @@ import { headings, plainText } from './md.js';
 import { openNotebookExport } from './dialogs.js';
 import { bindTwoFingerSwipe } from './util.js';
 import { parseGo } from './embeds.js';
+import { abrirLink } from './plindex.js';
+import { aprender, escolher as escolherPl, abrirNota } from './ligapl.js';
 import { textTargets } from './textdoc.js';
 import { makeDraggable, quoteMd, sourceLink } from './dnd.js';
 import { buildMathPal } from './mathpal.js';
@@ -396,7 +398,7 @@ export class Reader {
     if (this.sideOpen) this.renderSide();
     if (!nb) this.app.indexDoc(this.doc);
     const aberto = this.doc;
-    setTimeout(() => { if (this.doc === aberto) PL.aoAbrir(aberto).catch(e => console.warn('Paperleaf', e)); }, 1500);
+    setTimeout(() => { if (this.doc !== aberto) return; PL.aoAbrir(aberto).catch(e => console.warn('Paperleaf', e)); aprender(aberto, this.active && this.active.hd).catch(e => console.warn('sumário', e)); }, 1500);
     this.noteRecent(this.doc.id);
     // tela dividida: PDF com as bordas cortadas (texto na largura do painel)
     if (!nb && this.active) this.active.setCrop(this.cropManual !== undefined ? this.cropManual : (this.app.split && (this.settings || {}).cropInSplit !== false)).then(() => { if (this.active && this.active.doc && this.active.doc.colMode && !this.active.colMode) this.openArticle(true); });
@@ -604,7 +606,7 @@ export class Reader {
   copyPageLink(v, key, y) {
     const md = '[' + S.docTitle(v.doc) + ', ' + pageLabel(key, v.doc) + '](leitor://' + v.doc.id + '/' + key + (y ? '?y=' + Math.round(y) : '') + ')';
     copyText(md);
-    toast('Link copiado. Cole num texto ou numa caixa de texto de caderno.');
+    toast('Link copiado. Cole num texto, numa caixa de caderno ou numa nota do Paperleaf.');
   }
 
   // mostrador de página: digitar o número (ou arrastar) e ir
@@ -1061,7 +1063,7 @@ export class Reader {
       btn('ai', 'IA', e => this.aiMenu(e), { cls: 'mbtn lbl' }),
       PL.isArticle(this.sel.v.doc) ? btn('article', 'Paperleaf', () => { const s1 = this.sel, sg = s1.segs[0]; this.clearSel(); PL.sendText(s1.v.doc, cleanText(s1.text), sg.pageKey, sg.rects[0] && sg.rects[0][1]); }, { cls: 'mbtn lbl', title: 'Enviar este trecho ao Paperleaf' }) : null,
     );
-    const dragB = btn('grip', 'Arrastar', () => {}, { cls: 'mbtn lbl', title: 'Arraste o trecho para um caderno ou texto' });
+    const dragB = btn('grip', 'Arrastar', () => {}, { cls: 'mbtn lbl', title: 'Arraste o trecho para um caderno, um texto ou o Paperleaf' });
     const s0 = this.sel;
     makeDraggable(dragB, () => ({ kind: 'text', text: cleanText(s0.text), docId: s0.v.doc.id, pageKey: s0.segs[0].pageKey, y: s0.segs[0].rects[0] ? s0.segs[0].rects[0][1] : 0, title: S.docTitle(s0.v.doc), label: pageLabel(s0.segs[0].pageKey, s0.v.doc) }));
     dragB.addEventListener('pointerdown', e => (e.pointerType !== 'mouse' || window.AndroidBridge) && setTimeout(() => this.hideSel(), 60));
@@ -1287,7 +1289,7 @@ export class Reader {
   async followLink(v, a) {
     const t = a.target || {};
     if (t.type === 'page') return this.jump(t, v);
-    if (t.type === 'url') { openExternal(t.url); return; }
+    if (t.type === 'url') { if (!abrirLink(t.url)) openExternal(t.url); return; }
     if (t.type === 'obsidian') { openUri(t.uri); return; }
     if (t.type === 'digest') { this.app.showDigest(t.id); return; }
   }
@@ -1357,9 +1359,10 @@ export class Reader {
       sel.addEventListener('change', () => { state.pageKey = sel.value; state.y = 0; });
       return sel;
     };
+    let pl = null;
     const render = async () => {
       clear(tabs); clear(panel);
-      for (const [id, l] of [['page', 'Neste documento'], ['doc', 'Outro PDF ou caderno'], ['digest', 'Digest'], ['obsidian', 'Obsidian'], ['url', 'Site']]) tabs.appendChild(h('button.chip', { type: 'button', 'aria-pressed': String(type === id), onclick: () => { type = id; if (id === 'page') { state.docId = v.doc.id; } render(); } }, l));
+      for (const [id, l] of [['page', 'Neste documento'], ['doc', 'Outro PDF ou caderno'], ['pl', 'Paperleaf'], ['digest', 'Digest'], ['obsidian', 'Obsidian'], ['url', 'Site']]) tabs.appendChild(h('button.chip', { type: 'button', 'aria-pressed': String(type === id), onclick: () => { type = id; if (id === 'page') { state.docId = v.doc.id; } render(); } }, l));
       if (type === 'page' || type === 'doc') {
         if (type === 'doc') {
           const others = docs.filter(d => d.id !== v.doc.id);
@@ -1385,7 +1388,8 @@ export class Reader {
           };
         } }, icon('fwd', 18), 'Escolher o destino tocando na página'));
         if (state.y) panel.appendChild(h('p.muted', 'Posição escolhida na página.'));
-      } else if (type === 'digest') {
+      } else if (type === 'pl') pl = escolherPl(panel);
+      else if (type === 'digest') {
         const inp = h('input', { type: 'search', placeholder: 'Buscar no Digest…' });
         const list = h('div.picklist.short');
         const fill = () => { clear(list); for (const it of dgFilter(dg, { text: inp.value }, 'recentes').slice(0, 40)) list.appendChild(h('button.pickrow', { type: 'button', 'aria-pressed': String(state.digestId === it.id), onclick: () => { state.digestId = it.id; fill(); } }, h('span.clamp', it.quote || it.note), h('span.muted', it.src.name + ' · ' + dgPages(it)))); };
@@ -1407,9 +1411,10 @@ export class Reader {
       { label: 'Criar link', primary: true, onclick: async c => {
         let target;
         if (type === 'page' || type === 'doc') target = { type: 'page', docId: state.docId, pageKey: state.pageKey, y: state.y };
+        else if (type === 'pl') { const r = pl && pl.valor(); if (!r) { toast('Escolha uma página do Paperleaf.'); return; } target = { type: 'url', url: r.href, nome: 'Paperleaf: ' + r.label }; }
         else if (type === 'digest') { if (!state.digestId) { toast('Escolha um trecho do Digest.'); return; } target = { type: 'digest', id: state.digestId }; }
         else if (type === 'obsidian') { if (!state.file.trim()) { toast('Escreva o nome da nota.'); return; } target = { type: 'obsidian', file: state.file.trim() }; }
-        else { if (!/^https?:\/\/.+\..+/.test(state.url)) { toast('Endereço inválido.'); return; } target = { type: 'url', url: state.url.trim() }; }
+        else { if (!/^(https?:\/\/.+\..+|paperleaf:\/\/\w+\/.*)/.test(state.url.trim())) { toast('Endereço inválido.'); return; } target = { type: 'url', url: state.url.trim() }; }
         c(); this.saveLink(v, src, target, docs);
       } },
     ], { wide: true, focus: false });
@@ -1420,7 +1425,7 @@ export class Reader {
     const dg = await S.digest();
     let label = '';
     if (target.type === 'page') { const d = (docs || []).find(x => x.id === target.docId) || v.doc; label = (d.id === v.doc.id ? '' : S.docTitle(d) + ', ') + pageLabel(target.pageKey, d); }
-    else if (target.type === 'url') label = target.url;
+    else if (target.type === 'url') label = target.nome || target.url;
     else if (target.type === 'obsidian') { label = 'Obsidian: ' + target.file; target.uri = 'obsidian://open?' + (st.obsidianVault ? 'vault=' + encodeURIComponent(st.obsidianVault) + '&' : '') + 'file=' + encodeURIComponent(target.file); }
     else if (target.type === 'digest') { const it = dgFind(dg, target.id); label = 'Digest: ' + (it ? (it.quote || it.note).slice(0, 50) : target.id); }
     const a = { kind: 'link', docId: v.doc.id, pageKey: src.pageKey, rects: src.rects, text: src.text || '', target, targetLabel: label };
@@ -1466,9 +1471,9 @@ export class Reader {
       { icon: 'download', label: 'Salvar imagem', onclick: () => downloadBlob(blob, safeName(v.doc.name) + '-p' + pageNum(s.p.key) + '.png') },
     ]);
     const pv = h('img.croppreview', { src: url, alt: 'Recorte' });
-    makeDraggable(pv, () => ({ kind: 'image', blob, docId: v.doc.id, pageKey: s.p.key, y: rect[1], title: S.docTitle(v.doc), label: pageLabel(s.p.key, v.doc) }));
+    makeDraggable(pv, () => ({ kind: 'image', blob, docId: v.doc.id, pageKey: s.p.key, y: rect[1], title: S.docTitle(v.doc), label: pageLabel(s.p.key, v.doc) }), true);
     pv.addEventListener('pointerdown', e => (e.pointerType !== 'mouse' || window.AndroidBridge) && setTimeout(() => pm.remove(), 50));
-    pm.prepend(pv, h('div.draghint', 'Arraste a figura para um caderno ou texto (também na tela dividida ou noutra janela)'));
+    pm.prepend(pv, h('div.draghint', 'Arraste a figura para um caderno, um texto ou o Paperleaf (também na tela dividida ou noutra janela)'));
   }
 
   async cropToNotebook(blob, v, s) {
@@ -1528,6 +1533,7 @@ export class Reader {
       if (b) { v.goTo(b.pageKey, b.y, { flash: true }); this.onNav(v); } else toast('Título não encontrado neste caderno.');
       return;
     }
+    if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
     if (/^#dg=/.test(href)) { this.app.showDigest(href.slice(4)); return; }
     if (/^#ob=/.test(href)) { openUri('obsidian://' + decodeURIComponent(href.slice(4))); return; }
     if (/^https?:|^mailto:/i.test(href)) openExternal(href);
@@ -1693,6 +1699,7 @@ export class Reader {
       ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : null,
+      PL.isArticle(d) ? { icon: 'article', label: 'Paperleaf: nota de livro (capítulo ou seção)…', onclick: () => abrirNota(d, this.active) } : null,
       { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => nb ? openNotebookExport(d) : openObsidianDialog(d) },
       nb ? null : { icon: 'speak', label: 'Ler a página atual em voz alta', onclick: async () => { const k = this.active.currentKey(); if (k[0] === 'p') speak(await pageText(this.active.hd, pageNum(k))); } },
       { icon: 'stop', label: 'Parar leitura em voz alta', onclick: () => stopSpeak() },

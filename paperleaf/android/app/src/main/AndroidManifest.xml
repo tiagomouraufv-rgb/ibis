@@ -34,13 +34,27 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- o Leitor abre um artigo aqui -->
+            <!-- links do Leitor abrem um artigo, uma nota, um tema ou uma técnica aqui -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="paperleaf" android:host="artigo" />
+                <data android:scheme="paperleaf" />
+                <data android:host="artigo" />
+                <data android:host="nota" />
+                <data android:host="tema" />
+                <data android:host="tecnica" />
             </intent-filter>
         </activity>
+
+        <!-- janelas extras (DeX, telas lado a lado), cada uma com uma página -->
+        <activity
+            android:name=".JanelaActivity"
+            android:exported="false"
+            android:launchMode="standard"
+            android:documentLaunchMode="always"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
 
         <!-- caixa de entrada: o Leitor grava aqui os pacotes que manda -->
         <provider
