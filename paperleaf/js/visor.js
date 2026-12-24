@@ -1,7 +1,7 @@
 // Gráfico em tela cheia, com a legenda embaixo e zoom: roda do mouse, dois dedos, duplo toque, botões e teclado.
 import * as S from './store.js';
 import { $, esc } from './util.js';
-import { rt } from './md.js';
+import { rt, pvw } from './md.js';
 
 const box = $('#vis'), MAXK = 12;
 let L = [], i = 0, k = 1, x = 0, y = 0, bw = 0, bh = 0, link = false, pal, img;
@@ -32,7 +32,7 @@ export function ver(itens, qual, comLink) {
 async function mostrar() {
   const it = L[i], solta = it.v.startsWith('b:'), f = solta ? null : S.get(it.v), a = f && S.get(f.art), b = solta ? it.v.slice(2) : f?.b;
   $('#vq').innerHTML = [f ? `<b>${esc(f.n)}</b>${f.p ? ', p. ' + esc(f.p) : ''}` : '', L.length > 1 ? `${i + 1} de ${L.length}` : ''].filter(Boolean).join(' · ');
-  $('#vl').innerHTML = (f ? (f.cap ? `<p>${rt(f.cap)}</p>` : '<p class="s">Sem legenda.</p>') : it.l ? `<p>${rt(it.l)}</p>` : '') + (a ? `<small>${rt(a.t)}. ${esc([S.autoresCurto(a), a.j, a.y].filter(Boolean).join(', '))}</small>${link ? ` <button type="button" class="lk" data-a="art" data-v="${a.id}" data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}">Abrir a página do artigo</button>` : ''}` : '');
+  $('#vl').innerHTML = (f ? (f.cap ? `<p>${rt(f.cap)}</p>` : '<p class="s">Sem legenda.</p>') : it.l ? `<p>${rt(it.l)}</p>` : '') + (f ? S.notasDaFig(f).filter(n => n.md).map(n => `<div class="mine att"><small>${S.ehComentario(n) ? 'Seu comentário' : 'Sua nota'}</small><p>${pvw(n.md, 1200)}</p></div>`).join('') : '') + (a ? `<small>${rt(a.t)}. ${esc([S.autoresCurto(a), a.j, a.y].filter(Boolean).join(', '))}</small>${link ? ` <button type="button" class="lk" data-a="art" data-v="${a.id}" data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}">Abrir a página do artigo</button>` : ''}` : '');
   $('#vl').hidden = !$('#vl').innerHTML; $('#vl').scrollTop = 0;
   box.querySelector('[data-z=ant]').hidden = i === 0; box.querySelector('[data-z=prox]').hidden = i === L.length - 1;
   k = 1; x = y = 0; bw = bh = 0; img.style.visibility = 'hidden'; img.alt = f ? f.n : it.l || 'Imagem';

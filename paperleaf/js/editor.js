@@ -167,9 +167,9 @@ const porFig = id => { const f = S.get(id); pronto(() => F.inserir(`![${f.n.repl
 const tocaFig = e => { const b = e.target.closest('[data-f]'); if (b) porFig(b.dataset.f); };
 function graficos(L, titulo) { janela(`<h2>${titulo}</h2><p class="s">Toque em um gráfico para pôr na nota.</p><div class="opts">${painelFigs(L, L.length > 1)}</div><div class="bar end">${CX}</div>`, true); liga(); pop.onclick = tocaFig; }
 function trechos(L) {
-  const Q = L.flatMap(S.trechosDe);
-  janela(`<h2>Trechos</h2><p class="s">Toque em um trecho para pôr na nota como citação.</p><div class="opts">${Q.map(q => `<button type="button" class="gt" data-q="${q.id}">“${rt(q.x)}”<small>${esc(S.cita(q))}</small></button>`).join('') || '<p class="s" style="padding:14px 0">Nenhum trecho guardado ainda.</p>'}</div><div class="bar end">${CX}</div>`); liga();
-  pop.onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const q = S.get(b.dataset.q); pronto(() => F.inserir('> ' + q.x.replace(/\n/g, '\n> ') + ` (${S.cita(q)})`, true)); };
+  const Q = L.flatMap(a => [...S.citasDe(a).map(d => ({ ...d, x: d.q, tipo: 'Citação-chave. ' })), ...S.trechosDe(a)]);
+  janela(`<h2>Trechos</h2><p class="s">Toque em um trecho para pôr na nota como citação.</p><div class="opts">${Q.map(q => `<button type="button" class="gt" data-q="${q.id}">“${rt(q.x)}”<small>${q.tipo || ''}${esc(S.cita(q))}</small></button>`).join('') || '<p class="s" style="padding:14px 0">Nenhum trecho guardado ainda.</p>'}</div><div class="bar end">${CX}</div>`); liga();
+  pop.onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const q = S.get(b.dataset.q); pronto(() => F.inserir('> ' + (q.x || q.q).replace(/\n/g, '\n> ') + ` (${S.cita(q)})`, true)); };
 }
 
 const stem = t => norm(t).split(/[^a-z0-9]+/).filter(x => x.length > 3).map(x => x.slice(0, 6));

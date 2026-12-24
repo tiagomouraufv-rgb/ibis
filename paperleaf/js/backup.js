@@ -27,7 +27,7 @@ const pits = em => { const P = S.posts().filter(p => p.em === em); return P.leng
 const tabela = (D, comArt) => `| Grandeza | Valor | Condição | ${comArt ? 'Artigo' : 'Página'} |\n|---|---|---|---|\n` + D.map(d => `| ${cell(d.g || 'A completar')} | ${cell(val(d))} | ${cell(d.c)} | ${comArt ? cell(S.cita(d)) : cell(d.p)} |`).join('\n') + '\n\n';
 
 function mdArt(id, c) {
-  const a = S.get(id), h = S.oa(id), D = S.dadosDe(id), U = S.tecsDe(id), F = S.figsDe(id).filter(f => !f.auto), Q = S.trechosDe(id), N = S.notas().filter(n => n.arts.includes(id)), L = S.laters().filter(l => l.art === id);
+  const a = S.get(id), h = S.oa(id), D = S.dadosDe(id), U = S.tecsDe(id), F = S.figsDe(id).filter(f => !f.auto), Q = S.trechosDe(id), N = S.notas().filter(n => n.arts.includes(id) && !S.ehComentario(n)), C = S.comentariosDe(id), K = S.citasDe(id), L = S.laters().filter(l => l.art === id);
   let s = `# ${a.t}\n\n${S.autores(a)}\n\n${[a.j && `*${a.j}*`, a.vol && a.vol + (a.num ? `(${a.num})` : ''), a.pp, a.y].filter(Boolean).join(', ')}\n\n`;
   if (a.doi) s += `DOI: [${a.doi}](https://doi.org/${a.doi})\n\n`;
   if (h) s += `Citações: ${h.c} (em ${dia(h.at)})\n\n`;
@@ -36,11 +36,13 @@ function mdArt(id, c) {
   s += pits('art:' + id);
   if (a.carta && (a.carta.md || a.carta.im?.length)) s += '## Cover letter\n\n' + (a.carta.md ? externo(a.carta.md, c) + '\n\n' : '') + (a.carta.im || []).map(x => `![${cell(x.n)}](${c.up}${c.img(x.b, 'cover letter ' + S.autoresCurto(a) + ' ' + (a.y || '') + ' ' + x.n)}.EXT:${x.b})\n\n`).join('');
   if (a.abs) s += '## Abstract\n\n' + a.abs + '\n\n';
+  if (K.length) s += '## Citações-chave\n\n' + K.map(d => `> ${d.q.replace(/\n/g, '\n> ')}\n\n${d.p ? 'p. ' + d.p + '\n\n' : ''}`).join('');
   if (D.length) s += '## Dados-chave\n\n' + tabela(D);
   if (U.length) s += '## Técnicas experimentais\n\n' + U.map(u => `- **${u.tec.t}**${u.c || u.p ? ': ' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') : ''}`).join('\n') + '\n\n';
   if (N.length) s += '## Notas\n\n' + N.map(n => `### ${n.t}\n\n${n.arts.length > 1 ? `*${n.rel || 'Liga'}: ${n.arts.filter(x => x !== id).map(x => S.get(x).t).join('; ')}*\n\n` : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
+  if (C.length) s += '## Comentários feitos no Leitor\n\n' + C.map(n => `### ${n.t}${n.p ? ', p. ' + n.p : ''}\n\n${n.q ? '> ' + n.q.replace(/\n/g, '\n> ') + '\n\n' : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
   if (F.length) s += '## Gráficos\n\n' + F.map(f => figMd(f, c)).join('\n') + '\n';
-  if (Q.length) s += '## Trechos\n\n' + Q.map(q => `> ${q.x}\n\n${q.p ? 'p. ' + q.p : ''}${q.note ? (q.p ? '. ' : '') + q.note : ''}\n\n`).join('');
+  if (Q.length) s += '## Trechos\n\n' + S.CATS.map(([k, nome]) => [nome, Q.filter(q => (S.CATS.some(c => c[0] === q.cat) ? q.cat : '') === k)]).filter(x => x[1].length).map(([nome, L]) => `### ${nome}\n\n` + L.map(q => `> ${q.x}\n\n${q.p ? 'p. ' + q.p : ''}${q.note ? (q.p ? '. ' : '') + q.note : ''}\n\n`).join('')).join('');
   if (L.length) s += '## Ler depois\n\n' + L.map(l => `- ${l.t}${l.doi ? ` (https://doi.org/${l.doi})` : ''}`).join('\n') + '\n';
   return s;
 }

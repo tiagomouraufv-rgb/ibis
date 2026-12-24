@@ -29,13 +29,17 @@ export async function importar(pkg) {
     if (A.doc && !(a.leitor || []).includes(A.doc)) o.leitor = [...(a.leitor || []), A.doc];
     if (Object.keys(o).length) a = await S.patch(a.id, o);
   }
-  const n = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }, L = [];
+  const n = { dado: 0, fig: 0, trecho: 0, nota: 0, com: 0, later: 0, cita: 0, cat: 0 }, L = [];
   // o mesmo artigo importado duas vezes no Leitor: o que já veio do outro PDF não entra repetido
   const txtDe = r => r.k === 'dado' ? r.q : r.k === 'trecho' ? r.x : r.k === 'nota' ? (r.md ? r.md + '|' + (r.q || '') : '') : '';
-  const jaTem = new Set([...S.dadosDe(a.id), ...S.trechosDe(a.id), ...S.notas().filter(x => x.arts.includes(a.id))]
+  const jaTem = new Set([...S.dadosDe(a.id), ...S.citasDe(a.id), ...S.trechosDe(a.id), ...S.notas().filter(x => x.arts.includes(a.id))]
     .filter(r => r.src?.doc && r.src.doc !== A.doc && txtDe(r)).map(r => r.k + ':' + norm(txtDe(r))));
   let rep = 0;
   for (const it of pkg.itens) {
+    if (it.tipo === 'cat') {                     // o tipo do destaque, de um trecho ou comentário que já está aqui
+      for (const r of [S.get('q_' + it.id), S.get('n_' + it.id)]) if (r && !r.z && r.de === 'Leitor' && r.cat0 !== it.cat) { L.push({ ...r, cat: it.cat, cat0: it.cat }); n.cat++; }
+      continue;
+    }
     const src = it.pg || it.p ? { doc: A.doc, pg: it.pg, y: it.y } : undefined;
     const { b, voz, ...txt } = it, s0 = hash(JSON.stringify(txt) + (b?.b64?.length || '') + (voz?.b64?.length || ''));
     const id = it.para && S.get(it.para) ? it.para : it.tipo === 'fig' && it.auto ? 'f_' + a.id + '_' + S.nkey(it.n) : { dado: 'd_', fig: 'f_', trecho: 'q_', nota: 'n_', later: 'l_' }[it.tipo] + it.id;
@@ -43,6 +47,8 @@ export async function importar(pkg) {
     if (há && old.s0 === s0 && !it.para) { if (old.del && !it.auto) await S.restaurar(id); continue; }
     if (há && old.del && it.auto) continue;      // você apagou aqui: o envio automático não traz de volta
     if (!há && jaTem.size && jaTem.has(it.tipo + ':' + norm(txtDe({ ...it, k: it.tipo })))) { rep++; continue; }
+    // o tipo que você trocou aqui fica, até mudar de novo no Leitor
+    const cat = it.cat === undefined ? { cat: old?.cat, cat0: old?.cat0 } : { cat: há && old.cat0 === it.cat ? old.cat : it.cat, cat0: it.cat };
     const base = { ...(há ? old : {}), del: undefined, id, art: a.id, s0, src, p: it.p ? String(it.p) : old?.p, de: 'Leitor' };
     if (it.tipo === 'dado') {
       const l = lerValor(it.q || '');
@@ -51,17 +57,17 @@ export async function importar(pkg) {
       const nb = b ? await S.putBlob(b64ToBlob(b.b64, b.type)) : old?.b;
       L.push({ ...base, k: 'fig', n: há ? old.n : it.n || 'Recorte', cap: há && old.cap && (!it.cap || old.cap !== old.cap0) ? old.cap : it.cap || '', cap0: it.cap || '', tags: old?.tags || it.tags || [], b: há && old.rev && it.auto && !it.para ? old.b : nb,
         auto: it.auto ? (há ? old.auto : 1) : undefined, pdf: it.auto || old?.pdf ? 1 : undefined, rev: it.para ? 1 : old?.rev, note: it.nota || old?.note, box: it.box || old?.box });
-    } else if (it.tipo === 'trecho') L.push({ ...base, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
+    } else if (it.tipo === 'trecho') L.push({ ...base, ...cat, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
     else if (it.tipo === 'nota') {
       const { art, ...r } = base;
-      L.push({ ...r, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig || undefined, criada: old?.criada || it.quando || Date.now(),
+      L.push({ ...r, ...cat, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig || undefined, criada: old?.criada || it.quando || Date.now(),
         voz: voz ? { b: await S.putBlob(b64ToBlob(voz.b64, voz.type)), dur: voz.dur, type: voz.type } : old?.voz });
     } else if (it.tipo === 'later') {
       const x = { w: it.w, doi: it.doi, t: it.t, au: it.au || [], j: it.j || '', y: it.y || '', c: it.c };
       const lid = S.idLater(a.id, x); if (S.get(lid)) continue;
       L.push({ id: lid, k: 'later', art: a.id, de: 'Leitor', ...x });
     } else continue;
-    n[it.tipo]++;
+    n[S.ehCita(L.at(-1)) ? 'cita' : it.tipo === 'nota' && S.ehComentario(L.at(-1)) ? 'com' : it.tipo]++;
   }
   await S.saveMany(L);
   for (const r of L) if (r.k === 'nota') await S.puxar(S.get(r.id));
@@ -97,9 +103,9 @@ async function ler() {
   return out;
 }
 export function resumoEnvios(L) {
-  const s = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }; let t = 0;
-  for (const r of L) { t += r.total; for (const k in s) s[k] += r.n[k]; }
-  const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.nota, 'nota', 'notas'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
+  const s = { dado: 0, fig: 0, trecho: 0, nota: 0, com: 0, later: 0, cita: 0 }; let t = 0;
+  for (const r of L) { t += r.total - r.n.cat; for (const k in s) s[k] += r.n[k]; }
+  const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.cita, 'citação-chave', 'citações-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.com, 'comentário', 'comentários'], [s.nota, 'nota', 'notas'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
   return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : L.some(r => r.rep) ? 'O que chegou do Leitor já estava neste artigo.' : '';
 }
 if (!nativeInbox && 'BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.onmessage = e => { if (e.data === 'envio') window.dispatchEvent(new Event('pl-envio')); }; }

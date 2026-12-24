@@ -5,6 +5,7 @@ import * as OA from './oa.js';
 import * as D from './dialogs.js';
 import * as E from './editor.js';
 import * as P from './pages.js';
+import * as Post from './postits.js';
 import * as Vis from './visor.js';
 import * as B from './backup.js';
 import * as Drive from './drive.js';
@@ -25,7 +26,7 @@ function lerRota() {
   const era = V.view + V.id + V.tab + V.tt;
   if (['art', 'tema', 'tec'].includes(v) && S.vivo(a)) {
     if (v !== V.view || a !== V.id) { V.open = ''; V.flt = ''; V.gf = ''; V.listas = null; if (v === 'art' && !alvo?.ft) V.ft = S.figsDe(a).some(f => !f.auto) || !S.figsDe(a).length ? 'meus' : 'auto'; }
-    V.view = v; V.id = a; V.tab = v === 'art' && ['cita', 'citado', 'ler'].includes(b) ? b : 'meu'; if (v === 'tema') V.tt = ['dados', 'graficos'].includes(b) ? b : 'revisao';
+    V.view = v; V.id = a; V.tab = v === 'art' && ['com', 'cita', 'citado', 'ler'].includes(b) ? b : 'meu'; if (v === 'tema') V.tt = ['dados', 'graficos'].includes(b) ? b : 'revisao';
   } else if (v === 'config' || v === 'lixeira') { V.view = v; V.id = ''; } else { V.view = 'home'; V.id = ''; if (a) V.ht = a; }
   return era !== V.view + V.id + V.tab + V.tt;
 }
@@ -41,14 +42,15 @@ async function desenhar(topo) {
   if (['art', 'tema', 'tec'].includes(V.view) && !S.vivo(V.id)) { V.view = 'home'; V.id = ''; history.replaceState(null, '', '#/home'); }
   const html = V.view === 'config' ? await config() : { home: P.home, tema: P.tema, tec: P.tec, art: P.art, lixeira: P.lixeira }[V.view]();
   if (rota !== V.view + V.id && V.view !== 'home') return;             // mudou de tela enquanto montava
-  M.innerHTML = html;
+  M.innerHTML = html + P.soltos(); Post.arrumar();
   document.title = (S.get(V.id)?.t ? S.get(V.id).t.slice(0, 70) + ' · ' : '') + 'Paperleaf';
   const el = topo && alvo?.to && document.getElementById(alvo.to);
   if (el) el.scrollIntoView(); else scrollTo(0, topo && desenhada !== V.view + V.id ? 0 : y);
   desenhada = V.view + V.id; alvo = null;
-  if (V.view === 'art' && V.tab !== 'meu') carregarListas();
+  if (V.view === 'art' && !['meu', 'com'].includes(V.tab)) carregarListas();
 }
 const render = () => desenhar(false);
+Post.ligar({ render });
 D.conectar({ ir, render, escolher, fechou: () => { if (velho) render(); } });
 
 // ---------- imagens e áudios guardados no aparelho ----------
@@ -114,7 +116,7 @@ function ver(v, b) {
 
 // ---------- Leitor ----------
 function abrirNoLeitor(r, extra = {}) {
-  const a = r.k === 'art' ? r : S.get(r.art), doc = r.src?.doc || (a.leitor || [])[0];
+  const a = r.k === 'art' ? r : S.get(r.art || r.arts?.[0]), doc = r.src?.doc || (a.leitor || [])[0];
   if (!doc && !a.doi) { say('Este artigo não tem DOI nem veio do Leitor, então não sei qual PDF abrir.', 6000); return; }
   const y = r.src?.y;
   if (!openLeitor({ doc, doi: a.doi, t: doc ? '' : a.t, pg: r.src?.pg, p: r.src?.pg ? '' : r.p, y: y === undefined ? '' : Math.round(y), ...extra })) say('Não consegui abrir o Leitor. Instale ou atualize o Leitor de Pesquisa para a versão 1.16.0.', 7000);
@@ -124,7 +126,7 @@ function abrirNoLeitor(r, extra = {}) {
 function apagar(id) {
   const r = S.get(id), tipo = { art: 'o artigo', tema: 'o tema', tec: 'a técnica', nota: 'a nota', dado: 'o dado-chave', fig: 'o gráfico', trecho: 'o trecho', post: 'o post-it' }[r.k];
   let mais = '';
-  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id).length, 'nota', 'notas'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Leitor não muda.'; }
+  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id && !S.ehComentario(x)).length, 'nota', 'notas'], [S.comentariosDe(id).length, 'comentário', 'comentários'], [S.citasDe(id).length, 'citação-chave', 'citações-chave'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Leitor não muda.'; }
   if (r.k === 'tema') mais = ' Os artigos continuam na biblioteca.' + (S.kids(id).length ? ' Os subtemas vão junto.' : '');
   if (r.k === 'tec') mais = ' Ela some dos artigos que a usam até você restaurar.';
   D.confirmar('Apagar ' + tipo + '?', 'Fica 30 dias na lixeira, em Configurações, e dá para restaurar.' + mais, 'Apagar', async () => {
@@ -199,8 +201,9 @@ function buscar() {
     ...S.tecs().filter(t => hit(t.t, t.md)).map(t => op('tec', t.id, 'Técnica: ' + esc(t.t), pl(S.usosDe(t.id).length, 'artigo', 'artigos'))),
     ...S.arts().filter(a => hit(a.t, S.autores(a), a.j, a.y, a.brief, a.doi)).map(a => op('art', a.id, 'Artigo: ' + rt(a.t), esc(S.autoresCurto(a)) + ', ' + esc(a.y))),
     ...S.dados().filter(x => hit(x.g, x.v, x.u, x.c, x.q, g(x.art).t)).map(x => op('art', x.art, `Dado: ${rt(x.g) || 'A completar'}, ${P.val(x)}`, tA(x.art), ' data-to="dados"')),
+    ...S.citas().filter(x => hit(x.q)).map(x => op('art', x.art, 'Citação-chave: “' + pvw(x.q, 140) + '”', tA(x.art), ' data-to="citas"')),
     ...S.figs().filter(f => hit(f.n, f.cap, (f.tags || []).join(' '))).map(f => op('art', f.art, 'Gráfico: ' + pvw(f.cap || f.n, 140), `${tA(f.art)}${f.p ? ', p. ' + esc(f.p) : ''}${f.auto ? ', cortado do PDF' : ''}`, ` data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}"`)),
-    ...S.notas().filter(n => hit(n.t, n.md, ...n.arts.map(a => g(a).t))).map(n => op('nota', n.id, 'Nota: ' + esc(n.t), n.arts.map(tA).join(' e '))),
+    ...S.notas().filter(n => hit(n.t, n.md, S.ehComentario(n) ? n.q : '', ...n.arts.map(a => g(a).t))).map(n => op('nota', n.id, (S.ehComentario(n) ? 'Comentário: ' : 'Nota: ') + esc(n.t), n.arts.map(tA).join(' e '))),
     ...S.trechos().filter(q => hit(q.x, q.note, (q.tags || []).join(' '))).map(q => op('art', q.art, 'Trecho: “' + pvw(q.x, 140) + '”', tA(q.art), ' data-to="trechos"')),
     ...S.posts().filter(p => S.vivo(p.em.split(':')[1]) && hit(p.x)).map(p => { const [k, i] = p.em.split(':'); return op(...(k === 'tema' && ['dtema', 'graficos'].includes(p.on) ? ['ir', `tema/${i}/${p.on === 'dtema' ? 'dados' : 'graficos'}`] : [k, i]), 'Post-it: ' + pvw(p.x, 140), rt(g(i).t)); }),
     ...S.arts().filter(a => a.carta && hit(a.carta.md, a.carta.tx)).map(a => op('art', a.id, 'Cover letter de: ' + rt(a.t), esc(a.y), ' data-to="carta"')),

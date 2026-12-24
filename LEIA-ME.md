@@ -1,10 +1,11 @@
-# Leitor de Pesquisa 1.17.1
+# Leitor de Pesquisa 1.18.0
 
 App de leitura de PDF para tablet, celular, Fold, DeX, computador e Boox (funciona no Chrome e pode ser instalado como app).
 Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armazenamento do Chrome) e, se você ligar a sincronização, numa pasta do **seu** Google Drive.
 
 ## O que tem nesta versão
 
+- **Novo na 1.18.0:** o envio ao **Paperleaf** leva o **tipo do destaque** (Importante, Dúvida, Citar), também dos trechos que já tinham ido; as notas feitas dentro do PDF vão como **comentários**; e a nota .md criada a partir de um artigo sem DOI também fica presa a ele. Precisa do Paperleaf 1.4.0.
 - **Novo na 1.17.1:** no computador, o envio ao Paperleaf funciona também quando ele está em **outro navegador** (vai pelo Google Drive; se o login venceu, a janela do Google abre na hora). Quando um envio fica guardado, o aviso diz o motivo.
 - **Novo na 1.17.0:** **exportar para o Paperleaf um artigo que você já começou a ler** (notas, trechos, Digest, figuras e os “Parâmetro” antigos). O **DOI** identifica o artigo: o app avisa quando ele já está no Paperleaf e junta tudo na mesma página. **Criar nota .md deste artigo**, já presa ao DOI, e campo do DOI no alto de qualquer texto. Para a conferência, precisa do Paperleaf 1.1.0.
 - **Novo na 1.16.0:** ligação com o **Paperleaf** (a biblioteca de artigos). O tipo de destaque “Parâmetro” agora se chama **Dado-chave** e vai sozinho para a página do artigo, também quando foi feito no reMarkable. Notas digitadas e de voz ganham a marca **Enviar ao Paperleaf**, com o número do gráfico. No menu ⋯, **Enviar ao Paperleaf…** corta as figuras do PDF com as legendas e deixa escolher trechos, notas, dados-chave antigos e artigos para ler depois. O recorte manual também envia. O Paperleaf abre o Leitor na página do trecho.

@@ -6,7 +6,7 @@
 // Tudo passa antes por uma fila guardada no aparelho: só sai dela depois de entregue.
 import * as S from './store.js';
 import { db } from './db.js';
-import { h, clear, btn, modal, toast, uid, fold, debounce } from './util.js';
+import { h, clear, btn, modal, toast, uid, fold, debounce, catInfo } from './util.js';
 import { findDoi, crossref } from './ai.js';
 import { openPdf, getPage, pageText, pageNum, pageLabel, pdfjs, isDjvu } from './pdfdoc.js';
 import * as IX from './plindex.js';
@@ -169,9 +169,11 @@ export const avisar = (r, oq) => { const t = AVISO[r] || porque(); toast(oq ? oq
 const onde = a => ({ p: pageNum(a.pageKey) || '', pg: a.pageKey, y: Math.round(a.rects && a.rects[0] ? a.rects[0][1] : a.y || 0) });
 const ehDado = a => a.cat === 'parametro' && ((a.kind === 'hl' && (!a.style || a.style === 'highlight') && a.text && a.text !== '(continuação)') || (a.kind === 'note' && a.quote));
 const itemDado = a => Object.assign({ tipo: 'dado', id: a.id, q: a.kind === 'note' ? a.quote : a.text }, onde(a));
-const itemTrecho = a => Object.assign({ tipo: 'trecho', id: a.id, x: a.text, nota: a.note || '' }, onde(a));
+const itemTrecho = a => Object.assign({ tipo: 'trecho', id: a.id, x: a.text, nota: a.note || '', cat: a.cat || '' }, onde(a));
 const textoNota = a => (a.kind === 'note' ? a.text : a.note) || '';
 const temNota = a => (a.kind === 'hl' || a.kind === 'note') && !!(textoNota(a) || a.audioId);
+// trecho ou nota que já foi, mas com outro tipo (Importante, Dúvida, Citar) ou, antes da 1.18.0, sem o tipo
+const mudouTipo = (a, ex) => a.cat !== 'parametro' && (a.cat || '') !== (a.plC || '') && !!(a.plT || a.plN || (ex && (ex.i.includes('q_' + a.id) || ex.i.includes('n_' + a.id))));
 const sigNota = a => hash(JSON.stringify([textoNota(a), a.audioId || '', a.plFig || '']));
 function tituloNota(a) {
   const l = textoNota(a).split('\n').map(x => x.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || '';
@@ -180,7 +182,7 @@ function tituloNota(a) {
   return t && (t.match(/\$/g) || []).length % 2 === 0 ? t : (a.audioId && !t ? 'Nota de voz, ' : 'Nota do Leitor, ') + pageLabel(a.pageKey);
 }
 async function itemNota(a) {
-  const it = Object.assign({ tipo: 'nota', id: a.id, t: tituloNota(a), md: textoNota(a), q: a.kind === 'hl' ? a.text : '', fig: a.plFig || '', quando: a.created }, onde(a));
+  const it = Object.assign({ tipo: 'nota', id: a.id, t: tituloNota(a), md: textoNota(a), q: (a.kind === 'hl' ? a.text : a.quote) || '', cat: a.cat || '', fig: a.plFig || '', quando: a.created }, onde(a));
   const b = a.audioId && await S.audioBlob(a.audioId);
   if (b) it.voz = { b64: await blobToB64(b), type: b.type || 'audio/webm', dur: a.audioDur || 0 };
   return it;
@@ -192,7 +194,7 @@ const vistos = new Set();
 export async function varrer(docId) {
   const doc = await S.getDoc(docId), c = await cfg();
   if (!isArticle(doc)) return;
-  const itens = [], marcas = [];
+  const itens = [], marcas = [], tipos = [];
   let dados = 0;
   for (const a of await S.annots(docId)) {
     if (c.auto && ehDado(a) && Math.max(a.created || 0, a.catAt || 0) >= c.since) {
@@ -204,13 +206,21 @@ export async function varrer(docId) {
       if (a.plN !== s && !vistos.has(a.id + s)) { vistos.add(a.id + s); itens.push(await itemNota(a)); marcas.push([a, 'plN', s]); }
     }
   }
-  if (!itens.length) return;
-  const r = await enviar(doc, itens);
+  // sem resposta do outro app em 4 s, os tipos ficam para a próxima: nada pode segurar os dados-chave
+  const lido = await Promise.race([IX.lerIndice().then(() => true), new Promise(r => setTimeout(r, 4000, false))]);
+  // um Paperleaf antigo neste aparelho perderia os tipos: espera ele ser atualizado
+  if (lido && (IX.estado() === 'ausente' || IX.versao() >= 2)) {
+    const ex = noPaperleaf(doc), ids = new Set(marcas.filter(m => m[1] === 'plN').map(m => m[0].id));
+    for (const a of await S.annots(docId)) if (!ids.has(a.id) && mudouTipo(a, ex) && !vistos.has(a.id + ':' + a.cat)) { vistos.add(a.id + ':' + a.cat); tipos.push({ tipo: 'cat', id: a.id, cat: a.cat || '' }); marcas.push([a, 'plC', a.cat || '']); }
+  }
+  if (!itens.length && !tipos.length) return;
+  const r = await enviar(doc, [...itens, ...tipos]);
   for (const [a, k, s] of marcas) {
     const now = (await S.annots(docId)).find(x => x.id === a.id);
-    if (now) { now[k] = s; await S.putAnnot(now, { noUndo: true }); }
+    if (now) { now[k] = s; if (k === 'plN') now.plC = a.cat || ''; await S.putAnnot(now, { noUndo: true }); }
   }
-  avisar(r, dados === itens.length ? (dados === 1 ? 'Dado-chave' : dados + ' dados-chave') : dados ? itens.length + ' itens' : itens.length === 1 ? 'Nota' : itens.length + ' notas');
+  if (!itens.length) return;   // só o tipo mudou: vai em silêncio
+  avisar(r, dados === itens.length ? (dados === 1 ? 'Dado-chave' : dados + ' dados-chave') : dados ? itens.length + ' itens' : itens.length === 1 ? 'Comentário' : itens.length + ' comentários');
 }
 
 const filaDocs = new Set();
@@ -237,7 +247,7 @@ export async function startPaperleaf() {
   S.on('sync', st => { if (st.state === 'idle') tentar().catch(() => {}); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) IX.lerIndice(), tentar().catch(() => {}); });
   // dados-chave que chegaram enquanto o app estava fechado
-  for (const a of await S.allAnnots()) if ((ehDado(a) && !a.pl && Math.max(a.created || 0, a.catAt || 0) >= c.since) || (a.plNota && !a.plN)) filaDocs.add(a.docId);
+  for (const a of await S.allAnnots()) if ((ehDado(a) && !a.pl && Math.max(a.created || 0, a.catAt || 0) >= c.since) || (a.plNota && !a.plN) || mudouTipo(a)) filaDocs.add(a.docId);
   if (filaDocs.size) rodar();
   await tentar();
 }
@@ -386,7 +396,7 @@ export async function criarNota(app, doc) {
   const { art } = await artMeta(doc), t = 'Notas: ' + limpa(art.t);
   const d = await (await import('./textdoc.js')).createTextDoc(t);
   d.md = '# ' + t + '\n\n[Abrir o PDF](leitor://' + doc.id + '/p1)\n\n';
-  if (art.doi) d.meta = Object.assign({}, d.meta, { doi: art.doi });
+  d.meta = Object.assign({}, d.meta, { artigo: doc.id }, art.doi ? { doi: art.doi } : {});
   d.projects = (doc.projects || []).slice();
   await S.saveDoc(d, { noUndo: true });
   await app.openDoc(d.id);
@@ -401,7 +411,7 @@ export async function openSend(doc) {
   const c = await cfg(), enviados = new Set(c.enviados[doc.id] || []), fora = new Set(c.fora[doc.id] || []);
   const anns = (await S.annots(doc.id)).slice().sort((a, b) => pageNum(a.pageKey) - pageNum(b.pageKey) || onde(a).y - onde(b).y);
   const later = (await S.readLater()).filter(x => x.fromDocId === doc.id);
-  const textos = (await S.allDocs()).filter(d => d.kind === 'text' && d.meta && d.meta.doi);
+  const textos = (await S.allDocs()).filter(d => d.kind === 'text' && d.meta && (d.meta.doi || d.meta.artigo));
   const linhas = [];
   // rid: como o item se chama no Paperleaf, para saber se já está lá (ou se foi apagado lá)
   const linha = (key, txt, sub, faz, { rid, ja, marca } = {}) => {
@@ -438,21 +448,21 @@ export async function openSend(doc) {
   const tudo = h('button.sbtn.small', { type: 'button', onclick: () => marcar(linhas, linhas.some(l => !l.cb.checked)) }, 'Marcar tudo');
   const corpo = h('div', h('p', titulo), bl.el,
     h('div.inrow.pltudo', resumo, tudo),
-    secao('Notas', notas.map(a => linha('n:' + a.id, textoNota(a) || 'Nota de voz', pl(a), () => itemNota(a), { rid: 'n_' + a.id, ja: !!a.plN, marca: [a, 'plN', () => sigNota(a)] }))),
+    secao('Comentários', notas.map(a => linha('n:' + a.id, textoNota(a) || 'Nota de voz', pl(a), () => itemNota(a), { rid: 'n_' + a.id, ja: !!a.plN, marca: [a, 'plN', () => sigNota(a)] })), 'As notas que você fez dentro do PDF. No Paperleaf ficam na aba Comentários.'),
     sTxt,
-    secao('Dados-chave ainda não enviados', dados.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => hash(itemDado(a).q)] })), 'Os antigos “Parâmetro”. Os novos vão sozinhos.'),
-    secao('Trechos destacados', tre.map(a => linha('t:' + a.id, a.text, pl(a), () => itemTrecho(a), { rid: 'q_' + a.id, ja: !!a.plT, marca: [a, 'plT', () => '1'] }))),
+    secao('Dados-chave ainda não enviados', dados.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => hash(itemDado(a).q)] })), 'Os antigos “Parâmetro”. Os novos vão sozinhos. Uma frase sem número vira citação-chave.'),
+    secao('Trechos destacados', tre.map(a => linha('t:' + a.id, a.text, [a.cat && catInfo(a.cat).label, pl(a)].filter(Boolean).join(' · '), () => itemTrecho(a), { rid: 'q_' + a.id, ja: !!a.plT, marca: [a, 'plT', () => '1'] })), 'Cada um vai para a coluna do seu tipo: Importante, Dúvida, Citar ou só destacado.'),
     secao('Do Digest', dg.map(it => linha('g:' + it.id, it.quote || it.note || 'Imagem', it.page ? 'p. ' + it.page : '', () => itensDigest(it), { rid: (it.images.length ? 'f_dg' : it.quote ? 'q_dg' : 'n_dg') + it.id + (it.images.length ? '_0' : '') }))),
     h('section.plsec', h('h3', 'Figuras do PDF'), figSt, figs),
     secao('Para ler depois', later.map(x => linha('l:' + x.id, x.title || x.ref, [x.venue, x.year].filter(Boolean).join(', '), () => ({ tipo: 'later', id: x.id, doi: norm(x.doi), t: x.title, au: (x.authors || []).map(nome), j: x.venue || '', y: String(x.year || ''), c: x.cites })))));
   // textos .md que já têm este DOI
   let doiTxt = null;
   function verTextos() {
-    const doi = bl.st.art ? bl.st.art.doi : ''; if (doi === doiTxt) return; doiTxt = doi;
+    const doi = bl.st.art ? bl.st.art.doi || '' : ''; if (doi === doiTxt) return; doiTxt = doi;
     for (const l of linhas.filter(l => sTxt.contains(l.cb))) linhas.splice(linhas.indexOf(l), 1);
     clear(sTxt);
-    const L = doi ? textos.filter(d => norm(d.meta.doi) === doi) : [];
-    const s = secao('Textos .md deste artigo', L.map(d => linha('x:' + d.id, d.name, d.plTxt && d.plTxt !== sigTexto(d) ? 'mudou desde o último envio' : '', () => itensTexto(d), { rid: d.plTxt && d.plTxt !== sigTexto(d) ? '' : 'n_' + d.id, ja: d.plTxt === sigTexto(d), marca: [d, 'plTxt', () => sigTexto(d)] })));
+    const L = textos.filter(d => d.meta.artigo === doc.id || (doi && norm(d.meta.doi) === doi));
+    const s = secao('Notas .md deste artigo', L.map(d => linha('x:' + d.id, d.name, d.plTxt && d.plTxt !== sigTexto(d) ? 'mudou desde o último envio' : '', () => itensTexto(d), { rid: d.plTxt && d.plTxt !== sigTexto(d) ? '' : 'n_' + d.id, ja: d.plTxt === sigTexto(d), marca: [d, 'plTxt', () => sigTexto(d)] })), 'Vão para “Minhas notas”, em Meu material.');
     if (s) sTxt.appendChild(s);
   }
   const auto = h('input', { type: 'checkbox' }); auto.checked = c.auto;
@@ -474,7 +484,7 @@ export async function openSend(doc) {
         c.enviados[doc.id] = [...new Set([...enviados, ...L.map(l => l.key)])];
         c.fora[doc.id] = linhas.filter(l => !l.cb.checked && !c.enviados[doc.id].includes(l.key)).map(l => l.key);
         await guardar();
-        for (const { marca } of L) if (marca) { const [a, k, v] = marca; a[k] = v(); if (k === 'plTxt') await S.saveDoc(a); else await S.putAnnot(a, { noUndo: true }); }
+        for (const { marca } of L) if (marca) { const [a, k, v] = marca; a[k] = v(); if (k === 'plT' || k === 'plN') a.plC = a.cat || ''; if (k === 'plTxt') await S.saveDoc(a); else await S.putAnnot(a, { noUndo: true }); }
         fechar(); avisar(r, L.length === 1 ? '1 item' : L.length ? L.length + ' itens' : 'Artigo');
       } catch (e) { console.error(e); conta(); toast('Não consegui enviar: ' + e.message, 6000); }
     } },
@@ -531,6 +541,7 @@ export const rotuloEnvio = d => noPaperleaf(d) ? 'No Paperleaf: enviar o que fal
 export async function aoAbrir(doc) {
   if (!isArticle(doc) || avisados.has(doc.id)) return;
   const c = await cfg(); await IX.lerIndice();
+  filaDocs.add(doc.id); rodar();
   if (IX.vazio() || avisados.has(doc.id)) return;
   avisados.add(doc.id);
   let ex = noPaperleaf(doc);
@@ -547,7 +558,7 @@ const nome = s => { const p = String(s).trim().split(/\s+/); return { f: p.pop()
 // "Fig. 3. Espectro…" vira "Espectro…" (o número já vai à parte)
 const semNumero = t => String(t || '').replace(/^\s*(?:supplementary\s+)?fig(?:ure|ura)?s?\s*\.?\s*S?\d+\s*[.:|–—-]?\s*/i, '');
 
-export async function sendAnnot(a, doc) { await preparar(); avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? 'Dado-chave' : 'Trecho'); }
+export async function sendAnnot(a, doc) { await preparar(); avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? 'Dado-chave' : 'Trecho'); if (!ehDado(a)) { a.plT = '1'; a.plC = a.cat || ''; await S.putAnnot(a, { noUndo: true }); } }
 export async function sendText(doc, q, pageKey, y) { await preparar(); avisar(await enviar(doc, [{ tipo: 'trecho', id: hash(doc.id + pageKey + q), x: q, p: pageNum(pageKey) || '', pg: pageKey, y: Math.round(y || 0) }]), 'Trecho'); }
 
 // ---------- recorte na página ----------

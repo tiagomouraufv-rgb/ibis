@@ -6,10 +6,11 @@ import { isAndroidApp, nativeCall, openUri } from './platform.js';
 export const normDoi = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '');
 const semTag = t => fold(String(t || '').replace(/<[^>]+>/g, '')).replace(/[^a-z0-9]+/g, ' ').trim();
 
-let est = 'ausente', arts = [], bruto = '';   // est: ok | ausente (sem Paperleaf aqui) | antigo (precisa atualizar)
+let est = 'ausente', arts = [], bruto = '', ver = 0;   // est: ok | ausente (sem Paperleaf aqui) | antigo (precisa atualizar)
 const subs = new Set();
 export const aoMudarIndice = f => { subs.add(f); return () => subs.delete(f); };
 export const estado = () => est;
+export const versao = () => ver;   // 2: o Paperleaf (1.4.0) já entende o tipo dos destaques
 export const vazio = () => !arts.length;
 
 async function ler() {
@@ -31,8 +32,8 @@ export function lerIndice() {
     let e = 'antigo', t = '';
     try { [e, t] = await ler(); } catch (x) { console.warn('índice do Paperleaf', x); }
     if (e === est && t === bruto) return;
-    let L = [];
-    try { const o = JSON.parse(t || '{}'); L = Array.isArray(o.arts) ? o.arts : []; } catch (x) { e = 'antigo'; }
+    let L = []; ver = 0;
+    try { const o = JSON.parse(t || '{}'); ver = o.v || 0; L = Array.isArray(o.arts) ? o.arts : []; } catch (x) { e = 'antigo'; }
     est = e; bruto = t; arts = L;
     subs.forEach(f => f());
   })().finally(() => { lendo = null; }));
@@ -46,7 +47,7 @@ export function achar({ doi, doc, t }) {
 }
 // "3 notas, 2 dados-chave e 1 gráfico"
 export function contagem(a) {
-  const p = [['nota', 'nota', 'notas'], ['dado', 'dado-chave', 'dados-chave'], ['fig', 'gráfico', 'gráficos'], ['trecho', 'trecho', 'trechos']]
+  const p = [['nota', 'nota', 'notas'], ['com', 'comentário', 'comentários'], ['cita', 'citação-chave', 'citações-chave'], ['dado', 'dado-chave', 'dados-chave'], ['fig', 'gráfico', 'gráficos'], ['trecho', 'trecho', 'trechos']]
     .filter(([k]) => a.n[k]).map(([k, um, n]) => a.n[k] + ' ' + (a.n[k] === 1 ? um : n));
   return p.length > 1 ? p.slice(0, -1).join(', ') + ' e ' + p[p.length - 1] : p[0] || '';
 }

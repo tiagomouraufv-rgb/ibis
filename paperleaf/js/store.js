@@ -156,14 +156,20 @@ export const arts = () => todos('art');
 export const temas = () => once('temas', () => { const ok = t => !t.pai || (vivo(t.pai) && ok(get(t.pai))); return todos('tema').filter(ok).sort(porTitulo); });
 export const tecs = () => once('tecs', () => [...todos('tec')].sort(porTitulo));
 const doArt = k => once('va:' + k, () => todos(k).filter(r => vivo(r.art)));
-export const dados = () => doArt('dado'), figs = () => doArt('fig'), trechos = () => doArt('trecho'), laters = () => doArt('later');
+// Dado-chave sem número é uma citação-chave: o que vale é a frase. "cit" (1) é a escolha feita à mão.
+// Um número solto, sem unidade, no meio de uma frase longa ("ver a Ref. 12") não conta como valor.
+const semValor = d => !d.v || (d.v === d.v0 && !d.u && !d.g && String(d.q).trim().split(/\s+/).length > 8);
+export const ehCita = d => d.k === 'dado' && !!d.q && (!!d.cit || semValor(d));
+export const dados = () => once('dados', () => doArt('dado').filter(d => !ehCita(d))), citas = () => once('citas', () => doArt('dado').filter(ehCita)), figs = () => doArt('fig'), trechos = () => doArt('trecho'), laters = () => doArt('later');
 // uma nota que liga vários artigos continua viva se um deles for apagado
 export const notas = () => once('notas', () => todos('nota').map(n => n.arts.every(vivo) ? n : { ...n, arts: n.arts.filter(vivo) }).filter(n => n.arts.length).sort((a, b) => (b.criada || b.up) - (a.criada || a.up)));
 export const posts = () => todos('post');
 const pag = r => parseFloat(r.p) || 1e6, numero = f => parseFloat(nkey(f.n).replace(/\D/g, '')) || 1e6;
 export const dadosDe = a => dados().filter(d => d.art === a).sort((x, y) => pag(x) - pag(y));
 export const figsDe = a => figs().filter(f => f.art === a).sort((x, y) => numero(x) - numero(y) || pag(x) - pag(y));
-export const trechosDe = a => trechos().filter(q => q.art === a).sort((x, y) => pag(x) - pag(y));
+export const citasDe = a => citas().filter(d => d.art === a).sort((x, y) => pag(x) - pag(y));
+// o destaque que virou dado-chave no Leitor depois de enviado não aparece duas vezes
+export const trechosDe = a => trechos().filter(q => q.art === a && !(q.id.startsWith('q_') && vivo('d_' + q.id.slice(2)))).sort((x, y) => pag(x) - pag(y));
 
 export const kids = id => temas().filter(t => (t.pai || '') === id);
 export const path = t => t.pai && get(t.pai) ? path(get(t.pai)) + ' / ' + t.t : t.t;
@@ -194,6 +200,21 @@ export function figDaNota(n) {
 export const notasDaFig = f => notas().filter(n => figDaNota(n) === f);
 // se a nota é de um gráfico que ainda está só nos "cortados do PDF", ele passa para os guardados
 export async function puxar(n) { const f = figDaNota(n); if (f && f.auto) { await patch(f.id, { auto: undefined }); return true; } return false; }
+
+// Comentário: nota que nasceu dentro do PDF, no Leitor. Um texto .md do Leitor preso ao artigo não tem lugar na página e é nota sua.
+export const ehComentario = n => n.k === 'nota' && n.de === 'Leitor' && n.arts.length < 2 && !!(n.src || n.id.startsWith('n_dg'));
+export const comentariosDe = a => notas().filter(n => n.arts[0] === a && ehComentario(n)).sort((x, y) => pag(x) - pag(y) || (x.src?.y || 0) - (y.src?.y || 0));
+// o comentário feito no mesmo destaque de um trecho ou de um dado-chave
+export const comentarioDe = r => /^[qd]_/.test(r.id) && vivo('n_' + r.id.slice(2)) ? get('n_' + r.id.slice(2)) : null;
+// tipos de destaque do Leitor (os mesmos ids e cores de lá); o dado-chave tem o seu lugar
+export const CATS = [['importante', 'Importante', '#FFB866'], ['duvida', 'Dúvida', '#9CCBFA'], ['citar', 'Citar', '#A6E3A1'], ['', 'Só destacado', '#FFE36E']];
+// trechos por tipo; o destaque que tem comentário entra com o texto destacado
+export function porCategoria(a) {
+  const T = trechosDe(a), tem = new Set(T.map(q => q.id.slice(2)));
+  for (const n of comentariosDe(a)) if (n.q && n.cat !== 'parametro' && !tem.has(n.id.slice(2)) && !vivo('d_' + n.id.slice(2))) T.push({ id: n.id, x: n.q, p: n.p, src: n.src, cat: n.cat, com: n });
+  T.sort((x, y) => pag(x) - pag(y) || (x.src?.y || 0) - (y.src?.y || 0));
+  return CATS.map(([id, nome, cor]) => ({ id, nome, cor, L: T.filter(q => (CATS.some(c => c[0] === q.cat) ? q.cat : '') === id) }));
+}
 
 // ---------- autores ----------
 export const nomeAutor = a => typeof a === 'string' ? a : [a.g, a.f].filter(Boolean).join(' ');
