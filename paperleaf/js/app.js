@@ -5,6 +5,7 @@ import * as OA from './oa.js';
 import * as D from './dialogs.js';
 import * as E from './editor.js';
 import * as P from './pages.js';
+import * as Vis from './visor.js';
 import * as B from './backup.js';
 import * as Drive from './drive.js';
 import { V } from './pages.js';
@@ -21,19 +22,19 @@ let velho = false, alvo = null, desenhada = '';
 // ---------- navegação (endereço depois do #) ----------
 function lerRota() {
   const [v = 'home', a = '', b = ''] = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
-  const era = V.view + V.id + V.tab;
+  const era = V.view + V.id + V.tab + V.tt;
   if (['art', 'tema', 'tec'].includes(v) && S.vivo(a)) {
-    if (v !== V.view || a !== V.id) { V.open = ''; V.flt = ''; V.listas = null; if (v === 'art' && !alvo?.ft) V.ft = S.figsDe(a).some(f => !f.auto) || !S.figsDe(a).length ? 'meus' : 'auto'; }
-    V.view = v; V.id = a; V.tab = v === 'art' && ['cita', 'citado', 'ler'].includes(b) ? b : 'meu';
+    if (v !== V.view || a !== V.id) { V.open = ''; V.flt = ''; V.gf = ''; V.listas = null; if (v === 'art' && !alvo?.ft) V.ft = S.figsDe(a).some(f => !f.auto) || !S.figsDe(a).length ? 'meus' : 'auto'; }
+    V.view = v; V.id = a; V.tab = v === 'art' && ['cita', 'citado', 'ler'].includes(b) ? b : 'meu'; if (v === 'tema') V.tt = ['dados', 'graficos'].includes(b) ? b : 'revisao';
   } else if (v === 'config' || v === 'lixeira') { V.view = v; V.id = ''; } else { V.view = 'home'; V.id = ''; if (a) V.ht = a; }
-  return era !== V.view + V.id + V.tab;
+  return era !== V.view + V.id + V.tab + V.tt;
 }
 function ir(rota, o) {
   alvo = o || null; if (o?.ft) V.ft = o.ft;
-  if (D.aberto()) D.fechar(true);
+  Vis.fechar(); if (D.aberto()) D.fechar(true);
   if ('#/' + rota === location.hash) desenhar(true); else location.hash = '#/' + rota;
 }
-window.addEventListener('hashchange', () => { if (D.aberto()) D.fechar(true); lerRota(); desenhar(true); });
+window.addEventListener('hashchange', () => { Vis.fechar(); if (D.aberto()) D.fechar(true); lerRota(); desenhar(true); });
 
 async function desenhar(topo) {
   velho = false; const y = scrollY, rota = V.view + V.id;
@@ -55,7 +56,10 @@ async function encher(el) {
   const id = el.dataset.b, u = await S.blobUrl(id); if (!el.isConnected || el.dataset.b !== id) return;
   if (u) { el.src = u; el.removeAttribute('data-falta'); } else el.dataset.falta = '1';
 }
-new MutationObserver(L => { for (const m of L) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches?.('[data-b]')) encher(n); n.querySelectorAll?.('[data-b]').forEach(encher); } }).observe(document.body, { childList: true, subtree: true });
+// na aba de gráficos do tema podem ser centenas: cada imagem só é carregada quando chega perto da tela
+const perto = new IntersectionObserver(L => L.forEach(e => { if (e.isIntersecting) { perto.unobserve(e.target); encher(e.target); } }), { rootMargin: '800px' });
+const pedir = el => el.closest('.gal') ? perto.observe(el) : encher(el);
+new MutationObserver(L => { for (const m of L) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches?.('[data-b]')) pedir(n); n.querySelectorAll?.('[data-b]').forEach(pedir); } }).observe(document.body, { childList: true, subtree: true });
 window.addEventListener('pl-blobs', () => document.querySelectorAll('[data-falta]').forEach(encher));
 
 // ---------- citações ----------
@@ -101,6 +105,13 @@ async function baixar(fn, preparando = 'Preparando…') {
   catch (e) { console.error(e); say('Não consegui gerar o arquivo: ' + e.message, 6000); }
 }
 
+// ---------- gráfico em tela cheia ----------
+// as setas passam pelos gráficos do mesmo lugar: a aba do tema, os gráficos do artigo, a nota ou a cover letter
+function ver(v, b) {
+  const L = [...(b.closest('#gal,.figs,.cims,.draft,.pv,#em,dialog') || b.parentElement).querySelectorAll('[data-a=ver]')];
+  Vis.ver(L.map(x => ({ v: x.dataset.v, l: x.dataset.l })), L.indexOf(b), !D.aberto() && V.view !== 'art');
+}
+
 // ---------- Leitor ----------
 function abrirNoLeitor(r, extra = {}) {
   const a = r.k === 'art' ? r : S.get(r.art), doc = r.src?.doc || (a.leitor || [])[0];
@@ -128,7 +139,9 @@ const T = {
   ht: v => { V.ht = v; history.replaceState(null, '', '#/home/' + v); render().then(() => $(`[data-a=ht][data-v="${v}"]`)?.focus()); },
   semTema: () => { V.hs = 's'; ir('home/todos'); }, menu: (v, b) => { const m = b.nextElementSibling, o = m.hidden; fecharMenus(); m.hidden = !o; b.setAttribute('aria-expanded', o); },
   art: (v, b) => ir('art/' + v, { to: b.dataset.to, ft: b.dataset.ft }), tema: v => ir('tema/' + v), tec: v => ir('tec/' + v),
-  tab: v => { V.open = ''; V.flt = ''; history.replaceState(null, '', '#/art/' + V.id + (v === 'meu' ? '' : '/' + v)); V.tab = v; render(); },
+  tab: v => { V.open = ''; V.flt = ''; V.gf = ''; history.replaceState(null, '', '#/art/' + V.id + (v === 'meu' ? '' : '/' + v)); V.tab = v; render(); },
+  tt: v => { V.tt = v; history.replaceState(null, '', '#/tema/' + V.id + (v === 'revisao' ? '' : '/' + v)); return render().then(() => $(`[data-a=tt][data-v="${v}"]`)?.focus()); },
+  ver, carta: D.carta, lerCarta: D.lerCarta,
   con: v => { V.con = v; render(); }, ft: v => { V.ft = v; render(); },
   fechar: () => D.fechar(), fx: (v, b) => D.formula(v, b.dataset.w),
   novoArt: v => D.novoArt(v), editArt: D.editArt, escolherTemas: D.escolherTemas, escolherArts: () => D.escolherArts(V.id), espiar: D.espiar,
@@ -139,7 +152,7 @@ const T = {
   novaNota: id => E.editor({ tipo: 'nota', arts: [id], t: '', md: '' }), nota: E.abrirNota, gravar: D.gravar,
   ligar: E.ligar,
   rascunho: () => { const t = S.get(V.id); E.editor({ tipo: 'tema', id: t.id, arts: S.artsDoTema(t), t: t.t, md: t.md || '' }); },
-  tabela: async () => { const t = S.get(V.id), L = P.porGrandeza(S.dados().filter(d => S.artsDoTema(t).includes(d.art))).flat(); await S.patch(t.id, { md: ((t.md || '').trim() + '\n\n' + D.mdTabela(L)).trim() + '\n' }); await render(); $('#rasc').scrollIntoView(); say('Tabela copiada para o fim do rascunho.'); },
+  tabela: async () => { const t = S.get(V.id), L = P.porGrandeza(S.dados().filter(d => S.artsDoTema(t).includes(d.art))).flat(); await S.patch(t.id, { md: ((t.md || '').trim() + '\n\n' + D.mdTabela(L)).trim() + '\n' }); await T.tt('revisao'); $('#rasc')?.scrollIntoView(); say('Tabela copiada para o fim da nota de revisão.'); },
   dado: D.dado, trecho: D.trecho, pit: D.postit, usoTec: v => D.usoTec(v), verTec: D.verTec, edTec: D.editTec, figTec: v => D.usoTec(S.get(v).tec, v),
   comparar: D.comparar, editFig: D.editFig, importarFigs: v => D.importarFigs(v), guardarFig: async id => { await S.patch(id, { auto: undefined }); render(); say('Guardado nas suas. A legenda foi junto.'); },
   revisar: id => D.revisar(id, f => abrirNoLeitor(S.get(f), { recortar: f, n: S.get(f).n, cap: S.get(f).cap, box: S.get(f).box ? JSON.stringify(S.get(f).box) : '' })), recorteLeitor: id => abrirNoLeitor(S.get(id), { recortar: 'novo' }),
@@ -166,6 +179,7 @@ document.addEventListener('click', e => {
 M.addEventListener('input', e => {
   if (e.target.id === 'hs') { V.hs = e.target.value; $('#hl').innerHTML = P.todosLista(); }
   else if (e.target.id === 'flt') { V.flt = e.target.value; $('#lst').innerHTML = P.lista(); }
+  else if (e.target.id === 'gflt' || e.target.id === 'gsel') { if (e.target.id === 'gflt') V.gf = e.target.value; else V.gs = !!e.target.value; $('#gal').innerHTML = P.galLista(); }
   else if (e.target.id === 'srt') { V.sort = e.target.value; $('#lst').innerHTML = P.lista(); }
 });
 M.addEventListener('change', async e => {
@@ -188,7 +202,8 @@ function buscar() {
     ...S.figs().filter(f => hit(f.n, f.cap, (f.tags || []).join(' '))).map(f => op('art', f.art, 'Gráfico: ' + pvw(f.cap || f.n, 140), `${tA(f.art)}${f.p ? ', p. ' + esc(f.p) : ''}${f.auto ? ', cortado do PDF' : ''}`, ` data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}"`)),
     ...S.notas().filter(n => hit(n.t, n.md, ...n.arts.map(a => g(a).t))).map(n => op('nota', n.id, 'Nota: ' + esc(n.t), n.arts.map(tA).join(' e '))),
     ...S.trechos().filter(q => hit(q.x, q.note, (q.tags || []).join(' '))).map(q => op('art', q.art, 'Trecho: “' + pvw(q.x, 140) + '”', tA(q.art), ' data-to="trechos"')),
-    ...S.posts().filter(p => S.vivo(p.em.split(':')[1]) && hit(p.x)).map(p => { const [k, i] = p.em.split(':'); return op(k, i, 'Post-it: ' + pvw(p.x, 140), rt(g(i).t)); }),
+    ...S.posts().filter(p => S.vivo(p.em.split(':')[1]) && hit(p.x)).map(p => { const [k, i] = p.em.split(':'); return op(...(k === 'tema' && ['dtema', 'graficos'].includes(p.on) ? ['ir', `tema/${i}/${p.on === 'dtema' ? 'dados' : 'graficos'}`] : [k, i]), 'Post-it: ' + pvw(p.x, 140), rt(g(i).t)); }),
+    ...S.arts().filter(a => a.carta && hit(a.carta.md, a.carta.tx)).map(a => op('art', a.id, 'Cover letter de: ' + rt(a.t), esc(a.y), ' data-to="carta"')),
     ...S.arts().filter(a => !hit(a.t, S.autores(a), a.j, a.y, a.brief, a.doi) && hit(a.t, a.abs)).map(a => op('art', a.id, 'No abstract de: ' + rt(a.t), esc(a.y))),
   ];
   R.innerHTML = L.slice(0, 60).join('') + (L.length > 60 ? `<p class="s" style="padding:12px 14px">E mais ${L.length - 60}. Escreva mais uma palavra.</p>` : '') || '<p class="s" style="padding:12px 14px">Nada encontrado.</p>'; R.hidden = false;
@@ -201,7 +216,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#res').
 window.__voltar = () => {
   if (!$('#res').hidden) { $('#res').hidden = true; return true; }
   if (document.querySelector('.menu>div:not([hidden])')) { fecharMenus(); return true; }
-  if (D.fechar()) return true;
+  if (Vis.fechar() || D.fechar()) return true;
   if (V.view !== 'home') { history.back(); return true; }
   return false;
 };

@@ -40,7 +40,7 @@ export function editor(n, sujoJa) {
   const tit = { tec: 'Nome da técnica', tema: 'Nome do tema', nota: 'Título da nota' }[n.tipo], outro = S.arts().some(a => !n.arts.slice(0, 1).includes(a.id));
   const soDeste = { nota: 'deste artigo', tema: 'deste tema', tec: 'dos artigos que a usam' }[n.tipo];
   let latex = innerWidth > 900 && localStorage.getItem('paperleaf-latex') !== '0';
-  abrir(`<div class="fcab"><button type="button" data-a="fechar">Fechar</button><span class="fnome">${{ nota: n.id ? 'Nota' : 'Nova nota', tema: 'Rascunho do tema', tec: 'Explicação da técnica' }[n.tipo]}</span>${n.id ? `<div class="menu"><button type="button" data-a="menu" aria-expanded="false">Mais</button><div hidden><button type="button" data-a="hist" data-v="${n.id}">Histórico de edições</button>${nota ? `<button type="button" data-a="baixarMd" data-v="${n.id}">Baixar em .md</button><button type="button" data-a="apagar" data-v="${n.id}" class="dan">Apagar a nota</button>` : ''}</div></div>` : ''}<button type="button" class="pri" id="es">Salvar</button></div>
+  abrir(`<div class="fcab"><button type="button" data-a="fechar">Fechar</button><span class="fnome">${{ nota: n.id ? 'Nota' : 'Nova nota', tema: 'Nota de revisão do tema', tec: 'Explicação da técnica' }[n.tipo]}</span>${n.id ? `<div class="menu"><button type="button" data-a="menu" aria-expanded="false">Mais</button><div hidden><button type="button" data-a="hist" data-v="${n.id}">Histórico de edições</button>${nota ? `<button type="button" data-a="baixarMd" data-v="${n.id}">Baixar em .md</button><button type="button" data-a="apagar" data-v="${n.id}" class="dan">Apagar a nota</button>` : ''}</div></div>` : ''}<button type="button" class="pri" id="es">Salvar</button></div>
 <div class="fbar" role="toolbar" aria-label="Formatar o texto">${bt('des', IC.des, 'Desfazer (Ctrl+Z)')}${bt('ref', IC.ref, 'Refazer')}<i></i>${BT.map(g => g.map(x => bt(...x)).join('')).join('<i></i>')}<i></i>${bt('eq', '$x$', 'Fórmula no texto')}${bt('eqs', '$$', 'Fórmula separada')}${bt('link', IC.link, 'Link')}</div>
 <div class="fesq" role="toolbar" aria-label="Inserir">${bt('fig', IC.fig + '<span>Figura</span>', 'Inserir uma figura deste aparelho')}${bt('yt', IC.yt + '<span>YouTube</span>', 'Inserir um vídeo do YouTube')}${bt('tab', IC.tab + '<span>Tabela</span>', 'Criar uma tabela')}${bt('latex', '<b class="sig">Σ</b><span>LaTeX</span>', 'Mostrar ou esconder os símbolos', 'fsig')}</div>
 <div class="fpag" id="fpag"><div class="fcol"><input id="et" class="ftit" autocomplete="off" aria-label="${tit}" placeholder="${tit}" value="${esc(n.t)}">${nota ? '<details class="fdet" id="fdet"><summary id="fres"></summary><div id="fcam"></div></details>' : ''}${old?.voz ? audio(old) : ''}${old?.q ? `<blockquote class="qt" style="margin:12px 0 0">“${rt(old.q)}”</blockquote>` : ''}<div id="fol" class="draft"></div></div></div>
@@ -118,7 +118,7 @@ function video() {
   $('#yf').onsubmit = e => { e.preventDefault(); const u = url(); if (u) pronto(() => F.inserir(u, true)); };
 }
 // fotos de celular são grandes demais para sincronizar: reduz as que passam de 2000 px
-async function menor(f) {
+export async function menor(f) {
   try {
     const b = await createImageBitmap(f), m = Math.max(b.width, b.height); if (m <= 2000 || f.type === 'image/gif') return f;
     const c = document.createElement('canvas'); c.width = Math.round(b.width * 2000 / m); c.height = Math.round(b.height * 2000 / m); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);

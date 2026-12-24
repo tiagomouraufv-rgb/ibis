@@ -34,6 +34,7 @@ function mdArt(id, c) {
   const T = S.temasDe(id); if (T.length) s += 'Temas: ' + T.map(S.path).join('; ') + '\n\n';
   if (a.brief) s += '## Nota breve\n\n' + a.brief + '\n\n';
   s += pits('art:' + id);
+  if (a.carta && (a.carta.md || a.carta.im?.length)) s += '## Cover letter\n\n' + (a.carta.md ? externo(a.carta.md, c) + '\n\n' : '') + (a.carta.im || []).map(x => `![${cell(x.n)}](${c.up}${c.img(x.b, 'cover letter ' + S.autoresCurto(a) + ' ' + (a.y || '') + ' ' + x.n)}.EXT:${x.b})\n\n`).join('');
   if (a.abs) s += '## Abstract\n\n' + a.abs + '\n\n';
   if (D.length) s += '## Dados-chave\n\n' + tabela(D);
   if (U.length) s += '## Técnicas experimentais\n\n' + U.map(u => `- **${u.tec.t}**${u.c || u.p ? ': ' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') : ''}`).join('\n') + '\n\n';

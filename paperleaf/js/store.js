@@ -129,7 +129,7 @@ export async function limpar() {
   for (const id of await db.keys('blobs')) if (!usados.has(id) && !recentes.has(id)) ops.push(['blobs', id, true]);
   if (ops.length) { bump(); await db.batch(ops); }
 }
-export const blobsDe = r => [r.b, r.b0, r.voz?.b, ...(r.md?.includes('](img:') ? [...r.md.matchAll(/\]\(img:([\w-]+)\)/g)].map(m => m[1]) : [])].filter(Boolean);
+export const blobsDe = r => [r.b, r.b0, r.voz?.b, ...(r.carta?.im || []).map(x => x.b), ...(r.md?.includes('](img:') ? [...r.md.matchAll(/\]\(img:([\w-]+)\)/g)].map(m => m[1]) : [])].filter(Boolean);
 export function blobsUsados() {
   const s = new Set();
   for (const r of R.values()) blobsDe(r).forEach(b => s.add(b));
@@ -239,6 +239,7 @@ export async function juntarArts(fica, sai) {
   const A = get(fica), B = get(sai), L = [];
   const lista = (x, y, key) => { const v = [...(x || [])]; for (const i of y || []) if (!v.some(j => key(j) === key(i))) v.push(i); return v; };
   L.push({ ...A, abs: A.abs || B.abs, brief: [A.brief, B.brief].filter(Boolean).join('\n'), au: A.au?.length ? A.au : B.au, j: A.j || B.j, y: A.y || B.y,
+    carta: A.carta && B.carta ? { md: [A.carta.md, B.carta.md].filter(Boolean).join('\n\n'), im: lista(A.carta.im, B.carta.im, x => x.b), tx: [A.carta.tx, B.carta.tx].filter(Boolean).join(' ') } : A.carta || B.carta,
     temas: lista(A.temas, B.temas, x => x), uso: lista(A.uso, B.uso, x => x.t), leitor: lista(A.leitor, B.leitor, x => x) });
   for (const r of R.values()) {
     if (r.z || r.id === sai || r.k === 'oa') continue;

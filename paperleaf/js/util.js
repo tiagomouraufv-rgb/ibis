@@ -31,9 +31,9 @@ export function cleanDoi(s) {
   return d.toLowerCase();
 }
 
-let tm;
+let tm, aviso;   // o aviso fica guardado aqui: a janela em que ele apareceu pode ter sido esvaziada
 export function say(t, ms = 3600) {
-  const e = $('#toast'); e.textContent = t; e.hidden = false;
+  const e = aviso ||= $('#toast'); e.textContent = t; e.hidden = false;
   // dentro de uma janela <dialog>, o aviso precisa estar nela para aparecer por cima
   const d = [...document.querySelectorAll('dialog[open]')].pop(); (d || document.body).appendChild(e);
   clearTimeout(tm); tm = setTimeout(() => { e.hidden = true; }, ms);

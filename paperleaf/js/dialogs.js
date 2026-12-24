@@ -4,8 +4,8 @@ import * as OA from './oa.js';
 import { db } from './db.js';
 import { $, esc, norm, pl, say, uid, debounce, quando, tempo, cleanDoi } from './util.js';
 import { rt, pvw, temFormula } from './md.js';
-import { V, md, val, desenho, aqui, audio } from './pages.js';
-import { editor } from './editor.js';
+import { V, md, val, desenho, ampliar, aqui, audio } from './pages.js';
+import { editor, menor } from './editor.js';
 import { lerFiguras, PEDIDO_CLAUDE } from './backup.js';
 import { copyText, isAndroidApp } from './platform.js';
 
@@ -191,12 +191,12 @@ export function usoTec(id, figId) {
 }
 
 // ---------- post-it ----------
-const lugares = () => V.view === 'art' ? [['topo', 'Topo da página'], ['abs', 'Abstract'], ['notas', 'Minhas notas'], ['dados', 'Dados-chave'], ['tecnicas', 'Técnicas'], ['graficos', 'Gráficos'], ['trechos', 'Trechos'], ...S.figsDe(V.id).filter(f => !f.auto).map(f => ['f:' + f.id, f.n])] : V.view === 'tema' ? [['topo', 'Topo da página'], ['dtema', 'Dados-chave lado a lado'], ['rasc', 'Rascunho da revisão'], ['graficos', 'Gráficos']] : [['topo', 'Topo da página'], ['oque', 'O que é']];
+const lugares = () => V.view === 'art' ? [['topo', 'Topo da página'], ['abs', 'Abstract'], ['notas', 'Minhas notas'], ['dados', 'Dados-chave'], ['tecnicas', 'Técnicas'], ['graficos', 'Gráficos'], ['trechos', 'Trechos'], ...S.figsDe(V.id).filter(f => !f.auto).map(f => ['f:' + f.id, f.n])] : V.view === 'tema' ? [['topo', 'Topo da página'], ['dtema', 'Dados-chave lado a lado'], ['rasc', 'Nota de revisão'], ...(S.kids(V.id).length ? [] : [['graficos', 'Gráficos']])] : [['topo', 'Topo da página'], ['oque', 'O que é']];
 export function postit(id) {
   const p = S.get(id) || { x: '', on: 'topo' };
   abrir(`<h2>${id ? 'Editar post-it' : 'Novo post-it'}</h2><form id="pf"><label style="margin-top:12px">O que você quer destacar<textarea id="pxx" required style="min-height:110px;font-family:inherit;font-size:16px;background:var(--mine);color:var(--mineink)">${esc(p.x)}</textarea></label>${fx('pxx')}<div id="pvv" class="pv pre" style="margin-top:10px"></div><label style="margin-top:12px">Colar em<select id="pon">${lugares().map(([v, n]) => `<option value="${v}"${v === p.on ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label><div class="bar end">${id ? `<button type="button" class="dan" data-a="apagar" data-v="${id}">Apagar</button>` : ''}${BF}<button class="pri">Salvar</button></div></form>`);
   previa('pxx', 'pvv');
-  $('#pf').onsubmit = tentar(async () => { const x = $('#pxx').value.trim(), on = $('#pon').value; if (!x) return; const r = await S.save({ ...(id ? p : { id: uid('p'), k: 'post', em: aqui() }), on, x }); if (on.startsWith('f:')) V.ft = 'meus'; fim('Post-it colado.'); $(`[data-a=pit][data-v="${r.id}"]`)?.scrollIntoView({ block: 'center' }); });
+  $('#pf').onsubmit = tentar(async () => { const x = $('#pxx').value.trim(), on = $('#pon').value; if (!x) return; const r = await S.save({ ...(id ? p : { id: uid('p'), k: 'post', em: aqui() }), on, x }); if (on.startsWith('f:')) V.ft = 'meus'; if (V.view === 'tema' && on !== 'topo') V.tt = { dtema: 'dados', graficos: 'graficos' }[on] || 'revisao'; fim('Post-it colado.'); $(`[data-a=pit][data-v="${r.id}"]`)?.scrollIntoView({ block: 'center' }); });
   $('#pxx').focus();
 }
 
@@ -229,6 +229,36 @@ export function gravar(art) {
   });
 }
 
+// ---------- cover letter ----------
+export function carta(id) {
+  const c = S.get(id).carta || {}, im = [...(c.im || [])]; let tx = c.tx || '', lendo = false;
+  abrir(`<h2>Cover letter</h2><form id="kf"><p class="s">Escolha o PDF ou uma imagem, cole o texto, ou use os dois.</p><div id="ki" class="cims"></div><div class="bar" style="margin-top:12px"><button type="button" id="ka">Escolher PDF ou imagem</button><span class="s" id="km" role="status"></span></div><label style="margin-top:14px">Texto${area('kt', c.md || '', 170)}</label>${fx('kt')}<div id="kp" class="pv pre" style="margin-top:10px"></div><div class="bar end">${BF}<button class="pri" id="ks">Salvar</button></div></form>`);
+  previa('kt', 'kp');
+  const lista = () => { $('#ki').innerHTML = im.map((x, i) => `<div><img data-b="${x.b}" alt="${esc(x.n)}"><button type="button" class="lk" data-tira="${i}" aria-label="Tirar ${esc(x.n)}">Tirar</button></div>`).join(''); $('#ki').querySelectorAll('[data-tira]').forEach(b => { b.onclick = () => { im.splice(+b.dataset.tira, 1); if (!im.length) tx = ''; estado.sujo = true; lista(); }; }); };
+  const ocupado = (on, t = '') => { lendo = on; if ($('#ks')) { $('#ks').disabled = $('#ka').disabled = on; $('#km').textContent = t; } };
+  lista();
+  $('#ka').onclick = () => nav.escolher('application/pdf,.pdf,image/*', true, async L => {
+    let cortou = '';
+    ocupado(true, 'Lendo…');
+    try {
+      for (const f of L) {
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+          const { paginasDoPdf, MAX } = await import('./pdf.js'), r = await paginasDoPdf(f, (i, n) => { if ($('#km')) $('#km').textContent = `Lendo a página ${i} de ${n}…`; });
+          for (const [i, b] of r.paginas.entries()) im.push({ b: await S.putBlob(b), n: 'página ' + (i + 1) });
+          tx = (tx + ' ' + r.texto).trim(); if (r.total > MAX) cortou = `Este PDF tem ${r.total} páginas. Guardei as ${MAX} primeiras.`;
+        } else if (f.type.startsWith('image/')) im.push({ b: await S.putBlob(await menor(f)), n: 'imagem ' + (im.length + 1) });
+        else throw new Error('use um PDF ou uma imagem. De um arquivo do Word, salve como PDF ou cole o texto.');
+      }
+    } catch (e) { console.error(e); say('Não consegui ler: ' + e.message, 7000); }
+    ocupado(false, cortou); if ($('#ki')) { estado.sujo = true; lista(); }
+  });
+  $('#kf').onsubmit = tentar(async () => {
+    if (lendo) return; const t = $('#kt').value.trim();
+    await S.patch(id, { carta: t || im.length ? { md: t, im, tx } : undefined }); fim(t || im.length ? 'Cover letter salva.' : 'Artigo sem cover letter.'); document.getElementById('carta')?.scrollIntoView({ block: 'center' });
+  });
+}
+export const lerCarta = id => abrir(`<div class="peek"><h2>Cover letter</h2><div class="draft">${md(S.get(id).carta.md)}</div><div class="bar end"><button data-a="fechar">Fechar</button><button class="pri" data-a="carta" data-v="${id}">Editar</button></div></div>`);
+
 // ---------- gráficos ----------
 export function editFig(id) {
   const f = S.get(id);
@@ -240,7 +270,7 @@ export function comparar(id) {
   const X = S.get(id), P = S.figs().filter(f => !f.auto || f.id === id), Y = P.find(f => f.art !== X.art) || P.find(f => f.id !== id) || X;
   const um = (k, f) => `<div><label>${k === 'c1' ? 'Primeiro gráfico' : 'Segundo gráfico'}<select id="${k}">${P.map(g => `<option value="${g.id}"${g.id === f.id ? ' selected' : ''}>${esc(g.n + ', ' + S.autoresCurto(S.get(g.art)) + ' ' + (S.get(g.art).y || '') + ': ' + S.get(g.art).t.slice(0, 60))}</option>`).join('')}</select></label><figure id="${k}f" style="margin-top:10px"></figure></div>`;
   abrir(`<h2>Comparar gráficos</h2><div class="ed">${um('c1', X)}${um('c2', Y)}</div><p class="s" id="same" hidden>Para ligar dois artigos, escolha gráficos de artigos diferentes.</p><div class="bar end"><button data-a="fechar">Fechar</button><button class="pri" id="cn">Escrever nota ligando os dois</button></div>`);
-  const up = () => { for (const k of ['c1', 'c2']) { const f = S.get($('#' + k).value); $('#' + k + 'f').innerHTML = desenho(f) + `<figcaption>${rt(f.cap)}</figcaption>`; } const s = S.get($('#c1').value).art === S.get($('#c2').value).art; $('#same').hidden = !s; $('#cn').disabled = s; estado.sujo = false; };
+  const up = () => { for (const k of ['c1', 'c2']) { const f = S.get($('#' + k).value); $('#' + k + 'f').innerHTML = ampliar(f) + `<figcaption>${rt(f.cap)}</figcaption>`; } const s = S.get($('#c1').value).art === S.get($('#c2').value).art; $('#same').hidden = !s; $('#cn').disabled = s; estado.sujo = false; };
   up(); $('#c1').onchange = $('#c2').onchange = up; dlg.oninput = null;
   $('#cn').onclick = () => { const f = S.get($('#c1').value), g = S.get($('#c2').value); editor({ tipo: 'nota', arts: [f.art, g.art], rel: RELS[0], t: 'Comparação de ' + f.n + ' e ' + g.n, md: `![${f.n}](fig:${f.id})\n\n![${g.n}](fig:${g.id})\n\nO que muda entre os dois: ` }, true); };
 }

@@ -1,5 +1,5 @@
 // Guarda os arquivos do app para funcionar sem internet. Seus dados ficam no IndexedDB, não aqui.
-const CACHE = 'paperleaf-v1.2.0';
+const CACHE = 'paperleaf-v1.3.0';
 const FILES = [
   './',
   'index.html',
@@ -30,11 +30,13 @@ const FILES = [
   'js/md.js',
   'js/oa.js',
   'js/pages.js',
+  'js/pdf.js',
   'js/platform.js',
   'js/simbolos.js',
   'js/store.js',
   'js/update.js',
   'js/util.js',
+  'js/visor.js',
   'vendor/codemirror.js',
   'vendor/fflate.js',
   'vendor/katex/fonts/KaTeX_AMS-Regular.woff2',
@@ -60,6 +62,22 @@ const FILES = [
   'vendor/katex/katex.min.css',
   'vendor/katex/katex.mjs',
   'vendor/marked.esm.js',
+  'vendor/pdfjs/pdf.min.mjs',
+  'vendor/pdfjs/pdf.worker.min.mjs',
+  'vendor/pdfjs/standard_fonts/FoxitDingbats.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitFixed.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitFixedBold.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitFixedBoldItalic.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitFixedItalic.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitSerif.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitSerifBold.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitSerifBoldItalic.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitSerifItalic.pfb',
+  'vendor/pdfjs/standard_fonts/FoxitSymbol.pfb',
+  'vendor/pdfjs/standard_fonts/LiberationSans-Bold.ttf',
+  'vendor/pdfjs/standard_fonts/LiberationSans-BoldItalic.ttf',
+  'vendor/pdfjs/standard_fonts/LiberationSans-Italic.ttf',
+  'vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
   'vendor/purify.es.mjs',
 ];
 const encher = () => caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))));
