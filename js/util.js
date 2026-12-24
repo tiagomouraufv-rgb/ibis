@@ -284,6 +284,7 @@ export const CATS = [
   { id: 'duvida', label: 'Dúvida', sym: '?', color: '#9CCBFA', callout: 'question' },
   { id: 'citar', label: 'Citar', sym: 'C', color: '#A6E3A1', callout: 'quote' },
   { id: 'parametro', label: 'Dado-chave', sym: '#', color: '#D4BCF5', callout: 'example' },
+  { id: 'chave', label: 'Citação-chave', sym: '##', color: '#D99A00', callout: 'quote' },
 ];
 export function catInfo(id) { return CATS.find(c => c.id === (id || '')) || CATS[0]; }
 

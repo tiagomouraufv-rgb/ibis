@@ -1249,7 +1249,7 @@ export class Reader {
         { icon: 'note', label: a.note ? 'Ver/editar nota' : 'Adicionar nota', onclick: () => this.editNote(a) },
         a.audioId ? { icon: 'play', label: 'Ouvir nota de voz', onclick: () => playAudio(a.audioId, 0, 'Nota de voz') } : { icon: 'mic', label: 'Gravar nota de voz', onclick: async () => { const mk = PL.marcaNota(a, v.doc), r = await recordVoiceNote('Nota de voz', mk && mk.el); if (r) { if (mk) mk.aplicar(); a.audioId = r.audioId; a.audioDur = r.duration; await S.putAnnot(a); } } },
         { icon: 'digest', label: 'Enviar ao Digest', onclick: () => this.toDigest(a) },
-        PL.isArticle(v.doc) && a.text ? { icon: 'article', label: a.cat === 'parametro' ? 'Enviar o dado-chave ao Paperleaf de novo' : 'Enviar o trecho ao Paperleaf', onclick: () => PL.sendAnnot(a, v.doc) } : null,
+        PL.isArticle(v.doc) && a.text ? { icon: 'article', label: a.cat === 'parametro' ? 'Enviar o dado-chave ao Paperleaf de novo' : a.cat === 'chave' ? 'Enviar a citação-chave ao Paperleaf de novo' : 'Enviar o trecho ao Paperleaf', onclick: () => PL.sendAnnot(a, v.doc) } : null,
         { icon: 'link', label: 'Criar link a partir deste trecho', onclick: () => this.linkBuilder(v, { pageKey: a.pageKey, rects: a.rects, text: a.text }) },
         { icon: 'copy', label: 'Copiar texto', onclick: () => { copyText(a.text || ''); toast('Copiado.'); } },
         { icon: 'speak', label: 'Ouvir o trecho', onclick: () => speak(a.text || '') },
@@ -1678,8 +1678,8 @@ export class Reader {
     } catch (err) { console.error(err); toast('Não consegui ler as notas: ' + err.message, 5000); }
   }
 
-  moreMenu(e) {
-    const d = this.doc;
+  async moreMenu(e) {
+    const d = this.doc, supl = PL.menuSupl(this.app, await S.allDocs(), d);
     const nb = NB.isNotebook(d);
     const eink = isEink();
     popMenu(e.clientX - 200, e.clientY + 10, [
@@ -1690,6 +1690,7 @@ export class Reader {
       nb || d.kind ? null : { icon: 'ai', label: 'Resumo por capítulo/seção (IA)' + (this.active && this.active.hd && this.active.hd.pdf.numPages > 40 ? ' — recomendado para este PDF' : ''), onclick: async () => { const { openSectionBriefing } = await import('./dialogs.js'); openSectionBriefing(d); } },
       { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); toast(d.fav ? 'Nos favoritos.' : 'Fora dos favoritos.'); } },
+      ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : null,
       { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => nb ? openNotebookExport(d) : openObsidianDialog(d) },

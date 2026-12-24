@@ -10,6 +10,9 @@ marked.setOptions({ gfm: true, breaks: true });
 const DISPLAY_RE = /\$\$([\s\S]+?)\$\$|\\begin\{(equation\*?)\}([\s\S]+?)\\end\{equation\*?\}|\\\[([\s\S]+?)\\\]/g;
 const INLINE_RE = /(^|[^\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\\(([\s\S]+?)\\\)/g;
 
+// para a página de escrita: 1 código · 2 e 4 equação destacada · 3 ambiente · 5 e 6 equação no texto
+export const TRECHOS = /(```[\s\S]*?(?:```|$)|`[^`\n]+`)|\$\$([\s\S]+?)\$\$|\\begin\{(equation\*?)\}[\s\S]+?\\end\{equation\*?\}|\\\[([\s\S]+?)\\\]|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)|\\\(([\s\S]+?)\\\)/g;
+
 // separa trechos de código (não mexer neles)
 function protectCode(src, store) {
   src = src.replace(/```[\s\S]*?```/g, m => { store.push({ raw: m }); return '\u0000C' + (store.length - 1) + '\u0000'; });
@@ -187,11 +190,11 @@ export function toggleTask(src, idx) {
 export function headings(src) {
   const out = [];
   const used = {};
-  blankCode(String(src || '')).replace(/^(#{1,6})\s+(.+)$/gm, (m, h, t) => {
+  blankCode(String(src || '')).replace(/^(#{1,6})\s+(.+)$/gm, (m, h, t, at) => {
     const text = t.replace(/[*_`=$]/g, '').trim();
     let id = slugify(text);
     if (used[id]) id += '-' + (++used[id]); else used[id] = 1;
-    out.push({ level: h.length, text, id });
+    out.push({ level: h.length, text, id, at });
     return m;
   });
   return out;

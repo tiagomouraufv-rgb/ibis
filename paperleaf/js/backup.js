@@ -1,30 +1,32 @@
 // Cópias: cada página em .md (ou .zip com as figuras), um tema em .zip, tudo em .zip, e a restauração.
-import { zipSync, unzipSync, strToU8, strFromU8 } from '../vendor/fflate.js';
+import { zipSync, unzipSync, Zip, ZipDeflate, strToU8, strFromU8 } from '../vendor/fflate.js';
 import * as S from './store.js';
 import { safeName, dia, norm, tempo } from './util.js';
 
-const ext = t => /jpe?g/.test(t) ? 'jpg' : /webp/.test(t) ? 'webp' : /svg/.test(t) ? 'svg' : /png/.test(t) ? 'png' : /mp4/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'webm' : 'bin';
+const ext = t => /jpe?g/.test(t) ? 'jpg' : /webp/.test(t) ? 'webp' : /svg/.test(t) ? 'svg' : /png/.test(t) ? 'png' : /mp4/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'webm' : /pdf/.test(t) ? 'pdf' : 'bin';
 const val = d => [d.v, d.u].filter(Boolean).join(' ');
 const cell = x => String(x ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
 // nomes dos arquivos de figura e de áudio usados num .md; "up" = pastas acima até a raiz do .zip
 function ctx(up = '') {
-  const arq = new Map(), nomes = new Set();
+  const arq = new Map(), nomes = new Set(), ex = new Map();
   const por = (b, pasta, base) => {
     if (!arq.has(b)) { let n = safeName(base, 60).replace(/ /g, '-'), k = n, i = 2; while (nomes.has(k)) k = n + '-' + i++; nomes.add(k); arq.set(b, pasta + '/' + k); }
     return arq.get(b);
   };
-  return { arq, up, fig: f => por(f.b, 'figuras', S.autoresCurto(S.get(f.art) || {}) + ' ' + (S.get(f.art)?.y || '') + ' ' + f.n), som: n => por(n.voz.b, 'audios', n.t), img: (b, l) => por(b, 'figuras', l || 'imagem') };
+  return { arq, up, fig: f => por(f.b, 'figuras', S.autoresCurto(S.get(f.art) || {}) + ' ' + (S.get(f.art)?.y || '') + ' ' + f.n), som: n => por(n.voz.b, 'audios', n.t),
+    // o arquivo suplementar guarda o nome e a extensão que ele já tinha
+    ex, sup: s => { const e = (s.arq || '').match(/\.(\w{1,5})$/); ex.set(s.b, e ? '.' + e[1].toLowerCase() : ''); if (arq.get(s.b)?.startsWith('figuras/')) return arq.get(s.b); return por(s.b, 'suplementar', S.autoresCurto(S.get(s.art) || {}) + ' ' + (S.get(s.art)?.y || '') + ' ' + s.n) + ex.get(s.b); }, img: (b, l) => por(b, 'figuras', l || 'imagem') };
 }
 // troca as marcas internas (fig:, dado:) por texto e caminho que qualquer programa entende
 const externo = (md, c) => String(md || '')
-  .replace(/!\[([^\]]*)\]\(fig:([\w-]+)\)/g, (m, l, id) => { const f = S.get(id); return f?.b ? `![${l || f.n}](${c.up}${c.fig(f)}.EXT:${f.b})\n*${f.n}${f.p ? ', p. ' + f.p : ''}. ${cell(f.cap)}*` : `(${l || 'figura apagada'})`; })
+  .replace(/!\[([^\]]*)\]\(fig:([\w-]+)\)/g, (m, l, id) => { const f = S.get(id); return f?.b ? `![${l || f.n}](${c.up}${c.fig(f)}.EXT:${f.b})\n*${f.n}${f.p ? ', ' + S.pgn(f) : ''}. ${cell(f.cap)}*` : `(${l || 'figura apagada'})`; })
   .replace(/!\[([^\]]*)\]\(img:([\w-]+)\)/g, (m, l, b) => `![${l}](${c.up}${c.img(b, l)}.EXT:${b})`)
   .replace(/\[([^\]]*)\]\(dado:([\w-]+)\)/g, (m, l, id) => { const d = S.get(id); return d && !d.z ? `${val(d) || l} (${S.cita(d)})` : l; });
-const figMd = (f, c) => `### ${f.n}${f.p ? ', p. ' + f.p : ''}\n\n${f.b ? `![${cell(f.n)}](${c.up}${c.fig(f)}.EXT:${f.b})\n\n` : ''}${f.cap || ''}\n${f.tec && S.vivo(f.tec) ? '\nTécnica: ' + S.get(f.tec).t + '\n' : ''}${f.tags?.length ? '\nEtiquetas: ' + f.tags.join(', ') + '\n' : ''}${f.note ? '\n> ' + f.note.replace(/\n/g, '\n> ') + '\n' : ''}`;
+const figMd = (f, c) => `### ${f.n}${f.p ? ', ' + S.pgn(f) : ''}\n\n${f.b ? `![${cell(f.n)}](${c.up}${c.fig(f)}.EXT:${f.b})\n\n` : ''}${f.cap || ''}\n${f.tec && S.vivo(f.tec) ? '\nTécnica: ' + S.get(f.tec).t + '\n' : ''}${f.tags?.length ? '\nEtiquetas: ' + f.tags.join(', ') + '\n' : ''}${f.note ? '\n> ' + f.note.replace(/\n/g, '\n> ') + '\n' : ''}`;
 const somMd = (n, c) => n.voz ? `[Nota de voz, ${tempo(n.voz.dur)}](${c.up}${c.som(n)}.EXT:${n.voz.b})\n\n` : '';
 const pits = em => { const P = S.posts().filter(p => p.em === em); return P.length ? '## Post-its\n\n' + P.map(p => '> ' + p.x.replace(/\n/g, '\n> ')).join('\n\n') + '\n\n' : ''; };
-const tabela = (D, comArt) => `| Grandeza | Valor | Condição | ${comArt ? 'Artigo' : 'Página'} |\n|---|---|---|---|\n` + D.map(d => `| ${cell(d.g || 'A completar')} | ${cell(val(d))} | ${cell(d.c)} | ${comArt ? cell(S.cita(d)) : cell(d.p)} |`).join('\n') + '\n\n';
+const tabela = (D, comArt) => `| Grandeza | Valor | Condição | ${comArt ? 'Artigo' : 'Página'} |\n|---|---|---|---|\n` + D.map(d => `| ${cell(d.g || 'A completar')} | ${cell(val(d))} | ${cell(d.c)} | ${comArt ? cell(S.cita(d)) : cell(S.doSup(d) ? S.pgn(d) : d.p)} |`).join('\n') + '\n\n';
 
 function mdArt(id, c) {
   const a = S.get(id), h = S.oa(id), D = S.dadosDe(id), U = S.tecsDe(id), F = S.figsDe(id).filter(f => !f.auto), Q = S.trechosDe(id), N = S.notas().filter(n => n.arts.includes(id) && !S.ehComentario(n)), C = S.comentariosDe(id), K = S.citasDe(id), L = S.laters().filter(l => l.art === id);
@@ -36,13 +38,14 @@ function mdArt(id, c) {
   s += pits('art:' + id);
   if (a.carta && (a.carta.md || a.carta.im?.length)) s += '## Cover letter\n\n' + (a.carta.md ? externo(a.carta.md, c) + '\n\n' : '') + (a.carta.im || []).map(x => `![${cell(x.n)}](${c.up}${c.img(x.b, 'cover letter ' + S.autoresCurto(a) + ' ' + (a.y || '') + ' ' + x.n)}.EXT:${x.b})\n\n`).join('');
   if (a.abs) s += '## Abstract\n\n' + a.abs + '\n\n';
-  if (K.length) s += '## Citações-chave\n\n' + K.map(d => `> ${d.q.replace(/\n/g, '\n> ')}\n\n${d.p ? 'p. ' + d.p + '\n\n' : ''}`).join('');
+  if (K.length) s += '## Citações-chave\n\n' + K.map(d => `> ${d.q.replace(/\n/g, '\n> ')}\n\n${d.p ? S.pgn(d) + '\n\n' : ''}`).join('');
   if (D.length) s += '## Dados-chave\n\n' + tabela(D);
   if (U.length) s += '## Técnicas experimentais\n\n' + U.map(u => `- **${u.tec.t}**${u.c || u.p ? ': ' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') : ''}`).join('\n') + '\n\n';
   if (N.length) s += '## Notas\n\n' + N.map(n => `### ${n.t}\n\n${n.arts.length > 1 ? `*${n.rel || 'Liga'}: ${n.arts.filter(x => x !== id).map(x => S.get(x).t).join('; ')}*\n\n` : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
-  if (C.length) s += '## Comentários feitos no Leitor\n\n' + C.map(n => `### ${n.t}${n.p ? ', p. ' + n.p : ''}\n\n${n.q ? '> ' + n.q.replace(/\n/g, '\n> ') + '\n\n' : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
+  if (C.length) s += '## Comentários feitos no Leitor\n\n' + C.map(n => `### ${n.t}${n.p ? ', ' + S.pgn(n) : ''}\n\n${n.q ? '> ' + n.q.replace(/\n/g, '\n> ') + '\n\n' : ''}${somMd(n, c)}${externo(n.md, c)}\n\n`).join('');
   if (F.length) s += '## Gráficos\n\n' + F.map(f => figMd(f, c)).join('\n') + '\n';
-  if (Q.length) s += '## Trechos\n\n' + S.CATS.map(([k, nome]) => [nome, Q.filter(q => (S.CATS.some(c => c[0] === q.cat) ? q.cat : '') === k)]).filter(x => x[1].length).map(([nome, L]) => `### ${nome}\n\n` + L.map(q => `> ${q.x}\n\n${q.p ? 'p. ' + q.p : ''}${q.note ? (q.p ? '. ' : '') + q.note : ''}\n\n`).join('')).join('');
+  if (Q.length) s += '## Trechos\n\n' + S.CATS.map(([k, nome]) => [nome, Q.filter(q => (S.CATS.some(c => c[0] === q.cat) ? q.cat : '') === k)]).filter(x => x[1].length).map(([nome, L]) => `### ${nome}\n\n` + L.map(q => `> ${q.x}\n\n${S.pgn(q)}${q.note ? (q.p ? '. ' : '') + q.note : ''}\n\n`).join('')).join('');
+  const W = S.supDe(id); if (W.length) s += '## Material suplementar\n\n' + W.map(x => `- [${cell(x.n)}](${(p => encodeURI(c.up + p) + (p.startsWith('figuras/') ? '.EXT:' + x.b : ''))(c.sup(x))})`).join('\n') + '\n\n';
   if (L.length) s += '## Ler depois\n\n' + L.map(l => `- ${l.t}${l.doi ? ` (https://doi.org/${l.doi})` : ''}`).join('\n') + '\n';
   return s;
 }
@@ -61,7 +64,10 @@ const lf = s => s.replace(/\n{3,}/g, '\n\n').trim() + '\n';
 // põe a extensão certa e devolve os arquivos citados
 async function anexos(c, textos) {
   const out = {}, e = {};
-  for (const [b, n] of c.arq) { const x = await S.getBlob(b); e[b] = x ? ext(x.type) : 'bin'; if (x) out[n + '.' + e[b]] = new Uint8Array(await x.arrayBuffer()); }
+  for (const [b, n] of c.arq) {
+    const x = await S.getBlob(b);
+    if (n.startsWith('suplementar/')) { if (x) out[n + (c.ex.get(b) || '')] = x; continue; }      // pode ser grande: entra direto do banco
+    e[b] = x ? ext(x.type) : 'bin'; if (x) out[n + '.' + e[b]] = new Uint8Array(await x.arrayBuffer()); }
   const troca = s => s.replace(/\.EXT:([\w-]+)/g, (m, b) => '.' + (e[b] || 'bin'));
   return { out, textos: Object.fromEntries(Object.entries(textos).map(([k, v]) => [k, troca(v)])) };
 }
@@ -74,8 +80,23 @@ export async function paginaZip(id) {
   const r = S.get(id), c = ctx(), { out, textos } = await anexos(c, { x: lf(FAZ[r.k](id, c)) }), n = nomePag(r);
   return zip(n + '.zip', { [n + '.md']: strToU8(textos.x), ...out });
 }
-const STORE = /\.(png|jpe?g|webp|m4a|ogg|webm)$/i;
-const zip = (name, files) => ({ name, blob: new Blob([zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [v, { level: STORE.test(k) ? 0 : 6 }]])))], { type: 'application/zip' }) });
+const STORE = /\.(png|jpe?g|webp|m4a|ogg|webm|mp4|m4v|mov|mkv|avi|wmv|pdf)$/i;
+const zipMem = (name, files) => ({ name, blob: new Blob([zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [v, { level: STORE.test(k) ? 0 : 6 }]])))], { type: 'application/zip' }) });
+
+// com vídeos e PDFs suplementares, o .zip é montado aos pedaços para não encher a memória
+async function zip(name, files) {
+  if (!Object.values(files).some(v => v instanceof Blob)) return zipMem(name, files);
+  const partes = []; let buf = [], n = 0, erro = null;
+  const z = new Zip((e, d) => { if (e) { erro = e; return; } buf.push(d); n += d.length; if (n > 8e6) { partes.push(new Blob(buf)); buf = []; n = 0; } });
+  for (const [k, v] of Object.entries(files)) {
+    const f = new ZipDeflate(k, { level: STORE.test(k) ? 0 : 6 }); z.add(f);
+    if (v instanceof Blob) for (let i = 0; i < v.size || !i; i += 4e6) f.push(new Uint8Array(await v.slice(i, i + 4e6).arrayBuffer()), i + 4e6 >= v.size);
+    else f.push(v, true);
+    if (erro) throw erro;
+  }
+  z.end(); if (erro) throw erro;
+  return { name, blob: new Blob([...partes, ...buf], { type: 'application/zip' }) };
+}
 
 // ---------- referências ----------
 export function bib(ids) {
@@ -93,7 +114,7 @@ export function bib(ids) {
 const LEIA = `Cópia do Paperleaf
 
 - artigos, temas, tecnicas: as páginas em Markdown (.md), com fórmulas LaTeX. Abrem no Obsidian, no VS Code ou em qualquer editor.
-- figuras, audios: os arquivos citados nas páginas.
+- figuras, audios, suplementar: os arquivos citados nas páginas.
 - referencias.bib: as referências para o LaTeX, Zotero ou Mendeley.
 - paperleaf-dados: o que o app usa para restaurar. Não mude os arquivos desta pasta.
 
@@ -115,9 +136,12 @@ export async function copiaZip(temaId) {
   files['paperleaf-dados/dados.json'] = strToU8(JSON.stringify({ app: 'Paperleaf', v: 1, em: new Date().toISOString(), tema: t ? S.path(t) : undefined, recs, hist }));
   const bl = new Set(); for (const r of [...recs, ...hist.map(h => h.v)]) for (const b of S.blobsDe(r)) bl.add(b);
   const tipos = {};
-  for (const b of bl) { const x = await S.getBlob(b); if (x) { files['paperleaf-dados/blobs/' + b] = new Uint8Array(await x.arrayBuffer()); tipos[b] = x.type; } }
+  // o arquivo suplementar já está na pasta dele: não vai duas vezes
+  const onde = {}; for (const [b, n] of c.arq) if (n.startsWith('suplementar/') && files[n + (c.ex.get(b) || '')]) onde[b] = n + (c.ex.get(b) || '');
+  files['paperleaf-dados/onde.json'] = strToU8(JSON.stringify(onde));
+  for (const b of bl) { const x = await S.getBlob(b); if (x && onde[b]) tipos[b] = x.type; else if (x) { files['paperleaf-dados/blobs/' + b] = new Uint8Array(await x.arrayBuffer()); tipos[b] = x.type; } }
   files['paperleaf-dados/tipos.json'] = strToU8(JSON.stringify(tipos));
-  return { ...zip(`Paperleaf ${t ? nomePag(t) : 'tudo'} ${new Date().toISOString().slice(0, 10)}.zip`, files), artigos: A.length };
+  return { ...await zip(`Paperleaf ${t ? nomePag(t) : 'tudo'} ${new Date().toISOString().slice(0, 10)}.zip`, files), artigos: A.length };
 }
 export async function restaurarZip(file) {
   let z; try { z = unzipSync(new Uint8Array(await file.arrayBuffer())); } catch (e) { throw new Error('este arquivo não é um .zip válido.'); }
@@ -125,6 +149,8 @@ export async function restaurarZip(file) {
   const pre = raiz.slice(0, -'dados.json'.length), d = JSON.parse(strFromU8(z[raiz])), tipos = z[pre + 'tipos.json'] ? JSON.parse(strFromU8(z[pre + 'tipos.json'])) : {};
   if (d.app !== 'Paperleaf' || !Array.isArray(d.recs)) throw new Error('este .zip não é uma cópia do Paperleaf.');
   for (const k in z) if (k.startsWith(pre + 'blobs/')) { const id = k.slice((pre + 'blobs/').length); if (/^[\w-]+$/.test(id) && !(await S.getBlob(id))) await S.putBlob(new Blob([z[k]], { type: tipos[id] || '' }), id); }
+  const onde = z[pre + 'onde.json'] ? JSON.parse(strFromU8(z[pre + 'onde.json'])) : {}, base = pre.slice(0, -'paperleaf-dados/'.length);
+  for (const id in onde) { const x = z[base + onde[id]]; if (x && /^[\w-]+$/.test(id) && !(await S.getBlob(id))) await S.putBlob(new Blob([x], { type: tipos[id] || '' }), id); }
   // o que já não existe aqui volta; o que existe só muda se a cópia for mais nova
   const voltam = d.recs.filter(r => { const o = S.get(r.id); return r.id && r.k && (!o || o.z); });
   await S.saveMany(voltam);

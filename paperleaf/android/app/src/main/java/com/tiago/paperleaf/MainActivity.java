@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingPermission;
     private String pendingDriveId;
     private byte[] pendingSaveBytes;
+    private File pendingSaveFile;   // arquivo grande, já montado na pasta temporária
     private String pendingSaveId;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Object backCallback;
@@ -348,6 +349,8 @@ public class MainActivity extends Activity {
             String joined = String.join(",", params.getAcceptTypes()).toLowerCase(Locale.ROOT);
             List<String> mimes = new ArrayList<>();
             if (joined.contains("image")) mimes.add("image/*");
+            if (joined.contains("pdf")) mimes.add("application/pdf");
+            if (joined.contains("video")) mimes.add("video/*");
             if (joined.contains("zip")) {
                 mimes.add("application/zip");
                 mimes.add("application/x-zip-compressed");
@@ -439,9 +442,11 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_SAVE) {
             final String id = pendingSaveId;
             final byte[] bytes = pendingSaveBytes;
+            final File file = pendingSaveFile;
             pendingSaveId = null;
             pendingSaveBytes = null;
-            if (resultCode != RESULT_OK || data == null || data.getData() == null || bytes == null) {
+            pendingSaveFile = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || (bytes == null && file == null)) {
                 jsCallback(id, false, "Cancelado.");
                 return;
             }
@@ -449,7 +454,12 @@ public class MainActivity extends Activity {
             io.execute(() -> {
                 try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
                     if (os == null) throw new IOException("sem acesso ao destino");
-                    os.write(bytes);
+                    if (file == null) os.write(bytes);
+                    else try (InputStream in = new FileInputStream(file)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
                     jsCallback(id, true, "");
                 } catch (Exception e) {
                     jsCallback(id, false, "Erro ao salvar: " + e.getMessage());
@@ -555,22 +565,102 @@ public class MainActivity extends Activity {
             if (!minha(k)) return;
             final byte[] bytes;
             try { bytes = Base64.decode(b64, Base64.DEFAULT); } catch (Exception e) { jsCallback(id, false, "Arquivo inválido."); return; }
-            runOnUiThread(() -> {
-                if (pendingSaveId != null) jsCallback(pendingSaveId, false, "Cancelado.");
-                pendingSaveId = id;
-                pendingSaveBytes = bytes;
-                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
-                i.putExtra(Intent.EXTRA_TITLE, name);
-                try {
-                    startActivityForResult(i, REQ_SAVE);
-                } catch (ActivityNotFoundException e) {
-                    pendingSaveId = null;
-                    pendingSaveBytes = null;
-                    jsCallback(id, false, "Não foi possível abrir o “Salvar como”.");
+            runOnUiThread(() -> salvarComo(id, bytes, null, name, mime));
+        }
+
+        private void salvarComo(String id, byte[] bytes, File file, String name, String mime) {
+            if (pendingSaveId != null) jsCallback(pendingSaveId, false, "Cancelado.");
+            pendingSaveId = id;
+            pendingSaveBytes = bytes;
+            pendingSaveFile = file;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            try {
+                startActivityForResult(i, REQ_SAVE);
+            } catch (ActivityNotFoundException e) {
+                pendingSaveId = null;
+                pendingSaveBytes = null;
+                pendingSaveFile = null;
+                jsCallback(id, false, "Não foi possível abrir o “Salvar como”.");
+            }
+        }
+
+        // ---- arquivos grandes (vídeo ou PDF suplementar, cópia .zip) ----
+        // Chegam em pedaços a uma pasta temporária do app. De lá o tocador ou o Leitor abre, só para leitura.
+        private File anexo(String ref, String name) {
+            if (!InboxProvider.nomeOk(ref) || name == null) return null;
+            String n = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+            if (n.isEmpty() || n.startsWith(".") || n.length() > 120) return null;
+            return new File(new File(getCacheDir(), "shared/anexos/" + ref), n);
+        }
+
+        @JavascriptInterface
+        public boolean arqTem(String ref, String name, String size, String k) {
+            if (!minha(k)) return false;
+            File f = anexo(ref, name);
+            return f != null && f.isFile() && String.valueOf(f.length()).equals(size);
+        }
+
+        @JavascriptInterface
+        public boolean arqParte(String ref, String name, String b64, boolean inicio, String k) {
+            if (!minha(k)) return false;
+            File f = anexo(ref, name);
+            if (f == null) return false;
+            File dir = f.getParentFile();
+            if (inicio) {
+                // sai o que ficou de outros dias
+                File[] velhos = dir.getParentFile().listFiles();
+                if (velhos != null) for (File d : velhos) if (System.currentTimeMillis() - d.lastModified() > 86400000L) {
+                    File[] fs = d.listFiles();
+                    //noinspection ResultOfMethodCallIgnored
+                    if (fs != null) for (File x : fs) x.delete();
+                    //noinspection ResultOfMethodCallIgnored
+                    d.delete();
                 }
+                if (!dir.isDirectory() && !dir.mkdirs()) return false;
+            }
+            try (FileOutputStream os = new FileOutputStream(f, !inicio)) {
+                os.write(Base64.decode(b64, Base64.DEFAULT));
+                return true;
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                return false;
+            }
+        }
+
+        // sup vazio: abre no app do aparelho (o tocador de vídeo). Com sup: abre no Leitor, que recebe de que artigo é o PDF.
+        @JavascriptInterface
+        public void arqAbrir(String id, String ref, String name, String mime, String sup, String k) {
+            if (!minha(k)) return;
+            File f = anexo(ref, name);
+            if (f == null || !f.isFile()) { jsCallback(id, false, "O arquivo não está aqui."); return; }
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (sup != null && !sup.isEmpty()) {
+                try {
+                    if (getPackageManager().getPackageInfo(LEITOR, 0).versionCode < 42) { jsCallback(id, false, "antigo"); return; }
+                } catch (PackageManager.NameNotFoundException e) { jsCallback(id, false, "ausente"); return; }
+                i.setPackage(LEITOR);
+                i.putExtra("suplementar", sup);
+            }
+            try { i.setDataAndType(FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f), mime); }
+            catch (Exception e) { jsCallback(id, false, "Não consegui abrir: " + e.getMessage()); return; }
+            runOnUiThread(() -> {
+                try { startActivity(i); jsCallback(id, true, ""); }
+                catch (ActivityNotFoundException e) { jsCallback(id, false, "sem app"); }
+                catch (Exception e) { jsCallback(id, false, "Não consegui abrir: " + e.getMessage()); }
             });
+        }
+
+        @JavascriptInterface
+        public void arqSalvar(String id, String ref, String name, String mime, String k) {
+            if (!minha(k)) return;
+            File f = anexo(ref, name);
+            if (f == null || !f.isFile()) { jsCallback(id, false, "O arquivo não ficou pronto."); return; }
+            runOnUiThread(() -> salvarComo(id, null, f, name, mime));
         }
 
         // Atualização: baixa o APK do repositório e abre o instalador. O Android só aceita por cima

@@ -94,6 +94,12 @@ async function listar(query) {
 const baixar = async id => new Uint8Array(await (await call('GET', API + '/files/' + id + '?alt=media')).arrayBuffer());
 async function enviar(name, blob, id) {
   const f = '&fields=' + q('id,name,md5Checksum'), type = blob.type || 'application/octet-stream';
+  // o Google pede outro caminho para arquivos com mais de 5 MB: primeiro o endereço, depois o arquivo
+  if (blob.size > 5e6) {
+    const r = await call(id ? 'PATCH' : 'POST', UP + '/files' + (id ? '/' + id : '') + '?uploadType=resumable' + f, { headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, body: JSON.stringify(id ? {} : { name, parents: [E.pasta], mimeType: type }) });
+    const para = r.headers.get('Location'); if (!para) throw new Erro('http', 'O Google Drive não aceitou o arquivo grande.');
+    return (await call('PUT', para, { headers: { 'Content-Type': type }, body: blob })).json();
+  }
   if (id) return (await call('PATCH', UP + '/files/' + id + '?uploadType=media' + f, { headers: { 'Content-Type': type }, body: blob })).json();
   const b = 'paperleaf' + Math.random().toString(36).slice(2);
   const body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', JSON.stringify({ name, parents: [E.pasta], mimeType: type }), '\r\n--' + b + '\r\nContent-Type: ' + type + '\r\n\r\n', blob, '\r\n--' + b + '--'], { type: 'multipart/related; boundary=' + b });
@@ -144,11 +150,12 @@ async function rodar(comLogin) {
     }
     await S.limpar();
     // 3. imagens e áudios
+    const grandes = new Set(S.sups().filter(s => s.size > GRANDE).map(s => s.b));      // vídeo grande só desce quando você abre
     const usados = S.blobsUsados(), daqui = new Set(await db.keys('blobs')); let baixou = 0;
     for (const id of usados) {
       const f = nomes.get('blob-' + id);
       if (daqui.has(id) && !f) await enviar('blob-' + id, await S.getBlob(id));
-      else if (!daqui.has(id) && f) { await S.putBlob(new Blob([await baixar(f.id)], { type: tipoDe(id) }), id); baixou++; }
+      else if (!daqui.has(id) && f && !(grandes.has(id) && !baixando.has(id))) { await S.putBlob(new Blob([await baixar(f.id)], { type: tipoDe(id) }), id); baixou++; }
     }
     for (const f of F) if (f.name.startsWith('blob-') && !usados.has(f.name.slice(5)) && Date.now() - Date.parse(f.createdTime) > 35 * S.DIA) await call('DELETE', API + '/files/' + f.id, { ok404: true });
     // 4. o que foi editado por último aqui
@@ -173,7 +180,15 @@ async function rodar(comLogin) {
     return { ok: false, msg: e.message };
   }
 }
-const tipoDe = id => { for (const r of S.R.values()) { if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; } return 'application/octet-stream'; };
+// um arquivo suplementar grande, pedido na hora
+const GRANDE = 20e6, baixando = new Set();
+export async function baixarBlob(id, type) {
+  if (!ligado()) return null;
+  const f = (await listar(`name='blob-${id}' and '${E.pasta}' in parents and trashed=false`))[0]; if (!f) return null;
+  baixando.add(id); try { await S.putBlob(new Blob([await baixar(f.id)], { type: type || tipoDe(id) }), id); } finally { baixando.delete(id); }
+  return S.getBlob(id);
+}
+const tipoDe = id => { for (const r of S.R.values()) { if (r.k === 'sup' && r.b === id) return r.type; if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; } return 'application/octet-stream'; };
 export async function desligar() { await estado(); E.on = false; await guardar(); tok = null; await db.setKv('token', null); st('off'); }
 
 let tm = 0;

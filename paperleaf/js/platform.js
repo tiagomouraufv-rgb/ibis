@@ -34,12 +34,30 @@ export function nativeCall(fn, ...args) {
 
 // No navegador baixa para Downloads; no app Android abre o "Salvar como".
 export async function saveFile(blob, name) {
+  if (N && N.arqParte && blob.size > 6e6) {            // grande demais para passar de uma vez pela ponte
+    const r = 'salvar', n = nomeArq(name); if (!await paraArquivo(r, blob, n, true)) return { ok: false, msg: 'Faltou espaço para preparar o arquivo.' };
+    return nativeCall('arqSalvar', r, n, blob.type || 'application/octet-stream');
+  }
   if (N) return nativeCall('saveFile', await blobToB64(blob), name, blob.type || 'application/octet-stream');
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   return { ok: true, msg: '' };
+}
+
+// ---------- arquivos grandes no Android ----------
+const nomeArq = n => String(n).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim().slice(-110) || 'arquivo';
+async function paraArquivo(ref, blob, name, sempre) {
+  if (!sempre && N.arqTem(ref, name, String(blob.size))) return true;
+  for (let i = 0; i < blob.size; i += 1572864) if (!N.arqParte(ref, name, await blobToB64(blob.slice(i, i + 1572864)), i === 0)) return false;
+  return N.arqTem(ref, name, String(blob.size));
+}
+// Abre no app do aparelho (vídeo no tocador) ou, com "sup", no Leitor. Resolve com '' ou com o motivo da falha.
+export async function abrirArquivo(ref, blob, name, type, sup = '') {
+  if (!N?.arqParte) return 'atualize o Paperleaf';
+  const n = nomeArq(name); if (!await paraArquivo(ref, blob, n)) return 'faltou espaço no aparelho';
+  const r = await nativeCall('arqAbrir', ref, n, type, sup); return r.ok ? '' : r.msg || 'não abriu';
 }
 
 export function openExternal(url) { if (N) N.openExternal(url); else window.open(url, '_blank', 'noopener'); }

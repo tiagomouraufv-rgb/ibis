@@ -418,6 +418,7 @@ export class Library {
   }
 
   async docMenu(d, x, y) {
+    const supl = PL.menuSupl(this.app, await S.allDocs(), d);
     const HL = d.kind === 'html' ? await import('./htmllib.js') : null;
     popMenu(x - 220, y, [
       { icon: 'doc', label: 'Abrir', onclick: () => this.app.openDoc(d.id) },
@@ -429,6 +430,7 @@ export class Library {
       { icon: 'folder', label: 'Projetos…', onclick: () => openProjectsDialog(d) },
       this.view.startsWith('projeto:') ? { icon: 'folder', label: 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
       d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
+      ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
       PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : d.kind === 'text' ? { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: () => PL.openSendText(d) } : null,
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },

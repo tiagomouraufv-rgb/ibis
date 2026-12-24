@@ -621,6 +621,7 @@ public class MainActivity extends Activity {
         }
         if (u == null) return;
         final Uri uri = u;
+        final String sup = intent.getStringExtra("suplementar");   // vindo do Paperleaf: de que artigo é este PDF
         io.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 if (in == null) throw new IOException("arquivo indisponível");
@@ -631,6 +632,7 @@ public class MainActivity extends Activity {
                 JSONObject o = new JSONObject();
                 o.put("name", displayName(uri));
                 o.put("b64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                if (sup != null && sup.length() < 20000) o.put("sup", sup);
                 synchronized (MainActivity.this) { pendingFileJson = o.toString(); }
                 runOnUiThread(this::deliverPending);
             } catch (Exception e) {

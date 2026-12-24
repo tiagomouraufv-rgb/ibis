@@ -1,10 +1,11 @@
-# Leitor de Pesquisa 1.18.0
+# Leitor de Pesquisa 1.19.0
 
 App de leitura de PDF para tablet, celular, Fold, DeX, computador e Boox (funciona no Chrome e pode ser instalado como app).
 Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armazenamento do Chrome) e, se você ligar a sincronização, numa pasta do **seu** Google Drive.
 
 ## O que tem nesta versão
 
+- **Novo na 1.19.0:** os textos .md agora são escritos numa **página em branco** (sem os retângulos por parágrafo): o texto já aparece formatado enquanto você escreve, e as marcas do Markdown só aparecem onde o cursor está. Todo o resto continua: equações numeradas, caixas de nota, tabelas, figuras, vídeo, voz, simulações, links, sumário, Digest e a folha de escrita à mão (que agora acompanha o parágrafo mesmo quando o começo dele muda). Marca nova **## Citação-chave**, dourada, para a frase que resume o artigo; **Dado-chave** fica para valores e condições. O **material suplementar** anexado no Paperleaf abre aqui sabendo de que artigo é. Precisa do Paperleaf 1.5.0; no reMarkable, do RM2 Notas 0.14.0.
 - **Novo na 1.18.0:** o envio ao **Paperleaf** leva o **tipo do destaque** (Importante, Dúvida, Citar), também dos trechos que já tinham ido; as notas feitas dentro do PDF vão como **comentários**; e a nota .md criada a partir de um artigo sem DOI também fica presa a ele. Precisa do Paperleaf 1.4.0.
 - **Novo na 1.17.1:** no computador, o envio ao Paperleaf funciona também quando ele está em **outro navegador** (vai pelo Google Drive; se o login venceu, a janela do Google abre na hora). Quando um envio fica guardado, o aviso diz o motivo.
 - **Novo na 1.17.0:** **exportar para o Paperleaf um artigo que você já começou a ler** (notas, trechos, Digest, figuras e os “Parâmetro” antigos). O **DOI** identifica o artigo: o app avisa quando ele já está no Paperleaf e junta tudo na mesma página. **Criar nota .md deste artigo**, já presa ao DOI, e campo do DOI no alto de qualquer texto. Para a conferência, precisa do Paperleaf 1.1.0.
@@ -37,7 +38,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 - Imagens no Digest (colar, arquivo) e recorte de equações/figuras do PDF.
 - **Caneta só com a S Pen**: o dedo arrasta e dá zoom; a palma é ignorada enquanto a caneta escreve.
 - Caneta (5 cores, 3 espessuras), marca-texto livre, borracha, desfazer/refazer.
-- Destaques coloridos por tipo (Geral, Importante, Dúvida, Citar, Dado-chave), sublinhado e tachado.
+- Destaques coloridos por tipo (Geral, Importante, Dúvida, Citar, Dado-chave, Citação-chave), sublinhado e tachado.
 - Notas digitadas e notas de voz; gravação de sessão sincronizada com a escrita.
 - Margem expandida, páginas em branco inseridas, lado a lado, modos sépia e escuro.
 - Links: para outra página, outro PDF, o Digest, uma nota do Obsidian ou um site; links de volta.

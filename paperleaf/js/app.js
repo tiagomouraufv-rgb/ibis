@@ -7,6 +7,7 @@ import * as E from './editor.js';
 import * as P from './pages.js';
 import * as Post from './postits.js';
 import * as Vis from './visor.js';
+import * as Sup from './supl.js';
 import * as B from './backup.js';
 import * as Drive from './drive.js';
 import { V } from './pages.js';
@@ -116,6 +117,8 @@ function ver(v, b) {
 
 // ---------- Leitor ----------
 function abrirNoLeitor(r, extra = {}) {
+  // o trecho está no PDF suplementar, não no do artigo
+  const sp = r.src?.sup && S.vivo(r.src.sup) && S.get(r.src.sup); if (sp) { Sup.abrir(sp.id, { pg: r.src.pg, y: r.src.y === undefined ? '' : Math.round(r.src.y), ...extra }); return; }
   const a = r.k === 'art' ? r : S.get(r.art || r.arts?.[0]), doc = r.src?.doc || (a.leitor || [])[0];
   if (!doc && !a.doi) { say('Este artigo não tem DOI nem veio do Leitor, então não sei qual PDF abrir.', 6000); return; }
   const y = r.src?.y;
@@ -124,10 +127,11 @@ function abrirNoLeitor(r, extra = {}) {
 
 // ---------- apagar ----------
 function apagar(id) {
-  const r = S.get(id), tipo = { art: 'o artigo', tema: 'o tema', tec: 'a técnica', nota: 'a nota', dado: 'o dado-chave', fig: 'o gráfico', trecho: 'o trecho', post: 'o post-it' }[r.k];
+  const r = S.get(id), tipo = { art: 'o artigo', tema: 'o tema', tec: 'a técnica', nota: 'a nota', dado: S.ehCita(r) ? 'a citação-chave' : 'o dado-chave', fig: 'o gráfico', trecho: 'o trecho', post: 'o post-it', sup: 'este arquivo suplementar' }[r.k];
   let mais = '';
-  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id && !S.ehComentario(x)).length, 'nota', 'notas'], [S.comentariosDe(id).length, 'comentário', 'comentários'], [S.citasDe(id).length, 'citação-chave', 'citações-chave'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Leitor não muda.'; }
+  if (r.k === 'art') { const n = [[S.notas().filter(x => x.arts.length === 1 && x.arts[0] === id && !S.ehComentario(x)).length, 'nota', 'notas'], [S.comentariosDe(id).length, 'comentário', 'comentários'], [S.citasDe(id).length, 'citação-chave', 'citações-chave'], [S.dadosDe(id).length, 'dado-chave', 'dados-chave'], [S.figsDe(id).length, 'gráfico', 'gráficos'], [S.trechosDe(id).length, 'trecho', 'trechos'], [S.supDe(id).length, 'arquivo suplementar', 'arquivos suplementares']].filter(x => x[0]).map(([k, a, b]) => pl(k, a, b)); mais = (n.length ? ' Vai junto: ' + n.join(', ') + '.' : '') + ' O PDF no Leitor não muda.'; }
   if (r.k === 'tema') mais = ' Os artigos continuam na biblioteca.' + (S.kids(id).length ? ' Os subtemas vão junto.' : '');
+  if (r.k === 'sup') { const n = S.figsDeSup(id).length; mais = n ? ` ${n === 1 ? 'A figura cortada dele sai' : 'As ' + n + ' figuras cortadas dele saem'} de Gráficos junto, e ${n === 1 ? 'volta' : 'voltam'} se você restaurar.` : ''; }
   if (r.k === 'tec') mais = ' Ela some dos artigos que a usam até você restaurar.';
   D.confirmar('Apagar ' + tipo + '?', 'Fica 30 dias na lixeira, em Configurações, e dá para restaurar.' + mais, 'Apagar', async () => {
     const pai = r.k === 'tema' && r.pai && S.vivo(r.pai) ? 'tema/' + r.pai : r.k === 'tec' ? 'home/tecnicas' : 'home/temas', daqui = r.id === V.id;
@@ -155,7 +159,8 @@ const T = {
   ligar: E.ligar,
   rascunho: () => { const t = S.get(V.id); E.editor({ tipo: 'tema', id: t.id, arts: S.artsDoTema(t), t: t.t, md: t.md || '' }); },
   tabela: async () => { const t = S.get(V.id), L = P.porGrandeza(S.dados().filter(d => S.artsDoTema(t).includes(d.art))).flat(); await S.patch(t.id, { md: ((t.md || '').trim() + '\n\n' + D.mdTabela(L)).trim() + '\n' }); await T.tt('revisao'); $('#rasc')?.scrollIntoView(); say('Tabela copiada para o fim da nota de revisão.'); },
-  dado: D.dado, trecho: D.trecho, pit: D.postit, usoTec: v => D.usoTec(v), verTec: D.verTec, edTec: D.editTec, figTec: v => D.usoTec(S.get(v).tec, v),
+  anexarSup: id => escolher('application/pdf,.pdf,image/*,video/*,.mkv,.avi,.mov,.wmv', true, L => Sup.anexar(id, L)), abrirSup: v => Sup.abrir(v), cortarSup: v => Sup.cortar(v), nomeSup: Sup.renomear,
+  dado: D.dado, cita: D.cita, trecho: D.trecho, pit: D.postit, usoTec: v => D.usoTec(v), verTec: D.verTec, edTec: D.editTec, figTec: v => D.usoTec(S.get(v).tec, v),
   comparar: D.comparar, editFig: D.editFig, importarFigs: v => D.importarFigs(v), guardarFig: async id => { await S.patch(id, { auto: undefined }); render(); say('Guardado nas suas. A legenda foi junto.'); },
   revisar: id => D.revisar(id, f => abrirNoLeitor(S.get(f), { recortar: f, n: S.get(f).n, cap: S.get(f).cap, box: S.get(f).box ? JSON.stringify(S.get(f).box) : '' })), recorteLeitor: id => abrirNoLeitor(S.get(id), { recortar: 'novo' }),
   leitor: v => abrirNoLeitor(S.get(v)), abrirLeitor: v => abrirNoLeitor(S.get(v)), doi: v => openExternal('https://doi.org/' + encodeURI(v)),
@@ -202,9 +207,10 @@ function buscar() {
     ...S.arts().filter(a => hit(a.t, S.autores(a), a.j, a.y, a.brief, a.doi)).map(a => op('art', a.id, 'Artigo: ' + rt(a.t), esc(S.autoresCurto(a)) + ', ' + esc(a.y))),
     ...S.dados().filter(x => hit(x.g, x.v, x.u, x.c, x.q, g(x.art).t)).map(x => op('art', x.art, `Dado: ${rt(x.g) || 'A completar'}, ${P.val(x)}`, tA(x.art), ' data-to="dados"')),
     ...S.citas().filter(x => hit(x.q)).map(x => op('art', x.art, 'Citação-chave: “' + pvw(x.q, 140) + '”', tA(x.art), ' data-to="citas"')),
-    ...S.figs().filter(f => hit(f.n, f.cap, (f.tags || []).join(' '))).map(f => op('art', f.art, 'Gráfico: ' + pvw(f.cap || f.n, 140), `${tA(f.art)}${f.p ? ', p. ' + esc(f.p) : ''}${f.auto ? ', cortado do PDF' : ''}`, ` data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}"`)),
+    ...S.figs().filter(f => hit(f.n, f.cap, (f.tags || []).join(' '))).map(f => op('art', f.art, 'Gráfico: ' + pvw(f.cap || f.n, 140), `${tA(f.art)}${f.p ? ', ' + esc(S.pgn(f)) : ''}${f.auto ? ', cortado do PDF' : ''}`, ` data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}"`)),
     ...S.notas().filter(n => hit(n.t, n.md, S.ehComentario(n) ? n.q : '', ...n.arts.map(a => g(a).t))).map(n => op('nota', n.id, (S.ehComentario(n) ? 'Comentário: ' : 'Nota: ') + esc(n.t), n.arts.map(tA).join(' e '))),
     ...S.trechos().filter(q => hit(q.x, q.note, (q.tags || []).join(' '))).map(q => op('art', q.art, 'Trecho: “' + pvw(q.x, 140) + '”', tA(q.art), ' data-to="trechos"')),
+    ...S.sups().filter(s => hit(s.n, s.arq, 'suplementar', g(s.art).t)).map(s => op('art', s.art, 'Suplementar: ' + esc(s.n), tA(s.art), ' data-to="suplementar"')),
     ...S.posts().filter(p => S.vivo(p.em.split(':')[1]) && hit(p.x)).map(p => { const [k, i] = p.em.split(':'); return op(...(k === 'tema' && ['dtema', 'graficos'].includes(p.on) ? ['ir', `tema/${i}/${p.on === 'dtema' ? 'dados' : 'graficos'}`] : [k, i]), 'Post-it: ' + pvw(p.x, 140), rt(g(i).t)); }),
     ...S.arts().filter(a => a.carta && hit(a.carta.md, a.carta.tx)).map(a => op('art', a.id, 'Cover letter de: ' + rt(a.t), esc(a.y), ' data-to="carta"')),
     ...S.arts().filter(a => !hit(a.t, S.autores(a), a.j, a.y, a.brief, a.doi) && hit(a.t, a.abs)).map(a => op('art', a.id, 'No abstract de: ' + rt(a.t), esc(a.y))),

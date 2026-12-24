@@ -44,7 +44,7 @@ export class InkPad {
     // a folha nunca deixa o navegador rolar sozinho: a caneta só escreve; o dedo rola (feito aqui mesmo)
     this.svg.style.touchAction = 'none';
     const tb = (id, ic, label) => btn(ic, '', () => { this.tool = id; this.renderBar(); }, { title: label, iconOnly: true, cls: 'ibtn small', pressed: this.tool === id });
-    this.bar.append(tb('pen', 'pen', 'Caneta'), tb('marker', 'marker', 'Marca-texto'), tb('eraser', 'eraser', 'Borracha'),
+    this.bar.append(...[tb('pen', 'pen', 'Caneta'), tb('marker', 'marker', 'Marca-texto'), tb('eraser', 'eraser', 'Borracha'),
       h('span.inksep'),
       ...INK_COLORS.slice(0, 5).map(c => h('button.dot.small', { type: 'button', 'aria-label': 'Cor ' + c, style: { background: c }, 'aria-pressed': String((st.penColor || INK_COLORS[0]) === c), onclick: async () => { await S.setSettings({ penColor: c }); this.t.app.reader.settings = await S.settings(); this.renderBar(); } })),
       this.tool === 'eraser' ? h('span.inksep') : null,
@@ -53,7 +53,7 @@ export class InkPad {
       ...(this.tool === 'eraser' && st.eraserMode === 'area' ? ERASER_SIZES.map(z => h('button.wbtn', { type: 'button', 'aria-label': 'Tamanho ' + z, 'aria-pressed': String((st.eraserSize || 20) === z), onclick: async () => { await S.setSettings({ eraserSize: z }); this.t.app.reader.settings = await S.settings(); this.renderBar(); } }, h('span.esz', { style: { width: Math.min(24, z / 2 + 4) + 'px', height: Math.min(24, z / 2 + 4) + 'px' } }))) : []),
       h('span.grow'),
       btn('undo', '', () => this.t.undo(), { title: 'Desfazer', iconOnly: true, cls: 'ibtn small' }),
-      btn('close', '', () => this.t.toggleInk(false), { title: 'Fechar a folha de escrita', iconOnly: true, cls: 'ibtn small' }));
+      btn('close', '', () => this.t.toggleInk(false), { title: 'Fechar a folha de escrita', iconOnly: true, cls: 'ibtn small' })].filter(Boolean));
   }
 
   async load() {
@@ -67,10 +67,7 @@ export class InkPad {
     const keys = blockKeys(this.t.blocks);
     const base = this.col.getBoundingClientRect().top;
     const map = new Map();
-    this.t.article.querySelectorAll('.tblock, .tdedit').forEach(el => {
-      const i = +((el.dataset && el.dataset.i) || (this.t.cur && this.t.cur.i));
-      if (!isNaN(i) && keys[i]) map.set(keys[i], el.getBoundingClientRect().top - base);
-    });
+    this.t.faixas.forEach((b, i) => map.set(keys[i], this.t.folha.topoDe(b.a) - base));
     return { map, keys };
   }
 
@@ -84,12 +81,14 @@ export class InkPad {
     this.tops = this.blockTops();
     clear(this.g);
     for (const a of this.anns) {
-      const top = this.tops.map.has(a.anchor) ? this.tops.map.get(a.anchor) : (a.y0 || 0);
+      const top = this.topo(a);
       const p = sv('path', { d: strokePath(a.pts), stroke: a.color, 'stroke-width': strokeWidth(a), fill: 'none', 'stroke-linecap': a.tool === 'marker' ? 'butt' : 'round', 'stroke-linejoin': 'round', transform: `translate(0 ${top.toFixed(1)})`, 'data-id': a.id });
       if (a.tool === 'marker') p.setAttribute('opacity', '0.42');
       this.g.appendChild(p);
     }
   }
+
+  topo(a) { const k = this.t.ancora(a.anchor); return this.tops.map.has(k) ? this.tops.map.get(k) : (a.y0 || 0); }
 
   // parágrafo ao lado do ponto y (o último que começa acima dele)
   anchorAt(y) {
@@ -171,7 +170,7 @@ export class InkPad {
     if (this.op.area) {
       const R = this.op.size / 2;
       for (const a of this.anns) {
-        const top = this.tops.map.has(a.anchor) ? this.tops.map.get(a.anchor) : (a.y0 || 0);
+        const top = this.topo(a);
         let segs = this.op.cuts.get(a.id);
         if (!segs) { if (!a.pts.some(q => Math.hypot(q[0] - x, q[1] + top - y) < R + a.width + 6)) continue; segs = [densify(a.pts, Math.max(0.5, R / 3))]; }
         const r = cutSegments(segs, x, y - top, R);
@@ -183,7 +182,7 @@ export class InkPad {
     }
     for (const a of this.anns) {
       if (this.op.ids.has(a.id)) continue;
-      const top = this.tops.map.has(a.anchor) ? this.tops.map.get(a.anchor) : (a.y0 || 0);
+      const top = this.topo(a);
       if (a.pts.some(q => Math.hypot(q[0] - x, q[1] + top - y) < 9 + a.width / 2)) {
         this.op.ids.add(a.id);
         const el = this.g.querySelector(`[data-id="${a.id}"]`); if (el) el.style.display = 'none';

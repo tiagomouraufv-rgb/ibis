@@ -9,6 +9,8 @@ export const dia = ms => ms ? new Date(ms).toLocaleDateString('pt-BR') : '';
 export const quando = ms => ms ? new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 export const tempo = s => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
+export const tamanho = n => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace('.', ',') + ' MB' : Math.max(1, Math.round((n || 0) / 1e3)) + ' kB';
+
 export function hash(s) {
   let a = 0x811c9dc5, b = 5381;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; }

@@ -4,7 +4,7 @@ import * as Drive from './drive.js';
 import { esc, quando, pl } from './util.js';
 import { isAndroidApp } from './platform.js';
 
-export const VERSAO = '1.4.0';
+export const VERSAO = '1.5.0';
 // certificado público da chave que assina os APKs deste repositório (não é segredo)
 const SHA1 = '25:4D:5F:9C:E2:AB:4A:F4:60:CD:1F:AE:6B:A1:DD:72:5A:5D:15:84';
 const pc = '💻 ', cel = '📱 ', web = '🌐 ';

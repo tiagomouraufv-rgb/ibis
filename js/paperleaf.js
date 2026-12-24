@@ -1,5 +1,5 @@
 // Ligação com o Paperleaf (a biblioteca de artigos). O que vai para lá:
-//  - dados-chave: todo destaque desse tipo, sozinho (também os feitos no reMarkable);
+//  - dados-chave (valores e condições) e citações-chave (frases): todo destaque desses tipos, sozinho (também os feitos no reMarkable);
 //  - notas digitadas ou de voz marcadas com "Enviar ao Paperleaf", com o número do gráfico (se houver);
 //  - o artigo inteiro (notas, trechos, figuras, Digest…), pela janela "Exportar o artigo para o Paperleaf";
 //  - textos .md, presos ao artigo pelo DOI.
@@ -49,7 +49,10 @@ const paraArt = (doc, m) => ({
 });
 // O DOI achado no texto só vale se o título que o Crossref dá para ele também estiver nas primeiras páginas
 // (o primeiro DOI de um PDF às vezes é o de outro artigo).
+// PDF suplementar que veio do Paperleaf (doc.supl = { id, n, art }): tudo o que se marca nele vai para o artigo
+export const supDe = d => d && d.supl && d.supl.id ? { id: d.supl.id, doc: d.id } : undefined;
 export async function artMeta(doc) {
+  if (supDe(doc)) return { certo: true, art: Object.assign({}, doc.supl.art, { doc: '' }) };
   const c = await cfg(), m = Object.assign({}, c.metas[doc.id], doc.meta && doc.meta.title ? doc.meta : doc.meta && doc.meta.doi ? { doi: doc.meta.doi } : {});
   if (!m.doi && c.dois[doc.id]) m.doi = c.dois[doc.id];
   let certo = !!(m.title && m.doi);
@@ -88,7 +91,7 @@ export async function enviar(doc, itens, dados) {
     const f = await fila();
     for (const L of lotes) {
       const id = Date.now().toString(36) + uid('');
-      await db.kvSet(KV_FILA + ':' + id, { v: 1, art, itens: L });
+      await db.kvSet(KV_FILA + ':' + id, { v: 1, art, itens: L, sup: supDe(doc) });
       f.push(id);
     }
     await db.kvSet(KV_FILA, f);
@@ -167,13 +170,16 @@ export const avisar = (r, oq) => { const t = AVISO[r] || porque(); toast(oq ? oq
 
 // ---------- o que cada anotação vira no Paperleaf ----------
 const onde = a => ({ p: pageNum(a.pageKey) || '', pg: a.pageKey, y: Math.round(a.rects && a.rects[0] ? a.rects[0][1] : a.y || 0) });
-const ehDado = a => a.cat === 'parametro' && ((a.kind === 'hl' && (!a.style || a.style === 'highlight') && a.text && a.text !== '(continuação)') || (a.kind === 'note' && a.quote));
-const itemDado = a => Object.assign({ tipo: 'dado', id: a.id, q: a.kind === 'note' ? a.quote : a.text }, onde(a));
+const ehCita = a => a.cat === 'chave';
+const ehDado = a => (a.cat === 'parametro' || ehCita(a)) && ((a.kind === 'hl' && (!a.style || a.style === 'highlight') && a.text && a.text !== '(continuação)') || (a.kind === 'note' && a.quote));
+// "cit": 1 é citação-chave (a frase vale); 0 é dado-chave (vale o número e a condição)
+const itemDado = a => Object.assign({ tipo: 'dado', cit: ehCita(a) ? 1 : 0, id: a.id, q: a.kind === 'note' ? a.quote : a.text }, onde(a));
+const sigDado = a => hash((ehCita(a) ? '##' : '') + itemDado(a).q);
 const itemTrecho = a => Object.assign({ tipo: 'trecho', id: a.id, x: a.text, nota: a.note || '', cat: a.cat || '' }, onde(a));
 const textoNota = a => (a.kind === 'note' ? a.text : a.note) || '';
 const temNota = a => (a.kind === 'hl' || a.kind === 'note') && !!(textoNota(a) || a.audioId);
 // trecho ou nota que já foi, mas com outro tipo (Importante, Dúvida, Citar) ou, antes da 1.18.0, sem o tipo
-const mudouTipo = (a, ex) => a.cat !== 'parametro' && (a.cat || '') !== (a.plC || '') && !!(a.plT || a.plN || (ex && (ex.i.includes('q_' + a.id) || ex.i.includes('n_' + a.id))));
+const mudouTipo = (a, ex) => a.cat !== 'parametro' && !ehCita(a) && (a.cat || '') !== (a.plC || '') && !!(a.plT || a.plN || (ex && (ex.i.includes('q_' + a.id) || ex.i.includes('n_' + a.id))));
 const sigNota = a => hash(JSON.stringify([textoNota(a), a.audioId || '', a.plFig || '']));
 function tituloNota(a) {
   const l = textoNota(a).split('\n').map(x => x.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || '';
@@ -194,12 +200,12 @@ const vistos = new Set();
 export async function varrer(docId) {
   const doc = await S.getDoc(docId), c = await cfg();
   if (!isArticle(doc)) return;
-  const itens = [], marcas = [], tipos = [];
-  let dados = 0;
+  let itens = [], marcas = [], dados = 0, citas = 0;
+  const tipos = [];
   for (const a of await S.annots(docId)) {
     if (c.auto && ehDado(a) && Math.max(a.created || 0, a.catAt || 0) >= c.since) {
-      const s = hash(itemDado(a).q);
-      if (a.pl !== s && !vistos.has(a.id + s)) { vistos.add(a.id + s); itens.push(Object.assign(itemDado(a), { auto: true })); marcas.push([a, 'pl', s]); dados++; }
+      const s = sigDado(a);
+      if (a.pl !== s && !vistos.has(a.id + s)) { vistos.add(a.id + s); itens.push(Object.assign(itemDado(a), { auto: true })); marcas.push([a, 'pl', s]); ehCita(a) ? citas++ : dados++; }
     }
     if (a.plNota && temNota(a)) {
       const s = sigNota(a);
@@ -208,6 +214,16 @@ export async function varrer(docId) {
   }
   // sem resposta do outro app em 4 s, os tipos ficam para a próxima: nada pode segurar os dados-chave
   const lido = await Promise.race([IX.lerIndice().then(() => true), new Promise(r => setTimeout(r, 4000, false))]);
+  // um Paperleaf antigo neste aparelho não conhece a citação-chave: ela espera ele ser atualizado
+  if (citas && lido && IX.estado() !== 'ausente' && IX.versao() < 3) {
+    const f = marcas.filter(m => m[1] === 'pl' && ehCita(m[0]));
+    for (const [a, , s] of f) vistos.delete(a.id + s);
+    marcas = marcas.filter(m => !f.includes(m)); itens = itens.filter(i => !i.cit); citas = 0;
+  }
+  // era dado ou citação-chave e virou outro tipo: sai de lá e vai para a coluna do tipo novo
+  if (!lido || IX.estado() === 'ausente' || IX.versao() >= 3) for (const a of await S.annots(docId)) if (a.pl && !ehDado(a) && a.kind === 'hl' && a.text && !vistos.has(a.id + '>' + a.cat)) {
+    vistos.add(a.id + '>' + a.cat); tipos.push(Object.assign(itemTrecho(a), { era: 1 })); marcas.push([a, 'pl', ''], [a, 'plT', '1'], [a, 'plC', a.cat || '']);
+  }
   // um Paperleaf antigo neste aparelho perderia os tipos: espera ele ser atualizado
   if (lido && (IX.estado() === 'ausente' || IX.versao() >= 2)) {
     const ex = noPaperleaf(doc), ids = new Set(marcas.filter(m => m[1] === 'plN').map(m => m[0].id));
@@ -220,7 +236,7 @@ export async function varrer(docId) {
     if (now) { now[k] = s; if (k === 'plN') now.plC = a.cat || ''; await S.putAnnot(now, { noUndo: true }); }
   }
   if (!itens.length) return;   // só o tipo mudou: vai em silêncio
-  avisar(r, dados === itens.length ? (dados === 1 ? 'Dado-chave' : dados + ' dados-chave') : dados ? itens.length + ' itens' : itens.length === 1 ? 'Comentário' : itens.length + ' comentários');
+  avisar(r, dados === itens.length ? (dados === 1 ? 'Dado-chave' : dados + ' dados-chave') : citas === itens.length ? (citas === 1 ? 'Citação-chave' : citas + ' citações-chave') : dados || citas ? itens.length + ' itens' : itens.length === 1 ? 'Comentário' : itens.length + ' comentários');
 }
 
 const filaDocs = new Set();
@@ -274,6 +290,12 @@ export function marcaNota(a, doc) {
 // Campo do DOI com a conferência: dados do Crossref e o que o Paperleaf já tem desse artigo.
 // st: { art, certo, ex } — ex é o artigo que já existe no Paperleaf (ou null).
 function blocoDoi(doc, aoMudar) {
+  if (supDe(doc)) {
+    const st = { art: Object.assign({}, doc.supl.art, { doc: '' }), certo: true, ex: null };
+    const ver = () => { st.ex = IX.achar(st.art); aoMudar && aoMudar(st); }, tira = IX.aoMudarIndice(ver);
+    IX.lerIndice(); setTimeout(ver);
+    return { st, tira, el: h('div.plsit.ja', h('p', h('b', 'Material suplementar'), ' de “' + limpa(st.art.t) + '”. O que você enviar entra na página desse artigo, com a indicação de que veio do suplementar.')), pronto: async () => true };
+  }
   if (!isAndroidApp) import('./sync.js').then(m => m.preloadLogin()).catch(() => {});   // para a janela do Google abrir logo no toque
   const artigo = isArticle(doc), st = { art: null, certo: false, ex: null };
   const inp = h('input', { type: 'text', autocomplete: 'off', placeholder: '10.xxxx/…', 'aria-label': 'DOI do artigo' });
@@ -405,6 +427,8 @@ export async function criarNota(app, doc) {
 
 // ---------- janela "Exportar o artigo para o Paperleaf" ----------
 const cortes = new Map();   // figuras já cortadas nesta sessão
+// no suplementar, a figura 1 é a S1
+const numS = (doc, n) => supDe(doc) ? 'S' + String(n).replace(/^s/i, '') : n;
 const nfig = x => (fold(String(x || '')).match(/s?\d+/) || [''])[0];
 export async function openSend(doc) {
   if (!isArticle(doc)) { toast('Só artigos (PDF ou DjVu) vão para o Paperleaf.'); return; }
@@ -437,7 +461,7 @@ export async function openSend(doc) {
   let go = null;
   const bl = blocoDoi(doc, () => { titulo.textContent = bl.st.art && !bl.st.art.t0 ? limpa(bl.st.art.t) : S.docTitle(doc); verTextos(); linhas.forEach(l => l.ver()); conta(); });
   const pl = a => pageLabel(a.pageKey);
-  const dados = anns.filter(a => ehDado(a) && !a.pl);
+  const dados = anns.filter(a => ehDado(a) && !ehCita(a) && !a.pl), citas = anns.filter(a => ehDado(a) && ehCita(a) && !a.pl);
   // destaque com nota vai como nota (ela leva o trecho junto); sem nota, como trecho
   const tre = anns.filter(a => a.kind === 'hl' && !ehDado(a) && a.text && a.text !== '(continuação)' && !temNota(a));
   const notas = anns.filter(a => temNota(a) && !a.plNota);
@@ -450,7 +474,8 @@ export async function openSend(doc) {
     h('div.inrow.pltudo', resumo, tudo),
     secao('Comentários', notas.map(a => linha('n:' + a.id, textoNota(a) || 'Nota de voz', pl(a), () => itemNota(a), { rid: 'n_' + a.id, ja: !!a.plN, marca: [a, 'plN', () => sigNota(a)] })), 'As notas que você fez dentro do PDF. No Paperleaf ficam na aba Comentários.'),
     sTxt,
-    secao('Dados-chave ainda não enviados', dados.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => hash(itemDado(a).q)] })), 'Os antigos “Parâmetro”. Os novos vão sozinhos. Uma frase sem número vira citação-chave.'),
+    secao('Dados-chave ainda não enviados', dados.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => sigDado(a)] })), 'Os antigos “Parâmetro”. Os novos vão sozinhos.'),
+    secao('Citações-chave ainda não enviadas', citas.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => sigDado(a)] })), 'Ficam em destaque logo abaixo do abstract.'),
     secao('Trechos destacados', tre.map(a => linha('t:' + a.id, a.text, [a.cat && catInfo(a.cat).label, pl(a)].filter(Boolean).join(' · '), () => itemTrecho(a), { rid: 'q_' + a.id, ja: !!a.plT, marca: [a, 'plT', () => '1'] })), 'Cada um vai para a coluna do seu tipo: Importante, Dúvida, Citar ou só destacado.'),
     secao('Do Digest', dg.map(it => linha('g:' + it.id, it.quote || it.note || 'Imagem', it.page ? 'p. ' + it.page : '', () => itensDigest(it), { rid: (it.images.length ? 'f_dg' : it.quote ? 'q_dg' : 'n_dg') + it.id + (it.images.length ? '_0' : '') }))),
     h('section.plsec', h('h3', 'Figuras do PDF'), figSt, figs),
@@ -467,7 +492,7 @@ export async function openSend(doc) {
   }
   const auto = h('input', { type: 'checkbox' }); auto.checked = c.auto;
   auto.addEventListener('change', async () => { c.auto = auto.checked; await guardar(); });
-  corpo.appendChild(h('label.check', auto, h('span', 'Enviar sozinho todo destaque do tipo Dado-chave')));
+  corpo.appendChild(h('label.check', auto, h('span', 'Enviar sozinho todo destaque do tipo Dado-chave ou Citação-chave')));
   const espera = (await fila()).length;
   if (espera) corpo.appendChild(h('div.inrow', h('span.muted', espera + (espera === 1 ? ' envio na fila.' : ' envios na fila.')), h('button.sbtn.small', { type: 'button', onclick: async () => { await preparar(); avisar(await entregar()); } }, 'Tentar agora')));
   let aberta = true;
@@ -516,8 +541,8 @@ export async function openSend(doc) {
       }
     }
     if (!aberta) return;
-    figSt.textContent = F.length ? 'Confira os cortes. No Paperleaf elas ficam em “Cortados do PDF”, e você guarda as que quiser.' : 'Não achei figuras com legenda. Use a ferramenta de recorte na página.';
-    for (const f of F) figs.appendChild(h('figure.plf', h('img', { src: f.img, alt: 'Figura ' + f.id }), linha('f:' + f.id, 'Fig. ' + f.id, 'p. ' + f.n, () => ({ tipo: 'fig', auto: true, id: hash(doc.id + 'f' + f.id), n: 'Fig. ' + f.id, p: f.n, pg: 'p' + f.n, y: Math.round(f.box[1]), cap: semNumero(f.cap), box: [f.n].concat(f.box), b: { type: 'image/png', b64: f.img.split(',')[1] } }), { rid: ex => 'f_' + ex.id + '_' + nfig('Fig. ' + f.id) })));
+    figSt.textContent = F.length ? 'Confira os cortes. ' + (supDe(doc) ? 'No Paperleaf elas ficam em Gráficos, embaixo das do artigo.' : 'No Paperleaf elas ficam em “Cortados do PDF”, e você guarda as que quiser.') : 'Não achei figuras com legenda. Use a ferramenta de recorte na página.';
+    for (const f of F) figs.appendChild(h('figure.plf', h('img', { src: f.img, alt: 'Figura ' + f.id }), linha('f:' + f.id, 'Fig. ' + numS(doc, f.id), 'p. ' + f.n, () => ({ tipo: 'fig', auto: true, id: hash(doc.id + 'f' + f.id), n: 'Fig. ' + numS(doc, f.id), p: f.n, pg: 'p' + f.n, y: Math.round(f.box[1]), cap: semNumero(f.cap), box: [f.n].concat(f.box), b: { type: 'image/png', b64: f.img.split(',')[1] } }), { rid: ex => 'f_' + ex.id + '_' + (supDe(doc) ? doc.supl.id + '_' : '') + nfig('Fig. ' + numS(doc, f.id)) })));
     linhas.forEach(l => l.ver()); conta();
   } catch (e) { console.error(e); figSt.textContent = 'Não consegui procurar as figuras: ' + e.message; }
 }
@@ -536,13 +561,13 @@ async function itensDigest(it) {
 // ---------- aviso ao abrir ----------
 // O artigo aberto já está no Paperleaf, por outro PDF ou de outra época? O DOI é procurado aqui mesmo, sem internet.
 const avisados = new Set();
-export const noPaperleaf = d => isArticle(d) && !IX.vazio() ? IX.achar({ doi: (d.meta && d.meta.doi) || (conf && ((conf.metas[d.id] || {}).doi || conf.dois[d.id])), doc: d.id }) : null;
+export const noPaperleaf = d => supDe(d) ? IX.achar(d.supl.art) : isArticle(d) && !IX.vazio() ? IX.achar({ doi: (d.meta && d.meta.doi) || (conf && ((conf.metas[d.id] || {}).doi || conf.dois[d.id])), doc: d.id }) : null;
 export const rotuloEnvio = d => noPaperleaf(d) ? 'No Paperleaf: enviar o que falta…' : 'Exportar o artigo para o Paperleaf…';
 export async function aoAbrir(doc) {
   if (!isArticle(doc) || avisados.has(doc.id)) return;
   const c = await cfg(); await IX.lerIndice();
   filaDocs.add(doc.id); rodar();
-  if (IX.vazio() || avisados.has(doc.id)) return;
+  if (IX.vazio() || avisados.has(doc.id) || supDe(doc)) return;
   avisados.add(doc.id);
   let ex = noPaperleaf(doc);
   if (!ex) {
@@ -558,7 +583,7 @@ const nome = s => { const p = String(s).trim().split(/\s+/); return { f: p.pop()
 // "Fig. 3. Espectro…" vira "Espectro…" (o número já vai à parte)
 const semNumero = t => String(t || '').replace(/^\s*(?:supplementary\s+)?fig(?:ure|ura)?s?\s*\.?\s*S?\d+\s*[.:|–—-]?\s*/i, '');
 
-export async function sendAnnot(a, doc) { await preparar(); avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? 'Dado-chave' : 'Trecho'); if (!ehDado(a)) { a.plT = '1'; a.plC = a.cat || ''; await S.putAnnot(a, { noUndo: true }); } }
+export async function sendAnnot(a, doc) { await preparar(); avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? (ehCita(a) ? 'Citação-chave' : 'Dado-chave') : 'Trecho'); if (!ehDado(a)) { a.plT = '1'; a.plC = a.cat || ''; await S.putAnnot(a, { noUndo: true }); } }
 export async function sendText(doc, q, pageKey, y) { await preparar(); avisar(await enviar(doc, [{ tipo: 'trecho', id: hash(doc.id + pageKey + q), x: q, p: pageNum(pageKey) || '', pg: pageKey, y: Math.round(y || 0) }]), 'Trecho'); }
 
 // ---------- recorte na página ----------
@@ -593,7 +618,7 @@ export async function openCrop(doc, opts = {}) {
     if (!b || mexeu) return;
     try {
       const r = !isDjvu(doc) && await (await import('./figcut.js')).captionNear(pdfjs, pg, b);
-      if (r && !mexeu) { if (!opts.para) num.value = 'Fig. ' + r.id; cap.value = semNumero(r.cap); }
+      if (r && !mexeu) { if (!opts.para) num.value = 'Fig. ' + numS(doc, r.id); cap.value = semNumero(r.cap); }
     } catch (e) { console.warn(e); }
   };
   const m = modal(opts.para ? 'Recortar de novo: ' + (opts.n || 'figura') : 'Recortar figura para o Paperleaf', h('div',
@@ -664,9 +689,10 @@ function arrastar(st, sel, get, set, fim, dim) {
 
 // ---------- abrir a partir do Paperleaf ----------
 // leitor://abrir?doc=&doi=&t=&pg=&p=&y=&recortar= (no navegador, os mesmos nomes no endereço da página)
-export const isLink = q => ['doi', 't', 'pg', 'p', 'recortar'].some(k => q.has(k));
+export const isLink = q => ['sup', 'doi', 't', 'pg', 'p', 'recortar'].some(k => q.has(k));
 export async function openLink(app, q) {
-  const docs = (await S.allDocs()).filter(isArticle), c = await cfg();
+  if (q.has('sup')) return suplDoNavegador(app, q);
+  const docs = (await S.allDocs()).filter(d => isArticle(d) && !supDe(d)), c = await cfg();
   const doi = norm(q.get('doi')), t = fold(q.get('t') || '').replace(/[^a-z0-9]+/g, ' ').trim();
   const doisDe = d => [d.meta && d.meta.doi, c.metas[d.id] && c.metas[d.id].doi].map(norm);
   const titDe = d => [S.docTitle(d), c.metas[d.id] && c.metas[d.id].title, d.name].map(x => fold(x || '').replace(/[^a-z0-9]+/g, ' ').trim());
@@ -676,6 +702,10 @@ export async function openLink(app, q) {
       doi ? { label: 'Abrir a página da revista', onclick: f => { f(); openExternal('https://doi.org/' + encodeURI(doi)); } } : null, { label: 'Fechar', primary: true, onclick: f => f() }]);
     return;
   }
+  return irPara(app, d, q);
+}
+// abre o documento na página pedida e, se for o caso, já com o recorte de figura
+async function irPara(app, d, q) {
   const n = parseInt(q.get('p'), 10), key = q.get('pg') || (n ? 'p' + n : ''), y = +q.get('y') || 0;
   await app.openDoc(d.id, key ? { key, y } : null);
   if (q.has('recortar')) {
@@ -686,4 +716,56 @@ export async function openLink(app, q) {
     return openCrop(d, { page: box ? box[0] : pageNum(key) || cur || 1, box: box ? box.slice(1) : null, para, n: q.get('n') || '', cap: q.get('cap') || '' });
   }
   if (key && y) setTimeout(() => { const v = app.reader && app.reader.active; if (v && v.doc && v.doc.id === d.id && v.flashAt) v.goTo(key, y, { noHist: true, flash: true }); }, 700);
+}
+
+// ---------- PDF suplementar ----------
+// O Paperleaf guarda o arquivo; aqui ele vira um documento que sabe de que artigo é (doc.supl).
+// s: { id, n, arq, art }; ler(): os bytes, só pedidos se o PDF ainda não está aqui.
+const titS = s => 'Suplementar: ' + (limpa(s.art.t) || s.n);
+export async function abrirSupl(app, s, ler, q) {
+  if (!s || !/^[\w-]{1,80}$/.test(s.id || '') || !s.art) throw new Error('o pedido do Paperleaf veio incompleto');
+  const docs = await S.allDocs(), txt = (x, n = 600) => String(x || '').slice(0, n);
+  const a = s.art, art = { id: txt(a.id, 80), doi: norm(txt(a.doi, 200)), t: txt(a.t), doc: txt(a.doc, 80), au: (Array.isArray(a.au) ? a.au : []).slice(0, 200).map(x => ({ f: txt(x && x.f, 120), g: txt(x && x.g, 120) })), j: txt(a.j, 200), y: txt(a.y, 10), vol: txt(a.vol, 40), num: txt(a.num, 40), pp: txt(a.pp, 40) };
+  const supl = { id: s.id, n: txt(s.n, 200), art };
+  let d = docs.find(x => x.supl && x.supl.id === s.id);
+  if (!d) {
+    toast('Trazendo o material suplementar…', 15000);
+    const bytes = await ler();
+    if (!bytes || bytes[0] !== 0x25 || bytes[1] !== 0x50) throw new Error('o arquivo não é um PDF');
+    d = await (await import('./export.js')).importPdfBytes(txt(s.arq, 200) || 'suplementar.pdf', bytes);
+    d.name = titS({ art, n: supl.n }); d.supl = supl; delete d.restored; delete d.adobe;
+    const p = artigoDe(docs, d); if (p) d.projects = (p.projects || []).slice();
+    await S.saveDoc(d, { noUndo: true });
+    if (app.library && app.library.root.isConnected) app.library.renderMain();
+    app.indexAll();
+  } else if (JSON.stringify(d.supl) !== JSON.stringify(supl)) {   // mudou o título ou o DOI lá
+    if (d.name === titS(d.supl)) d.name = titS(supl);
+    d.supl = supl; await S.saveDoc(d, { noUndo: true });
+  }
+  await irPara(app, d, q);
+  toast('Material suplementar de “' + limpa(art.t) + '”.', 4000);
+}
+// no navegador os dois apps ficam no mesmo endereço: o PDF é lido direto do banco do Paperleaf
+async function suplDoNavegador(app, q) {
+  const o = await new Promise((s, j) => { const r = indexedDB.open('paperleaf'); r.onsuccess = () => s(r.result); r.onerror = () => j(r.error); });
+  const pega = (st, k) => new Promise((s, j) => { const r = o.transaction(st).objectStore(st).get(k); r.onsuccess = () => s(r.result); r.onerror = () => j(r.error); });
+  try {
+    if (!o.objectStoreNames.contains('recs')) throw new Error('o Paperleaf não foi aberto neste navegador');
+    const r = await pega('recs', q.get('sup')), a = r && await pega('recs', r.art);
+    if (!r || !a || r.k !== 'sup') throw new Error('este arquivo não está mais no Paperleaf');
+    const art = { id: a.id, doi: a.doi || '', t: a.t, doc: (a.leitor || [])[0] || '', au: (a.au || []).map(x => typeof x === 'string' ? { f: x, g: '' } : x), j: a.j || '', y: a.y || '', vol: a.vol || '', num: a.num || '', pp: a.pp || '' };
+    await abrirSupl(app, { id: r.id, n: r.n, arq: r.arq, art }, async () => { const b = await pega('blobs', r.b); return b && new Uint8Array(await b.blob.arrayBuffer()); }, q);
+  } finally { o.close(); }
+}
+// o artigo de um suplementar e os suplementares de um artigo, entre os documentos deste Leitor
+export function artigoDe(docs, d) {
+  const a = supDe(d) && d.supl.art; if (!a) return null;
+  return docs.find(x => x.id === a.doc && !x.supl) || (a.doi && docs.find(x => isArticle(x) && !x.supl && x.meta && norm(x.meta.doi) === a.doi)) || null;
+}
+export const suplsDe = (docs, d) => isArticle(d) && !supDe(d) ? docs.filter(x => { const p = supDe(x) && artigoDe(docs, x); return p && p.id === d.id; }) : [];
+// linhas de menu que levam de um ao outro
+export function menuSupl(app, docs, d) {
+  const p = artigoDe(docs, d);
+  return (p ? [{ icon: 'article', label: 'Abrir o artigo deste suplementar', onclick: () => app.openDoc(p.id) }] : [])
+    .concat(suplsDe(docs, d).map((x, i, L) => ({ icon: 'article', label: 'Abrir o material suplementar' + (L.length > 1 ? ': ' + (x.supl.n || i + 1) : ''), onclick: () => app.openDoc(x.id) })));
 }

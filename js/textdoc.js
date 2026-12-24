@@ -1,13 +1,15 @@
 // Documento de texto (estilo "documento de texto" do GoodNotes, mas todo em Markdown):
-// blocos que aparecem formatados e viram texto editável ao toque; equações LaTeX numeradas,
+// uma página em branco (folha.js) que já aparece formatada enquanto se escreve; equações LaTeX numeradas,
 // tabelas, imagens/GIF, vídeo do YouTube, notas de voz, caixas de nota, links e sumário automático.
 import { simItems } from './htmllib.js';
 import { calloutMenu, calloutMd, listCallouts, calloutIcon } from './callouts.js';
 import * as S from './store.js';
 import { h, clear, btn, icon, toast, modal, popMenu, promptBox, copyText, uid, downloadBlob, shareFile, safeName, bindTwoFingerSwipe } from './util.js';
-import { renderMarkdown, numberAll, headings, slugify, youtubeId, toggleTask, markdownForObsidian, plainText } from './md.js';
-import { MdEditBase, parseTable, tableMarkdown, inMathAt } from './mdedit.js';
-import { hydrate, parseGo } from './embeds.js';
+import { renderMarkdown, numberAll, headings, slugify, youtubeId, markdownForObsidian, plainText } from './md.js';
+import { MdEditBase, parseTable, tableMarkdown } from './mdedit.js';
+import { parseGo } from './embeds.js';
+import { criarFolha } from './folha.js';
+import { blockKeys } from './inkpad.js';
 import { buildMathPal } from './mathpal.js';
 import * as NB from './notebook.js';
 import { recordVoiceNote } from './audio.js';
@@ -39,59 +41,59 @@ export function textTargets(doc) {
 }
 
 // divide o Markdown em blocos (parágrafos, títulos, listas, tabelas, equações, código)
-export function splitBlocks(md) {
+export function splitBlocks(md) { return blockRanges(md).map(b => b.md); }
+// os mesmos blocos com a posição de cada um no texto: { md, a, b }
+export function blockRanges(md) {
   const lines = String(md || '').replace(/\r/g, '').split('\n');
-  const out = []; let cur = []; let fence = null; let math = false; let env = false;
-  const flush = () => { if (cur.length) { out.push(cur.join('\n')); cur = []; } };
+  const out = []; let cur = null; let fence = null; let math = false; let env = false; let pos = 0;
+  const flush = () => { if (cur) { out.push({ md: cur.l.join('\n'), a: cur.a, b: cur.b }); cur = null; } };
   for (const line of lines) {
-    const t = line.trim();
-    if (fence) { cur.push(line); if (t.startsWith(fence)) fence = null; continue; }
-    if (math) { cur.push(line); if (((line.match(/\$\$/g) || []).length % 2) === 1) math = false; continue; }
-    if (env) { cur.push(line); if (/\\end\{equation\*?\}/.test(line)) env = false; continue; }
-    if (/^(```|~~~)/.test(t)) { fence = t.slice(0, 3); cur.push(line); continue; }
-    if (((line.match(/\$\$/g) || []).length % 2) === 1) { math = true; cur.push(line); continue; }
-    if (/\\begin\{equation\*?\}/.test(line) && !/\\end\{equation/.test(line)) { env = true; cur.push(line); continue; }
+    const t = line.trim(), a = pos; pos += line.length + 1;
+    const push = () => { if (!cur) cur = { l: [], a }; cur.l.push(line); cur.b = a + line.length; };
+    if (fence) { push(); if (t.startsWith(fence)) fence = null; continue; }
+    if (math) { push(); if (((line.match(/\$\$/g) || []).length % 2) === 1) math = false; continue; }
+    if (env) { push(); if (/\\end\{equation\*?\}/.test(line)) env = false; continue; }
+    if (/^(```|~~~)/.test(t)) { fence = t.slice(0, 3); push(); continue; }
+    if (((line.match(/\$\$/g) || []).length % 2) === 1) { math = true; push(); continue; }
+    if (/\\begin\{equation\*?\}/.test(line) && !/\\end\{equation/.test(line)) { env = true; push(); continue; }
     if (t === '') { flush(); continue; }
-    if (/^#{1,6}\s/.test(t)) { flush(); out.push(line); continue; }
-    cur.push(line);
+    if (/^#{1,6}\s/.test(t)) { flush(); push(); flush(); continue; }
+    push();
   }
   flush();
   return out;
 }
-function openStructure(v) { return ((v.match(/```/g) || []).length % 2 === 1) || ((v.match(/\$\$/g) || []).length % 2 === 1); }
 
 export class TextScreen extends MdEditBase {
   constructor(app, side = 0) {
     super();
     this.app = app;
     this.sideIdx = side;
-    this.cur = null; this.doc = null; this.blocks = [];
-    this.hist = []; this.fut = [];
-    this.idleHint = 'Toque no texto para editar (ou no fim da página para continuar escrevendo).';
+    this.doc = null;
+    this.troca = new Map();   // parágrafo que mudou de começo: chave antiga -> nova (a escrita à mão ao lado acompanha)
     this.root = h('div.reader.textdoc.textbar');
     this.build();
-    S.on('links', () => { if (this.root.isConnected && this.doc && !this.cur) this.paintBacklinks(); });
+    S.on('links', () => { if (this.root.isConnected && this.doc) this.paintBacklinks(); });
     S.on('docs', d => { if (this.doc && (!d || d.id === this.doc.id)) this.paintDoi(); });
     S.on('docRemote', d => {
       if (!this.doc || d.id !== this.doc.id || !this.root.isConnected) return;
+      const meu = this.dirty ? this.folha.valor() : null;      // texto digitado agora e ainda não gravado fica
       Object.assign(this.doc, JSON.parse(JSON.stringify(d)));
-      if (!this.cur) { this.blocks = splitBlocks(this.doc.md || ''); this.doc.md = this.joined(); this.renderAll(); this.titleEl.textContent = S.docTitle(this.doc); }
+      if (meu === null) this.folha.receber(this.doc.md || '', this.voltando);
+      this.titleEl.textContent = S.docTitle(this.doc);
+      this.updateInfo();
     });
     document.addEventListener('selectionchange', () => { clearTimeout(this.selT); this.selT = setTimeout(() => this.onSelection(), 250); });
     document.addEventListener('keydown', e => {
-      if (!this.root.isConnected || this.cur || e.target.closest('input, textarea') || (this.app.split && this.app.side !== this.sideIdx)) return;
+      if (!this.root.isConnected || e.target.closest('input, textarea, .cm-editor') || (this.app.split && this.app.side !== this.sideIdx)) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); }
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); this.redo(); }
     });
-    // tocar fora do bloco em edição conclui a edição
-    document.addEventListener('pointerdown', e => {
-      if (!this.cur || !this.root.isConnected) return;
-      const t = e.target;
-      if (this.cur.el.contains(t) || (t.closest && t.closest('.fmtbar, .mathpal, .popmenu, .modal-back, .tablepick, .rtop, .rail'))) return;
-      if (t.closest && t.closest('.tblock, .tdtail')) return;   // o clique no outro bloco cuida disso
-      this.commit();
-    }, true);
   }
+
+  // os blocos (parágrafos, títulos, tabelas…) do texto que está na página
+  get faixas() { const t = this.folha.valor(); if (!this._fx || this._fx.t !== t) this._fx = { t, l: blockRanges(t) }; return this._fx.l; }
+  get blocks() { return this.faixas.map(b => b.md); }
 
   // ---------- estrutura da tela ----------
   build() {
@@ -112,12 +114,20 @@ export class TextScreen extends MdEditBase {
       btn('more', '', e => this.moreMenu(e), { title: 'Mais opções', iconOnly: true }));
     this.side = h('aside.side');
     this.article = h('article.tdoc.md', { 'aria-label': 'Documento de texto' });
+    this.folha = criarFolha(this.article, this.ctx = {
+      onLink: href => this.onLink(href), voltas: new Map(), onVolta: (el, e) => this.abrirVolta(el, e),
+      toc: () => this.tocElement(headings(this.folha.valor())),
+      tabela: (a, b) => this.tableEditor(a, b), figura: (a, img) => this.imgSelect(a, img), imagens: l => this.colar(l),
+      desfazer: () => this.undo(), refazer: () => this.redo(), salvar: () => this.saveNow(),
+      muda: calado => this.mudou(calado), mexeu: () => { cancelAnimationFrame(this.inkRaf); this.inkRaf = requestAnimationFrame(() => { if (this.inkPad && this.inkPad.on && !this.inkPad.op) this.inkPad.layout(); }); },
+    });
+    this.cur = { ta: this.folha.ta };   // a barra e o painel de matemática escrevem sempre na página
     this.flow = h('div.tdflow', this.article);
     this.doiBar = h('div');   // de que artigo é esta nota (Paperleaf)
     this.pane = h('main.tdpane', this.doiBar, this.flow);
     new ResizeObserver(() => { if (this.inkPad && this.inkPad.on) this.inkPad.layout(); }).observe(this.article);
     this.mathPal = buildMathPal(code => this.insertMath(code), () => this.toggleMathPal(), {
-      ai: { kind: 'text', doc: () => { if (this.doc) { try { this.doc.md = this.joined(); } catch (e) {} } return this.doc; }, viewer: () => null, selection: () => String(window.getSelection() || '').trim(), goTo: () => {} } });
+      ai: { kind: 'text', doc: () => { if (this.dirty) this.saveNow(); return this.doc; }, viewer: () => null, selection: () => String(window.getSelection() || '').trim(), goTo: () => {} } });
     this.mathPal.classList.add('open');
     this.right = h('aside.rpanel');
     // barra lateral: inserir coisas no texto
@@ -132,7 +142,7 @@ export class TextScreen extends MdEditBase {
       rb('mic', 'Nota de voz', () => this.addAudio()),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
-      rb('link', 'Link (selecione o texto antes, ou toque num bloco)', e => this.need() && this.linkMenu(e)),
+      rb('link', 'Link (selecione o texto antes, se quiser)', e => this.linkMenu(e)),
       rb('list', 'Sumário automático (pelos títulos #, ##, ###)', () => this.addBlock('[[sumario]]')),
       h('div.rsep'),
       rb('sigma', 'Mostrar/esconder os símbolos de matemática', () => { this.mathPal.setTab('math'); this.toggleMathPal(); }),
@@ -141,10 +151,11 @@ export class TextScreen extends MdEditBase {
       this.aiRail = rb('ai', 'IA: perguntar ao texto (sua chave) ou mandar ao NotebookLM / Gemini', () => { const open = this.mathPal.classList.contains('open') && this.mathPal.dataset.tab === 'ai'; this.mathPal.setTab(open ? 'math' : 'ai'); this.mathPal.classList.toggle('open', !open || this.mathPrefOpen !== false); this.mathPal.classList.toggle('wide', !open); }),
       this.fitRail = rb('fitpage', 'Melhor ajuste: o texto ocupa a largura da tela', () => this.bestFit()),
       h('div.grow'),
-      h('div.penhint', 'Toque num bloco para editar'));
+      h('div.penhint', 'Toque na página para escrever'));
     this.selMenu = h('div.selmenu.tdsel', { role: 'toolbar', 'aria-label': 'Ações do trecho selecionado' });
     this.root.append(top, h('div.rbody', this.rail, this.side, this.pane, this.mathPal, this.right), this.selMenu);
-    this.article.addEventListener('click', e => this.onClick(e));
+    // toque na folha fora do texto (margem, embaixo): escreve no fim
+    this.flow.addEventListener('click', e => { if ((e.target === this.article || e.target === this.flow) && e.clientY > this.folha.v.contentDOM.getBoundingClientRect().bottom - 4) this.folha.cursor(this.folha.valor().length); });
     this.pane.addEventListener('scroll', () => { clearTimeout(this.scT); this.scT = setTimeout(() => this.savePos(), 500); }, { passive: true });
     bindTwoFingerSwipe(this.pane, () => this.app.reader.quickSwitch(this.doc && this.doc.id, this.sideIdx), () => this.app.reader.recentMenu(null, this.doc && this.doc.id, this.sideIdx));
   }
@@ -155,7 +166,7 @@ export class TextScreen extends MdEditBase {
       ...this.commonButtons(),
       b('Link', 'Link: seção deste texto, outro PDF, caderno ou texto, Digest, Obsidian ou site', e => this.linkMenu(e)),
       h('span.fsep'),
-      b('Concluir', 'Concluir a edição do bloco', () => this.commit(), '.done'));
+      b('Concluir', 'Concluir: guarda e esconde o teclado', () => this.commit(), '.done'));
   }
   async paintDoi() {
     const { faixaDoi } = await import('./paperleaf.js');
@@ -166,14 +177,14 @@ export class TextScreen extends MdEditBase {
   // ---------- abrir ----------
   async open(doc, at) {
     try { if (localStorage.getItem('leitor-textfit')) this.bestFit(true); } catch (e) {}
-    if (this.cur) this.commit();
-    this.doc = doc;
-    this.blocks = splitBlocks(doc.md || '');
-    this.hist = []; this.fut = [];
+    if (this.doc && this.dirty) await this.saveNow();
+    this.imgDeselect(); this.hideSel();
+    this.doc = doc; this.troca.clear(); this.chaves = this.chavesDe = null;
+    this.folha.abrir(doc.md || '');
     this.titleEl.textContent = S.docTitle(doc);
     this.right.classList.remove('open');
     this.mathPal.classList.toggle('open', this.app.split ? !!this.mathPrefSplit : this.mathPrefOpen !== false);
-    this.renderAll();
+    this.paintBacklinks(); this.updateInfo();
     this.paintDoi();
     this.toggleInk(!!doc.inkOpen, true);
     doc.opened = Date.now();
@@ -182,6 +193,7 @@ export class TextScreen extends MdEditBase {
     requestAnimationFrame(() => {
       if (at && at.key && at.key !== 'top') this.scrollToKey(at.key, true);
       else if (at && at.key === 'top') this.pane.scrollTop = 0;
+      else if (doc.lastPos) this.folha.irPara(doc.lastPos, 'start', doc.lastOff || 0);
       else this.pane.scrollTop = doc.lastY || 0;
     });
     if (this.sideOpen) this.renderSide();
@@ -215,54 +227,26 @@ export class TextScreen extends MdEditBase {
   }
 
   // ---------- desenho ----------
-  sourcesNow() { return this.blocks.map((md, i) => ({ id: i, md: this.cur && this.cur.i === i ? this.cur.ta.value : md })); }
-
-  renderAll() {
-    this.imgDeselect && this.imgSel && this.imgDeselect();
-    const srcs = this.sourcesNow();
-    const num = numberAll(srcs);
-    const all = headings(srcs.map(s => s.md).join('\n\n'));
-    let hp = 0;
-    const editingEl = this.cur ? this.cur.el : null;
-    const scroll = this.pane.scrollTop;
-    clear(this.article);
-    const tocEl = () => this.tocElement(all);
-    srcs.forEach((s, i) => {
-      const nh = headings(s.md).length;
-      if (editingEl && this.cur.i === i) { this.article.appendChild(editingEl); hp += nh; return; }
-      const el = h('div.tblock', { 'data-i': i });
-      el.innerHTML = renderMarkdown(s.md, num.starts[i] || 0, num.labels);
-      const mine = all.slice(hp, hp + nh); hp += nh; let k = 0, c = 0;
-      hydrate(el, { headingId: () => (mine[k++] || {}).id, calloutIds: () => 'co-' + i + '-' + (c++), toc: tocEl, onLink: href => this.onLink(href), onTask: idx => this.toggleTask(i, idx) });
-      el.querySelectorAll('table').forEach(t => { t.classList.add('tedit'); t.title = 'Toque para editar a tabela'; });
-      this.article.appendChild(el);
-    });
-    this.article.appendChild(h('div.tdtail', this.blocks.length ? 'Toque aqui para continuar escrevendo' : 'Toque aqui para começar a escrever'));
-    this.paintBacklinks();
-    this.pane.scrollTop = scroll;
-    if (this.inkPad) this.inkPad.layout();
-    this.updateInfo();
-    if (this.sideOpen && this.sideTab === 'sumario') this.renderSide();
-  }
-
   // links que chegam a este texto: faixa no topo e marcas "←" ao lado dos títulos de destino
+  chegando() { return this.doc && this.app.linksTo ? this.app.linksTo(this.doc.id).filter(l => l.docId !== this.doc.id) : []; }
+  irVolta(l) { this.app.openAt(l.docId, l.pageKey, l.rects ? l.rects[0][1] : 0); }
   paintBacklinks() {
-    this.article.querySelectorAll('.backbar, .inmark').forEach(e => e.remove());
-    if (!this.doc || !this.app.linksTo) return;
-    const inc = this.app.linksTo(this.doc.id).filter(l => l.docId !== this.doc.id);
+    const inc = this.chegando();
+    this.article.querySelectorAll('.backbar').forEach(e => e.remove());
+    const m = new Map();
+    for (const l of inc) if (l.target.pageKey && l.target.pageKey !== 'top') m.set(l.target.pageKey, (m.get(l.target.pageKey) || 0) + 1);
+    if (JSON.stringify([...m]) !== JSON.stringify([...this.ctx.voltas])) { this.ctx.voltas = m; this.folha.redesenhar(); }
     if (!inc.length) return;
-    const go = l => this.app.openAt(l.docId, l.pageKey, l.rects ? l.rects[0][1] : 0);
-    const bar = h('div.backbar', h('span.bbl', '← Links de volta:'),
-      inc.slice(0, 6).map(l => h('button.bbchip', { type: 'button', title: (l.text ? '“' + l.text + '”' : '') + ' → ' + pageLabel(l.target.pageKey, this.doc), onclick: e => { e.stopPropagation(); go(l); } }, l.srcTitle + (l.srcLabel ? ' · ' + l.srcLabel : ''))),
-      inc.length > 6 ? h('button.bbchip', { type: 'button', onclick: e => { e.stopPropagation(); this.toggleSide('ligacoes'); } }, '+' + (inc.length - 6)) : null);
-    this.article.prepend(bar);
-    const byKey = new Map();
-    for (const l of inc) if (l.target.pageKey && l.target.pageKey !== 'top') { if (!byKey.has(l.target.pageKey)) byKey.set(l.target.pageKey, []); byKey.get(l.target.pageKey).push(l); }
-    for (const [key, ls] of byKey) {
-      const hd = this.article.querySelector('#' + CSS.escape(key));
-      if (!hd) continue;
-      hd.appendChild(h('button.inmark', { type: 'button', title: 'Links que chegam aqui', onclick: e => { e.stopPropagation(); if (ls.length === 1) go(ls[0]); else popMenu(e.clientX, e.clientY + 8, ls.map(l => ({ icon: 'back', label: 'De: ' + l.srcTitle + ' · ' + l.srcLabel, onclick: () => go(l) }))); } }, '← ' + ls.length));
-    }
+    this.article.prepend(h('div.backbar', h('span.bbl', '← Links de volta:'),
+      inc.slice(0, 6).map(l => h('button.bbchip', { type: 'button', title: (l.text ? '“' + l.text + '”' : '') + ' → ' + pageLabel(l.target.pageKey, this.doc), onclick: e => { e.stopPropagation(); this.irVolta(l); } }, l.srcTitle + (l.srcLabel ? ' · ' + l.srcLabel : ''))),
+      inc.length > 6 ? h('button.bbchip', { type: 'button', onclick: e => { e.stopPropagation(); this.toggleSide('ligacoes'); } }, '+' + (inc.length - 6)) : null));
+  }
+  abrirVolta(el, e) {
+    const a = this.folha.v.state.doc.lineAt(this.folha.v.posAtDOM(el)).from;
+    const hd = headings(this.folha.valor()).find(x => x.at === a); if (!hd) return;
+    const ls = this.chegando().filter(l => l.target.pageKey === hd.id);
+    if (ls.length === 1) this.irVolta(ls[0]);
+    else popMenu(e.clientX, e.clientY + 8, ls.map(l => ({ icon: 'back', label: 'De: ' + l.srcTitle + ' · ' + l.srcLabel, onclick: () => this.irVolta(l) })));
   }
 
   tocElement(list) {
@@ -275,217 +259,136 @@ export class TextScreen extends MdEditBase {
     this.infoEl.textContent = words + ' palavra' + (words === 1 ? '' : 's') + (this.dirty ? ' · salvando…' : '');
   }
 
+  // posição no texto de um título (h-…), de uma caixa de nota (co-bloco-n) ou do início
+  posDe(key) {
+    if (!key || key === 'top') return 0;
+    const co = /^co-(\d+)-(\d+)$/.exec(key);
+    if (co) { const b = this.faixas[+co[1]]; if (!b) return -1; const l = [...b.md.matchAll(/^>\s*\[!([^\]\s]+)\]/gm)][+co[2]]; return b.a + (l ? l.index : 0); }
+    const hd = headings(this.folha.valor()).find(x => x.id === key); return hd ? hd.at : -1;
+  }
   scrollToKey(key, flash) {
-    const el = key === 'top' ? this.article.firstElementChild : this.article.querySelector('#' + CSS.escape(key));
-    if (!el) return;
-    this.pane.scrollTop = Math.max(0, el.getBoundingClientRect().top - this.pane.getBoundingClientRect().top + this.pane.scrollTop - 16);
-    if (flash) { el.classList.add('flashblock'); setTimeout(() => el.classList.remove('flashblock'), 1600); }
+    const p = this.posDe(key); if (p < 0) return;
+    if (!p) this.pane.scrollTop = 0; else this.folha.irPara(p);
+    if (flash) this.folha.acender(p, p);
   }
 
   savePos() {
     if (!this.doc || !this.root.isConnected) return;
+    const y = this.pane.getBoundingClientRect().top;
     this.doc.lastY = Math.round(this.pane.scrollTop);
+    this.doc.lastPos = this.doc.lastY > 8 ? this.folha.noTopo(y + 20) : 0;
+    this.doc.lastOff = this.doc.lastPos ? Math.round(this.folha.topoDe(this.doc.lastPos) - y) : 0;
+    const p = this.folha.noTopo(y + 40);
     let key = 'top';
-    const top = this.pane.getBoundingClientRect().top + 40;
-    for (const hd of this.article.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]')) { if (hd.getBoundingClientRect().top <= top) key = hd.id; else break; }
-    this.doc.lastKey = key;
+    for (const hd of headings(this.folha.valor())) { if (hd.at <= p) key = hd.id; else break; }
+    this.doc.lastKey = this.doc.lastY ? key : 'top';
     S.saveDoc(this.doc);
   }
 
   // ---------- salvar e desfazer ----------
-  joined() { return this.blocks.join('\n\n') + '\n'; }
-  scheduleSave() { this.dirty = true; this.updateInfo(); clearTimeout(this.svT); this.svT = setTimeout(() => this.saveNow(), 700); }
+  joined() { return this.folha.valor(); }
+  scheduleSave() {
+    if (!this.dirty) this.desde = Date.now();
+    this.dirty = true; clearTimeout(this.svT);
+    this.svT = setTimeout(() => this.saveNow(), Date.now() - this.desde > 2500 ? 0 : 700);   // digitação sem pausa também é guardada
+    clearTimeout(this.infT); this.infT = setTimeout(() => this.updateInfo(), 150);
+  }
+  // o texto da página mudou (calado: veio do desfazer ou da nuvem)
+  mudou(calado) {
+    if (!this.doc) return;
+    const de = this.chaves, para = this.chaves = blockKeys(this.blocks);
+    if (this.chavesDe === this.doc.id && de) this.acompanhar(de, para);
+    this.chavesDe = this.doc.id;
+    if (calado) return;
+    this.imgSel && this.imgDeselect();
+    this.scheduleSave();
+    if (this.sideOpen && this.sideTab === 'sumario') { clearTimeout(this.sdT); this.sdT = setTimeout(() => this.renderSide(), 600); }
+  }
+  // começo de parágrafo editado: a escrita à mão que estava ao lado dele continua ao lado dele
+  acompanhar(de, para) {
+    let a = 0, x = de.length, y = para.length;
+    while (a < x && a < y && de[a] === para[a]) a++;
+    while (x > a && y > a && de[x - 1] === para[y - 1]) { x--; y--; }
+    if (a === x || a === y) return;
+    for (let k = a; k < x; k++) {
+      const o = de[k], n = para[Math.min(k, y - 1)]; if (para.includes(o)) continue;
+      for (const [q, w] of this.troca) if (w === o) this.troca.set(q, n);
+      this.troca.set(o, n);
+    }
+  }
+  ancora(k) { return this.troca.get(k) || k; }
   async saveNow() {
     clearTimeout(this.svT);
-    if (!this.doc) return;
-    const md = this.joined();
-    if (md !== this.doc.md) { this.doc.md = md; await S.saveDoc(this.doc); this.app.refreshLinkIndex && this.app.refreshLinkIndex(); }
-    this.dirty = false; this.updateInfo();
+    const doc = this.doc;
+    if (!doc) return;
+    const md = this.folha.valor();
+    this.dirty = false;
+    if (md !== doc.md) { doc.md = md; await S.saveDoc(doc); this.app.refreshLinkIndex && this.app.refreshLinkIndex(); }
+    if (this.troca.size && this.doc === doc) {
+      const t = new Map(this.troca);
+      for (const a of (await S.annots(doc.id)).slice()) if (a.kind === 'ink' && a.anchor && t.has(a.anchor)) await S.putAnnot(Object.assign({}, a, { anchor: t.get(a.anchor) }), { noUndo: true });
+      if (this.doc === doc) for (const [k, n] of t) if (this.troca.get(k) === n) this.troca.delete(k);
+    }
+    this.updateInfo();
   }
-  snapshot() {
-    if (this.doc) S.breakUndo(this.doc.id);
-    const md = this.joined();
-    if (this.hist[this.hist.length - 1] !== md) { this.hist.push(md); if (this.hist.length > 80) this.hist.shift(); this.fut = []; }
-  }
+  // a próxima mudança é um passo novo do desfazer
+  async passo() { await this.saveNow(); if (this.doc) S.breakUndo(this.doc.id); }
+  snapshot() { if (this.doc) { if (this.dirty) this.saveNow(); S.breakUndo(this.doc.id); } }
   // desfazer/refazer do documento inteiro (texto e escrita à mão), passo a passo
-  async undo() {
-    if (this.cur) this.commit();
+  async undo() { await this.andar('undo', 'Nada para desfazer.'); }
+  async redo() { await this.andar('redo', 'Nada para refazer.'); }
+  async andar(f, nada) {
     await this.saveNow();
-    if (!this.doc || !(await S.undo(this.doc.id))) toast('Nada para desfazer.', 1500);
-  }
-  async redo() {
-    if (this.cur) this.commit();
-    await this.saveNow();
-    if (!this.doc || !(await S.redo(this.doc.id))) toast('Nada para refazer.', 1500);
+    if (!this.doc) return;
+    this.voltando = true;
+    try { if (!(await S[f](this.doc.id))) toast(nada, 1500); else S.breakUndo(this.doc.id); } finally { this.voltando = false; }
   }
 
-  // ---------- edição por blocos ----------
-  onClick(e) {
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed && this.article.contains(sel.anchorNode) && !(this.cur && this.cur.el.contains(sel.anchorNode))) return;
-    if (e.target.closest('.tdtail')) { this.editBlock(this.blocks.length); return; }
-    const bl = e.target.closest('.tblock');
-    if (!bl || bl.classList.contains('editing')) return;
-    const i = +bl.dataset.i;
-    if (e.target.closest('table.tedit')) { this.tableEditor(i); return; }
-    const img = e.target.closest('img.mdimg');
-    if (img) { this.imgSelect(i, img); return; }
-    if (e.target.closest('a, button, iframe, audio, video, input, .ytbox, .audbox, nav.toc')) return;
-    this.editBlock(i, this.caretFromPoint(i, e.clientX, e.clientY));
-  }
-
-  // posição aproximada do cursor no Markdown a partir do ponto tocado no texto formatado
-  caretFromPoint(i, x, y) {
-    const src = this.blocks[i] || '';
-    try {
-      const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
-      if (!r || r.startContainer.nodeType !== 3) return src.length;
-      const t = r.startContainer.textContent; const o = r.startOffset;
-      for (const len of [16, 10, 6, 3]) {
-        const before = t.slice(Math.max(0, o - len), o);
-        if (before.length < 2) continue;
-        const k = src.indexOf(before);
-        if (k >= 0 && src.indexOf(before, k + 1) < 0) return k + before.length;
-      }
-      const after = t.slice(o, o + 8);
-      if (after.length >= 3) { const k = src.indexOf(after); if (k >= 0) return k; }
-    } catch (er) {}
-    return src.length;
-  }
-
-  editBlock(i, caret) {
-    this.hideSel();
-    if (this.cur) {
-      if (this.cur.i === i) return;
-      const j = this.cur.i;
-      const d = this.commit();
-      if (i > j) i += d;
-    }
-    if (i >= this.blocks.length) { this.snapshot(); this.blocks.push(''); i = this.blocks.length - 1; this.renderAll(); }
-    const el = this.article.querySelector(`.tblock[data-i="${i}"]`);
-    if (!el) return;
-    const ta = h('textarea.tdedit', { spellcheck: true, 'aria-label': 'Texto do bloco (Markdown)' });
-    ta.value = this.blocks[i];
-    clear(el); el.classList.add('editing'); el.appendChild(ta);
-    this.cur = { i, ta, el };
-    this.lastI = i;
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.max(ta.scrollHeight, 34) + 'px'; };
-    ta.addEventListener('input', () => { if (!this.cur || this.cur.ta !== ta) return; this.blocks[this.cur.i] = ta.value; grow(); this.scheduleSave(); });
-    ta.addEventListener('keydown', e => this.onKey(e, ta));
-    ta.addEventListener('paste', async e => {
-      const it = [...(e.clipboardData ? e.clipboardData.items : [])].find(x => x.type.startsWith('image/'));
-      if (!it) return;
-      e.preventDefault();
-      try { const im = await NB.storeImage(it.getAsFile()); this.blockAt('![](img:' + im.fileId + ')@'); this.commit(); this.selectImage(im.fileId); } catch (er) { toast(er.message); }
-    });
-    grow();
-    ta.focus({ preventScroll: true });
-    const c = caret === undefined || caret === null ? ta.value.length : Math.max(0, Math.min(ta.value.length, caret));
-    ta.setSelectionRange(c, c);
-    const r = el.getBoundingClientRect(), pr = this.pane.getBoundingClientRect();
-    if (r.bottom > pr.bottom - 20) this.pane.scrollTop += r.bottom - pr.bottom + 60;
-    if (r.top < pr.top) this.pane.scrollTop -= pr.top - r.top + 20;
-  }
-
-  // conclui o bloco em edição; devolve quantos blocos a mais ele virou (pode ser -1 se ficou vazio)
-  commit() {
-    const c = this.cur; if (!c) return 0;
-    this.cur = null;
-    this.snapshot();
-    const val = c.ta.value.replace(/\s+$/, '');
-    const parts = val.trim() ? splitBlocks(val) : [];
-    this.blocks.splice(c.i, 1, ...parts);
-    this.renderAll();
-    this.saveNow();
-    this.snapshot();
-    return parts.length - 1;
-  }
-
-  onKey(e, ta) {
-    const v = ta.value, s = ta.selectionStart, en = ta.selectionEnd;
-    if ((e.ctrlKey || e.metaKey) && e.key === 'b') { e.preventDefault(); this.wrapSel('**', '**'); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'i') { e.preventDefault(); this.wrapSel('*', '*'); return; }
-    if (e.key === 'Escape') { e.preventDefault(); this.commit(); return; }
-    if (e.key === 'Tab') { e.preventDefault(); this.insert('  '); return; }
-    const i = this.cur.i;
-    if (e.key === 'Enter' && !e.shiftKey && s === en) {
-      const ls = v.lastIndexOf('\n', s - 1) + 1;
-      const line = v.slice(ls, s);
-      const lm = line.match(/^(\s*)([-*+]|\d+[.)])\s(\[[ xX]\]\s)?/);
-      if (lm && !openStructure(v.slice(0, s))) {
-        e.preventDefault();
-        if (line.trim() === lm[0].trim()) { ta.setRangeText('', ls, s, 'end'); ta.dispatchEvent(new Event('input')); return; }   // item vazio: termina a lista
-        let mark = lm[2]; const nm = mark.match(/^(\d+)([.)])$/); if (nm) mark = (+nm[1] + 1) + nm[2];
-        this.insert('\n' + lm[1] + mark + ' ' + (lm[3] ? '[ ] ' : ''));
-        return;
-      }
-      // Enter numa linha vazia no fim do bloco: começa um bloco novo
-      if (s === v.length && (v === '' || v.endsWith('\n')) && !openStructure(v)) {
-        e.preventDefault();
-        ta.value = v.replace(/\n+$/, '');
-        const d = this.commit();
-        const ni = i + d + 1;
-        this.blocks.splice(ni, 0, '');
-        this.renderAll();
-        this.editBlock(ni, 0);
-        return;
-      }
-    }
-    if (e.key === 'ArrowUp' && s === 0 && en === 0 && i > 0) { e.preventDefault(); const d = this.commit(); this.editBlock(Math.max(0, i - 1 + Math.min(0, d))); return; }
-    if (e.key === 'ArrowDown' && s === v.length && i < this.blocks.length - 1) { e.preventDefault(); const d = this.commit(); this.editBlock(i + 1 + d, 0); return; }
-    if (e.key === 'Backspace' && s === 0 && en === 0 && i > 0) {
-      e.preventDefault();
-      const prev = this.blocks[i - 1];
-      this.cur.ta.value = '';
-      this.cur = null;
-      this.snapshot();
-      this.blocks.splice(i - 1, 2, v ? prev + '\n' + v : prev);
-      this.renderAll();
-      this.editBlock(i - 1, prev.length + (v ? 1 : 0));
-      this.saveNow();
-    }
-  }
+  // ---------- escrever ----------
+  get editando() { return this.folha.focada(); }
+  need() { return true; }
+  // conclui: guarda e esconde o teclado
+  commit() { this.hideSel(); this.folha.v.contentDOM.blur(); this.saveNow(); }
 
   // MdEditBase: fontes para numerar e citar equações
-  async sources() { return this.sourcesNow(); }
-  isCurrent(id) { return this.cur && this.cur.i === id; }
-  async setSource(id, md) { this.blocks[id] = md; this.renderAll(); await this.saveNow(); }
+  async sources() { return [{ id: 0, md: this.folha.valor() }]; }
+  isCurrent() { return true; }
+  async setSource(id, md) { this.folha.receber(md); this.scheduleSave(); }
+  wrapSel(a, z) { this.snapshot(); this.folha.envolver(a, z); }
+  linePrefix(p) { this.snapshot(); this.folha.linha(p); }
+  blockAt(t) { this.addBlock(t); }
 
-  toggleTask(i, idx) { this.snapshot(); this.blocks[i] = toggleTask(this.blocks[i], idx); this.renderAll(); this.saveNow(); }
+  // o bloco onde está a posição p (ou null, numa linha vazia)
+  blocoEm(p) { return this.faixas.find(b => b.a <= p && p <= b.b) || null; }
 
-  // insere um bloco novo (imagem, vídeo, nota…) depois do bloco atual; '@' = cursor
-  addBlock(text, edit) {
-    if (this.cur) { this.blockAt(text.includes('@') ? text : text + '@'); return; }
-    this.snapshot();
-    const at = Math.min(this.blocks.length, (this.lastI === undefined ? this.blocks.length - 1 : this.lastI) + 1);
-    const caret = text.indexOf('@');
-    this.blocks.splice(at, 0, text.replace('@', ''));
-    this.lastI = at;
-    this.renderAll();
-    this.saveNow();
-    if (caret >= 0 || edit) this.editBlock(at, caret >= 0 ? caret : undefined);
-    else { const el = this.article.querySelector(`.tblock[data-i="${at}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); }
+  // insere um bloco novo (imagem, vídeo, nota…) depois do parágrafo do cursor; '@' = onde o cursor fica
+  addBlock(text) {
+    const k = text.indexOf('@');
+    this.poeBloco(k < 0 ? text : text.slice(0, k) + text.slice(k + 1), k);
   }
-
-  // simulação HTML: bloco próprio depois do atual, já mostrando o cartão com ▶ (sem abrir a edição)
-  addSim(md) {
-    if (this.cur) { const i = this.cur.i; this.lastI = i + this.commit(); }
+  poeBloco(x, k = -1, em) {
     this.snapshot();
-    const at = Math.min(this.blocks.length, (this.lastI === undefined ? this.blocks.length - 1 : this.lastI) + 1);
-    this.blocks.splice(at, 0, md);
-    this.lastI = at;
-    this.renderAll();
-    this.saveNow();
-    const el = this.article.querySelector(`.tblock[data-i="${at}"]`); if (el) el.scrollIntoView({ block: 'nearest' });
+    const t = this.folha.valor(), p = em === undefined ? this.ta.selectionEnd : em, bl = em === undefined ? this.blocoEm(p) : null, at = bl ? bl.b : p;
+    const a = t.slice(0, at), b = t.slice(at);
+    const pre = !a.trim() || a.endsWith('\n\n') ? '' : a.endsWith('\n') ? '\n' : '\n\n', pos = b.startsWith('\n\n') ? '' : b.startsWith('\n') ? '\n' : '\n\n';
+    const i = at + pre.length;
+    this.folha.trocar(at, at, pre + x + pos, k >= 0 ? i + k : i + x.length + 2);
+    if (k >= 0) this.ta.focus();
+    this.snapshot();
+    return i;
+  }
+  // simulação HTML: bloco próprio, já mostrando o cartão com ▶
+  addSim(md) { this.poeBloco(md); }
+
+  async colar(arqs) {
+    for (const f of arqs) {
+      try { const im = await NB.storeImage(f); this.poeBloco('![](img:' + im.fileId + ')'); this.selectImage(im.fileId); } catch (er) { toast(er.message); }
+    }
   }
 
   imageMenu(e) {
     const r = e.currentTarget.getBoundingClientRect();
-    const put = async blob => {
-      if (!blob) return;
-      try { const im = await NB.storeImage(blob); this.addBlock('![](img:' + im.fileId + ')'); if (!this.cur) this.selectImage(im.fileId); }
-      catch (er) { toast(er.message); }
-    };
+    const put = blob => blob && this.colar([blob]);
     popMenu(r.left, r.bottom + 4, [
       { icon: 'copy', label: 'Colar imagem copiada', onclick: async () => { const b = await NB.clipboardImage(); if (b) put(b); else toast('Nenhuma imagem copiada. Copie uma imagem (ou use Ctrl+V dentro do texto).'); } },
       { icon: 'image', label: 'Escolher arquivo (foto, figura, GIF)…', onclick: async () => put(await NB.pickImageFile()) },
@@ -499,39 +402,33 @@ export class TextScreen extends MdEditBase {
     if (!url) return;
     const y = youtubeId(url.trim());
     if (!y) { toast('Não reconheci um vídeo do YouTube nesse endereço.'); return; }
-    this.addBlock('https://youtu.be/' + y.id + (y.t ? '?t=' + y.t : ''));
+    this.poeBloco('https://youtu.be/' + y.id + (y.t ? '?t=' + y.t : ''));
   }
 
   async addAudio() {
-    const keep = this.cur ? { ta: this.cur.ta, s: this.cur.ta.selectionStart } : null;
     const r = await recordVoiceNote('Nota de voz');
     if (!r) return;
-    const line = '![Nota de voz · ' + new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + '](audio:' + r.audioId + ')';
-    if (keep && this.cur && this.cur.ta === keep.ta) { keep.ta.focus(); keep.ta.setSelectionRange(keep.s, keep.s); }
-    this.addBlock(line);
+    this.poeBloco('![Nota de voz · ' + new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + '](audio:' + r.audioId + ')');
   }
 
-  insertTable(rows, cols) { if (this.cur) super.insertTable(rows, cols); else this.addBlock(this.tableText(rows, cols)); }
+  insertTable(rows, cols) { this.poeBloco(this.tableText(rows, cols)); }
 
-  // figura ou trecho arrastado para cá: entra entre os blocos, onde foi solto
+  // figura ou trecho arrastado para cá: entra entre os parágrafos, onde foi solto
   async dropAt(x, y, p) {
-    if (this.cur) this.commit();
-    let at = this.blocks.length;
-    for (const el of this.article.querySelectorAll('.tblock')) { const r = el.getBoundingClientRect(); if (y < r.top + r.height / 2) { at = +el.dataset.i; break; } }
+    const f = this.faixas, fim = this.folha.valor().length;
+    const i = f.findIndex((b, k) => y < (this.folha.topoDe(b.a) + (f[k + 1] ? this.folha.topoDe(f[k + 1].a) : this.folha.topoDe(fim) + 26)) / 2);
+    const at = i < 0 ? fim : f[i].a;
     const src = p.docId && p.docId !== this.doc.id ? sourceLink(p) : '';
-    this.snapshot();
     if (p.kind === 'image' && p.blob) {
       let im;
       try { im = await NB.storeImage(p.blob); } catch (e) { toast(e.message); return; }
-      this.blocks.splice(at, 0, '![](img:' + im.fileId + ')', ...(src ? ['*Fonte: ' + src + '*'] : []));
-      this.renderAll(); await this.saveNow(); this.snapshot();
+      this.poeBloco('![](img:' + im.fileId + ')' + (src ? '\n\n*Fonte: ' + src + '*' : ''), -1, at);
       this.selectImage(im.fileId);
       toast('Figura inserida no texto.');
       return;
     }
     if (p.text) {
-      this.blocks.splice(at, 0, p.docId === this.doc.id ? '> ' + p.text : quoteMd(p));
-      this.renderAll(); await this.saveNow(); this.snapshot();
+      this.poeBloco(p.docId === this.doc.id ? '> ' + p.text : quoteMd(p), -1, at);
       toast('Trecho inserido no texto.');
     }
   }
@@ -542,8 +439,7 @@ export class TextScreen extends MdEditBase {
     const selText = ta.value.slice(s, e);
     const r = await pickLinkTarget(this.doc);
     if (!r) return;
-    if (!this.cur) return;
-    ta.focus(); ta.setSelectionRange(s, e);
+    this.snapshot(); ta.focus(); ta.setSelectionRange(s, e);
     if (r.wiki) this.insert('[[#' + r.wiki + (selText ? '|' + selText : '') + ']]');
     else this.insert('[' + (selText || r.label) + '](' + r.href + ')');
   }
@@ -563,7 +459,7 @@ export class TextScreen extends MdEditBase {
   }
 
   // ---------- tamanho das imagens: ![legenda|largura](img:ID) ----------
-  imgSelect(i, img) {
+  imgSelect(p, img) {
     this.imgDeselect();
     const id = img.dataset.file; if (!id) return;
     const wrap = h('div.imgsel');
@@ -572,7 +468,7 @@ export class TextScreen extends MdEditBase {
       Object.assign(wrap.style, { left: (r.left - a.left) + 'px', top: (r.top - a.top) + 'px', width: r.width + 'px', height: r.height + 'px' });
     };
     const full = () => { const cs = getComputedStyle(this.article); return this.article.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
-    const set = w => { this.setImgWidth(i, id, Math.round(w)); };
+    const set = w => { this.setImgWidth(p, id, Math.round(w)); };
     const handle = h('div.imghandle', { title: 'Arraste para mudar o tamanho' });
     handle.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
@@ -583,12 +479,12 @@ export class TextScreen extends MdEditBase {
       handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up);
     });
     const bar = h('div.imgbar', [25, 50, 75, 100].map(p => h('button', { type: 'button', onclick: ev => { ev.stopPropagation(); set(full() * p / 100); } }, p + '%')),
-      h('button', { type: 'button', title: 'Tamanho original', onclick: ev => { ev.stopPropagation(); this.setImgWidth(i, id, 0); } }, 'Original'),
-      h('button.danger', { type: 'button', onclick: ev => { ev.stopPropagation(); this.snapshot(); this.blocks[i] = this.blocks[i].replace(new RegExp('!\\[[^\\]]*\\]\\(img:' + id + '\\)\\n?'), ''); if (!this.blocks[i].trim()) this.blocks.splice(i, 1); this.imgDeselect(); this.renderAll(); this.saveNow(); } }, 'Remover'));
+      h('button', { type: 'button', title: 'Tamanho original', onclick: ev => { ev.stopPropagation(); this.setImgWidth(p, id, 0); } }, 'Original'),
+      h('button.danger', { type: 'button', onclick: ev => { ev.stopPropagation(); const m = this.imgEm(p, id); this.imgDeselect(); if (m) { this.snapshot(); this.folha.tirar(m.a, m.b); this.snapshot(); } } }, 'Remover'));
     wrap.append(handle, bar);
     this.article.appendChild(wrap);
     place();
-    this.imgSel = { wrap, i, id };
+    this.imgSel = { wrap, id };
     setTimeout(() => {
       this.imgOff = ev => { if (!wrap.contains(ev.target) && ev.target !== img) this.imgDeselect(); };
       document.addEventListener('pointerdown', this.imgOff, true);
@@ -598,32 +494,36 @@ export class TextScreen extends MdEditBase {
     if (this.imgSel) { this.imgSel.wrap.remove(); this.imgSel = null; }
     if (this.imgOff) { document.removeEventListener('pointerdown', this.imgOff, true); this.imgOff = null; }
   }
-  setImgWidth(i, id, w) {
-    const re = new RegExp('!\\[([^\\]|]*)(?:\\|\\d+)?\\]\\(img:' + id + '\\)');
-    if (!re.test(this.blocks[i])) return;
+  // onde está a figura no Markdown (a primeira com esse arquivo a partir de p)
+  imgEm(p, id) {
+    const re = new RegExp('!\\[([^\\]|]*)(?:\\|\\d+)?\\]\\(img:' + id + '\\)', 'g'); re.lastIndex = Math.max(0, p);
+    const t = this.folha.valor(), m = re.exec(t) || (re.lastIndex = 0, re.exec(t));
+    return m ? { a: m.index, b: m.index + m[0].length, alt: m[1] } : null;
+  }
+  setImgWidth(p, id, w) {
+    const m = this.imgEm(p, id); if (!m) return;
     this.snapshot();
-    this.blocks[i] = this.blocks[i].replace(re, (m, alt) => '![' + alt + (w ? '|' + w : '') + '](img:' + id + ')');
-    this.renderAll(); this.saveNow();
-    const img = this.article.querySelector(`.tblock[data-i="${i}"] img.mdimg[data-file="${id}"]`);
-    if (img) { const go = () => this.imgSelect(i, img); if (img.complete && img.naturalWidth) go(); else img.addEventListener('load', go, { once: true }); }
+    this.folha.trocar(m.a, m.b, '![' + m.alt + (w ? '|' + w : '') + '](img:' + id + ')');
+    this.snapshot();
+    this.selectImage(id, m.a);
   }
   // depois de inserir/colar: já mostra o ajuste de tamanho
-  selectImage(id) {
-    const img = this.article.querySelector(`img.mdimg[data-file="${id}"]`);
-    if (!img) return;
-    const bl = img.closest('.tblock'); if (!bl) return;
-    const go = () => { img.scrollIntoView({ block: 'nearest' }); this.imgSelect(+bl.dataset.i, img); };
-    if (img.complete && img.naturalWidth) go(); else img.addEventListener('load', go, { once: true });
+  selectImage(id, p = 0) {
+    requestAnimationFrame(() => {
+      const L = [...this.article.querySelectorAll(`img.mdimg[data-file="${id}"]`)], img = L.find(x => this.folha.v.posAtDOM(x) >= p) || L[0];
+      if (!img) return;
+      const go = () => { img.scrollIntoView({ block: 'nearest' }); this.imgSelect(this.folha.v.posAtDOM(img), img); };
+      if (img.complete && img.naturalWidth) go(); else img.addEventListener('load', go, { once: true });
+    });
   }
 
   // ---------- tabela ----------
-  tableEditor(i) {
-    const src = this.blocks[i];
-    const lines = src.split('\n');
+  tableEditor(ini, fim) {
+    const lines = this.folha.valor().slice(ini, fim).split('\n');
     const a = lines.findIndex(l => l.trim().startsWith('|'));
     let b = a; while (b + 1 < lines.length && lines[b + 1].trim().startsWith('|')) b++;
     const t = a >= 0 ? parseTable(lines.slice(a, b + 1).join('\n')) : null;
-    if (!t) { this.editBlock(i); return; }
+    if (!t) { this.folha.cursor(ini + 1); return; }
     const grid = h('div.tegrid');
     const render = () => {
       clear(grid);
@@ -644,14 +544,14 @@ export class TextScreen extends MdEditBase {
       h('div.btnrow',
         h('button.sbtn', { type: 'button', onclick: () => { t.rows.push(t.head.map(() => '')); render(); } }, '+ Linha'),
         h('button.sbtn', { type: 'button', onclick: () => { t.head.push('Coluna ' + (t.head.length + 1)); t.align.push('l'); t.rows.forEach(r => r.push('')); render(); } }, '+ Coluna'),
-        h('button.sbtn', { type: 'button', onclick: () => { m.close(); this.editBlock(i); } }, 'Editar como texto'))), [
+        h('button.sbtn', { type: 'button', onclick: () => { m.close(); this.folha.cursor(ini + 2); } }, 'Editar como texto'))), [
       { label: 'Cancelar' },
       { label: 'Salvar', primary: true, onclick: c => {
         c();
         this.snapshot();
         lines.splice(a, b - a + 1, ...tableMarkdown(t).split('\n'));
-        this.blocks[i] = lines.join('\n');
-        this.renderAll(); this.saveNow();
+        this.folha.trocar(ini, fim, lines.join('\n'));
+        this.snapshot();
       } },
     ], { wide: true, focus: false });
   }
@@ -659,31 +559,26 @@ export class TextScreen extends MdEditBase {
   // ---------- seleção no texto formatado: Digest, realce, link, nota… ----------
   hideSel() { this.selMenu.classList.remove('show'); }
   onSelection() {
-    if (!this.root.isConnected || this.cur) { this.hideSel(); return; }
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount) { this.hideSel(); return; }
-    const rg = sel.getRangeAt(0);
-    if (!this.article.contains(rg.commonAncestorContainer)) { this.hideSel(); return; }
-    const text = sel.toString().replace(/\s+/g, ' ').trim();
-    if (!text) { this.hideSel(); return; }
-    const node = rg.startContainer.nodeType === 3 ? rg.startContainer.parentElement : rg.startContainer;
-    const bl = node && node.closest('.tblock');
-    const i = bl ? +bl.dataset.i : -1;
-    const rect = rg.getBoundingClientRect();
+    if (!this.root.isConnected || !this.doc || !this.folha.focada()) { this.hideSel(); return; }
+    const a = this.ta.selectionStart, z = this.ta.selectionEnd, bruto = this.folha.valor().slice(a, z);
+    const text = a === z ? '' : plainText(bruto);
+    const rect = text ? this.folha.caixa(a, z) : null;
+    if (!rect) { this.hideSel(); return; }
+    const sel = { a, z, bruto };
     const b = (ic, label, fn) => h('button.mbtn', { type: 'button', onpointerdown: e => e.preventDefault(), onclick: () => { this.hideSel(); fn(); } }, icon(ic, 18), h('span', label));
     clear(this.selMenu);
     this.selMenu.append(
-      b('digest', 'Digest', () => this.toDigest(i, text)),
-      b('marker', 'Realçar', () => this.wrapText(i, text, '==', '==')),
-      b('link', 'Link', async () => { const r = await pickLinkTarget(this.doc); if (r) this.wrapText(i, text, r.wiki ? '[[#' + r.wiki + '|' : '[', r.wiki ? ']]' : '](' + r.href + ')'); }),
-      b('callout', 'Caixa', () => calloutMenu(Math.max(8, rect.left), rect.bottom + 8, t => this.calloutFromSel(i, text, t))),
-      b('note', 'Nota', () => { this.lastI = i; this.addBlock('> [!note] Sobre “' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”\n> @'); }),
+      b('digest', 'Digest', () => this.toDigest(sel, text)),
+      b('marker', 'Realçar', () => this.wrapSel('==', '==')),
+      b('link', 'Link', async () => { const r = await pickLinkTarget(this.doc); if (r) this.wrapText(sel, r.wiki ? '[[#' + r.wiki + '|' : '[', r.wiki ? ']]' : '](' + r.href + ')'); }),
+      b('callout', 'Caixa', () => calloutMenu(Math.max(8, rect.left), rect.bottom + 8, t => this.calloutFromSel(sel, t))),
+      b('note', 'Nota', () => { this.addBlock('> [!note] Sobre “' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”\n> @'); }),
       b('copy', 'Copiar', () => { copyText(text); toast('Copiado.'); }),
       b('translate', 'Traduzir', () => translatePop(text, rect, this.doc)),
       b('wiki', 'Wikipédia', () => wikiPop(text, rect)),
       b('sigma', 'Índice n,k', async () => (await import('./nkdb.js')).nkPop(text, rect)));
     const dg = h('button.mbtn', { type: 'button', title: 'Arraste o trecho para um caderno ou outro texto' }, icon('grip', 18), h('span', 'Arrastar'));
-    makeDraggable(dg, () => ({ kind: 'text', text, docId: this.doc.id, pageKey: this.nearestHeading(i), y: 0, title: S.docTitle(this.doc), label: pageLabel(this.nearestHeading(i), this.doc) }));
+    makeDraggable(dg, () => ({ kind: 'text', text, docId: this.doc.id, pageKey: this.nearestHeading(a), y: 0, title: S.docTitle(this.doc), label: pageLabel(this.nearestHeading(a), this.doc) }));
     dg.addEventListener('pointerdown', e => (e.pointerType !== 'mouse' || window.AndroidBridge) && setTimeout(() => this.hideSel(), 60));
     this.selMenu.appendChild(dg);
     this.selMenu.classList.add('show');
@@ -692,55 +587,46 @@ export class TextScreen extends MdEditBase {
     this.selMenu.style.top = (rect.top - mr.height - 10 > 60 ? rect.top - mr.height - 10 : rect.bottom + 10) + 'px';
   }
 
-  // acha o trecho no Markdown do bloco e põe marcas em volta
-  wrapText(i, text, a, z) {
-    if (i < 0) return;
-    const src = this.blocks[i];
-    let k = src.indexOf(text), len = text.length;
-    if (k < 0) {
-      const re = new RegExp(text.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
-      const m = re.exec(src);
-      if (m) { k = m.index; len = m[0].length; }
-    }
-    if (k < 0) { toast('Não consegui marcar esse trecho aqui (há formatação no meio). Toque no bloco para editar o texto.', 4500); return; }
+  // onde está agora o trecho que foi selecionado (o texto pode ter mudado enquanto uma janela estava aberta)
+  achar(sel) {
+    const t = this.folha.valor();
+    if (t.slice(sel.a, sel.z) === sel.bruto) return sel;
+    const k = t.indexOf(sel.bruto); return k < 0 ? null : { a: k, z: k + sel.bruto.length, bruto: sel.bruto };
+  }
+  // põe marcas em volta do trecho
+  wrapText(sel, a, z) {
+    const s = this.achar(sel);
+    if (!s) { toast('Esse trecho mudou. Selecione de novo.', 3500); return; }
     this.snapshot();
-    this.blocks[i] = src.slice(0, k) + a + src.slice(k, k + len) + z + src.slice(k + len);
-    window.getSelection().removeAllRanges();
-    this.renderAll(); this.saveNow();
+    const e = /^\s*/.exec(s.bruto)[0].length, d = /\s*$/.exec(s.bruto)[0].length, x = s.bruto.slice(e, s.bruto.length - d);
+    this.folha.trocar(s.a + e, s.z - d, a + x + z, s.a + e + a.length + x.length + z.length);
+    this.snapshot();
   }
 
   // o trecho selecionado vira uma caixa de nota (o resto do parágrafo fica antes e depois)
-  calloutFromSel(i, text, t) {
-    if (i < 0) return;
-    const src = this.blocks[i];
-    let k = src.indexOf(text), len = text.length;
-    if (k < 0) {
-      const re = new RegExp(text.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
-      const m = re.exec(src); if (m) { k = m.index; len = m[0].length; }
-    }
+  calloutFromSel(sel, t) {
+    const s = this.achar(sel); if (!s) return;
     this.snapshot();
-    let parts;
-    if (k < 0) parts = [calloutMd(t, src.replace(/^>\s?/gm, ''))];      // não achou o trecho exato: o bloco inteiro vira caixa
-    else parts = [src.slice(0, k).trim(), calloutMd(t, src.slice(k, k + len).trim()), src.slice(k + len).trim()].filter(Boolean);
-    this.blocks.splice(i, 1, ...parts);
-    window.getSelection().removeAllRanges();
-    this.renderAll(); this.saveNow();
+    const v = this.folha.valor(), antes = v.slice(0, s.a).replace(/[ \t]+$/, ''), dep = v.slice(s.z).replace(/^[ \t]+/, '');
+    const pre = !antes.trim() || antes.endsWith('\n\n') ? '' : antes.endsWith('\n') ? '\n' : '\n\n', pos = !dep || dep.startsWith('\n\n') ? '' : dep.startsWith('\n') ? '\n' : '\n\n';
+    const co = calloutMd(t, s.bruto.trim().replace(/^>\s?/gm, ''));
+    this.folha.trocar(antes.length, v.length - dep.length, pre + co + pos, antes.length + pre.length + co.length + pos.length);
+    this.snapshot();
     toast('Caixa “' + t.label + '” criada.');
   }
 
-  nearestHeading(i) {
+  nearestHeading(p) {
     let key = 'top';
-    const all = headings(this.blocks.slice(0, i + 1).join('\n\n'));
-    if (all.length) key = all[all.length - 1].id;
+    for (const x of headings(this.folha.valor())) { if (x.at <= p) key = x.id; else break; }
     return key;
   }
 
-  toDigest(i, text) {
-    const d = { doc: this.doc.id, name: S.docTitle(this.doc), page: 0, pageKey: this.nearestHeading(i), quote: text, note: '', tags: [], area: [] };
+  toDigest(sel, text) {
+    const d = { doc: this.doc.id, name: S.docTitle(this.doc), page: 0, pageKey: this.nearestHeading(sel.a), quote: text, note: '', tags: [], area: [] };
     digestPanel(this.right, d, {
       onContinue: () => toast('Continuação não se aplica a textos: selecione o trecho inteiro.'),
       onClose: () => this.right.classList.remove('open'),
-      onSaved: it => { this.right.classList.remove('open'); toast('Salvo no Digest.'); if (it) this.wrapText(i, text, '[', '](digest:' + it.id + ')'); },
+      onSaved: it => { this.right.classList.remove('open'); toast('Salvo no Digest.'); if (it) this.wrapText(sel, '[', '](digest:' + it.id + ')'); },
     });
     this.right.classList.add('open');
   }
@@ -808,7 +694,7 @@ export class TextScreen extends MdEditBase {
         const q = inp.value.trim().toLowerCase(); if (q.length < 2) return;
         this.blocks.forEach((b, i) => {
           const t = plainText(b); const k = t.toLowerCase().indexOf(q);
-          if (k >= 0) res.appendChild(h('button.srow', { type: 'button', onclick: () => { const el = this.article.querySelector(`.tblock[data-i="${i}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flashblock'); setTimeout(() => el.classList.remove('flashblock'), 1600); } } },
+          if (k >= 0) res.appendChild(h('button.srow', { type: 'button', onclick: () => { const x = this.faixas[i]; if (x) { this.folha.irPara(x.a, 'center'); this.folha.acender(x.a, x.b); } } },
             h('div.clamp', (k > 30 ? '…' : '') + t.slice(Math.max(0, k - 30), k), h('mark', t.slice(k, k + q.length)), t.slice(k + q.length, k + 80))));
         });
         if (!res.children.length) res.appendChild(h('p.muted.pad', 'Nada encontrado.'));
@@ -836,12 +722,11 @@ export class TextScreen extends MdEditBase {
 
   // o texto inteiro numa caixa só (para colar ou reorganizar muita coisa de uma vez)
   sourceMode() {
-    if (this.cur) this.commit();
     const ta = h('textarea.tdsource', { spellcheck: true });
     ta.value = this.joined();
     modal('Markdown do texto inteiro', ta, [
       { label: 'Cancelar' },
-      { label: 'Aplicar', primary: true, onclick: c => { c(); this.snapshot(); this.blocks = splitBlocks(ta.value); this.renderAll(); this.saveNow(); this.snapshot(); } },
+      { label: 'Aplicar', primary: true, onclick: c => { c(); this.snapshot(); this.folha.receber(ta.value); this.scheduleSave(); this.snapshot(); } },
     ], { wide: true });
   }
 }

@@ -10,7 +10,7 @@ let est = 'ausente', arts = [], bruto = '', ver = 0;   // est: ok | ausente (sem
 const subs = new Set();
 export const aoMudarIndice = f => { subs.add(f); return () => subs.delete(f); };
 export const estado = () => est;
-export const versao = () => ver;   // 2: o Paperleaf (1.4.0) já entende o tipo dos destaques
+export const versao = () => ver;   // 2: o Paperleaf (1.4.0) já entende o tipo dos destaques; 3 (1.5.0): citação-chave e material suplementar
 export const vazio = () => !arts.length;
 
 async function ler() {
@@ -40,7 +40,8 @@ export function lerIndice() {
 }
 
 // mesma ordem de procura do Paperleaf: DOI, depois o mesmo PDF, depois o mesmo título (se um dos dois não tem DOI)
-export function achar({ doi, doc, t }) {
+export function achar({ id, doi, doc, t }) {
+  const mesmo = id && arts.find(a => a.id === id); if (mesmo) return mesmo;
   doi = normDoi(doi); const k = semTag(t);
   return (doi && arts.find(a => a.doi === doi)) || (doc && arts.find(a => a.l.includes(doc) && (!doi || !a.doi)))
     || (k && arts.find(a => semTag(a.t) === k && (!doi || !a.doi))) || null;

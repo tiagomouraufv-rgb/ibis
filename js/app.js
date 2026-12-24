@@ -21,7 +21,7 @@ import { bindDrop, noDrop } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '1.18.0';
+const VERSION = '1.19.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -117,6 +117,11 @@ class App {
         await (await import('./paperleaf.js')).openLink(this, u.searchParams);
         return;
       }
+      if (o.sup) {   // PDF suplementar guardado no Paperleaf
+        const s = JSON.parse(o.sup);
+        await (await import('./paperleaf.js')).abrirSupl(this, s, async () => b64ToBytes(o.b64), new URLSearchParams(Object.entries(s.q || {}).map(([k, v]) => [k, String(v)])));
+        return;
+      }
       if (o.text !== undefined) { await this.receiveSharedText(o.text, o.subject); return; }
       let nm = o.name || 'documento.pdf';
       const bytes = b64ToBytes(o.b64);
@@ -185,7 +190,7 @@ class App {
     if (this.textScreen.root.isConnected) {
       const t = this.textScreen;
       if (t.right.classList.contains('open')) { t.right.classList.remove('open'); return true; }
-      if (t.cur) { t.commit(); return true; }
+      if (t.editando) { t.commit(); return true; }
       if (t.sideOpen) { t.toggleSide(); return true; }
       this.showLibrary(); return true;
     }
@@ -299,7 +304,7 @@ class App {
   }
   leaving(el) {
     const t = this.texts.find(x => x.root === el);
-    if (t) { if (t.cur) t.commit(); t.hideSel(); t.imgDeselect && t.imgDeselect(); t.savePos(); }
+    if (t) { t.commit(); t.hideSel(); t.imgDeselect && t.imgDeselect(); t.savePos(); }
   }
   async chooseSplit(curDoc) {
     if (isEink()) { toast('No e-ink a tela dividida fica desligada.'); return; }
@@ -365,7 +370,7 @@ class App {
       this.split = false; this.slots.forEach(sl => sl.replaceChildren()); this.splitEl.remove(); this.side = 0;
     }
     document.querySelectorAll('.lookpop, .refpop, .popmenu, .recentbar, .tablepick, .pagejump').forEach(e => e.remove());
-    if (this.textScreen && this.textScreen.cur && el !== this.textScreen.root) this.textScreen.commit();
+    if (this.textScreen && this.textScreen.doc && el !== this.textScreen.root) this.textScreen.commit();
     if (this.textScreen && el !== this.textScreen.root) this.textScreen.hideSel();
     [...this.root.children].forEach(c => { if (c !== el) c.remove(); });
     if (!el.isConnected) this.root.appendChild(el);

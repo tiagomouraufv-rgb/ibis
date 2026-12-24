@@ -1,13 +1,18 @@
-// Transforma as páginas de um PDF pequeno (a cover letter) em imagens, para abrir igual em todos os aparelhos.
+// PDF dentro do Paperleaf: as páginas da cover letter viram imagens, e as figuras do suplementar são cortadas.
 // O pdf.js é o mesmo do Leitor e só é carregado quando você escolhe um PDF.
 const VEND = new URL('../vendor/pdfjs/', import.meta.url).href;
 export const MAX = 20;
 
-// devolve { paginas: [Blob], texto, total }; "andou(i, n)" avisa o progresso
-export async function paginasDoPdf(file, andou) {
+// devolve [pdf.js, tarefa]: a tarefa tem .promise (o documento) e .destroy()
+export async function abrirPdf(file) {
   const L = await import('../vendor/pdfjs/pdf.min.mjs');
   L.GlobalWorkerOptions.workerSrc = VEND + 'pdf.worker.min.mjs';
-  const tarefa = L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, standardFontDataUrl: VEND + 'standard_fonts/' });
+  return [L, L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, standardFontDataUrl: VEND + 'standard_fonts/' })];
+}
+
+// devolve { paginas: [Blob], texto, total }; "andou(i, n)" avisa o progresso
+export async function paginasDoPdf(file, andou) {
+  const [, tarefa] = await abrirPdf(file);
   try {
     const pdf = await tarefa.promise.catch(e => { throw new Error(e.name === 'PasswordException' ? 'este PDF tem senha.' : 'não consegui abrir este PDF.'); });
     const n = Math.min(pdf.numPages, MAX), paginas = [], texto = [];

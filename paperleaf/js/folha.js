@@ -69,8 +69,9 @@ function montar(state, foco) {
     const h = /^(?:ATX|Setext)Heading(\d)$/.exec(name);
     if (h) { const l = doc.lineAt(a); por(lin('fh' + h[1]), l.from, l.from); return; }
     if (name === 'HeaderMark') { const at = pai.name.startsWith('ATX'), e = at && a === pai.from && t[b] === ' ' ? b + 1 : b; por(tocaLinha(a) || !at ? cor('fmk') : some, a, e); return; }
+    if (name === 'Link' && !n.node.getChild('URL')) return;          // [1] é só um número entre colchetes
     if (MARCA[name] && b > a) { por(cor(MARCA[name]), a, b); return; }
-    if (PEDACO[name] && b > a) { if (MARCA[pai?.name]) por(toca(pai.from, pai.to) ? cor('fmk') : some, a, b); return; }
+    if (PEDACO[name] && b > a) { if (MARCA[pai?.name] && (pai.name !== 'Link' || pai.getChild('URL'))) por(toca(pai.from, pai.to) ? cor('fmk') : some, a, b); return; }
     if (name === 'Image') { if (!toca(a, b)) por(Decoration.replace({ widget: new Peca(soMiolo(md(t.slice(a, b), true)), 'pimg') }), a, b); return false; }
     if (name === 'Blockquote') { for (let p = a; p <= b;) { const l = doc.lineAt(p); por(lin('fq'), l.from, l.from); p = l.to + 1; } return; }
     if (name === 'QuoteMark') { por(tocaLinha(a) ? cor('fmk') : some, a, t[b] === ' ' ? b + 1 : b); return; }
@@ -96,6 +97,9 @@ const campo = StateField.define({
   provide: c => [EditorView.decorations.from(c, v => v.deco), EditorView.atomicRanges.of(w => w.state.field(c).atomos)],
 });
 
+// Enter num item vazio termina a lista e já deixa a linha vazia que separa o parágrafo seguinte
+const fimDaLista = w => { const r = w.state.selection.main, l = w.state.doc.lineAt(r.head); if (!r.empty || r.head !== l.to || !/^(?:[-*+]|\d+[.)]) (?:\[[ xX]\] ?)?$/.test(l.text) || l.number === 1 || !w.state.doc.line(l.number - 1).text.trim()) return false; w.dispatch({ changes: { from: l.from, to: l.to, insert: '\n' }, selection: { anchor: l.from + 1 }, userEvent: 'input', scrollIntoView: true }); return true; };
+
 // ---------- a folha ----------
 export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota', muda, dado, editarTabela, imagens, salvar }) {
   let fimCmd = -1;                                  // logo depois de \alpha posto pelo painel, uma letra precisa de espaço
@@ -108,7 +112,7 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
       { key: 'Mod-b', run: () => (envolver('**', '**'), true) }, { key: 'Mod-i', run: () => (envolver('*', '*'), true) }, { key: 'Mod-u', run: () => (envolver('<u>', '</u>'), true), preventDefault: true },
       { key: 'Mod-s', run: () => (salvar?.(), true), preventDefault: true },
       { key: 'Tab', run: w => sairDaFormula(w) || (/^\s*(?:[-*+]|\d+[.)]) /.test(w.state.doc.lineAt(w.state.selection.main.head).text) && indentMore(w)), shift: indentLess },
-      { key: 'Enter', run: insertNewlineContinueMarkup }, { key: 'Backspace', run: deleteMarkupBackward }, ...historyKeymap, ...defaultKeymap]),
+      { key: 'Enter', run: w => fimDaLista(w) || insertNewlineContinueMarkup(w) }, { key: 'Backspace', run: deleteMarkupBackward }, ...historyKeymap, ...defaultKeymap]),
     EditorView.contentAttributes.of({ id: 'em', 'aria-label': nome, spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', lang: 'pt-BR' }),
     EditorView.focusChangeEffect.of((s, f) => mudaFoco.of(f)),
     EditorView.inputHandler.of((w, a, b, x) => { if (w.composing) return false; const era = fimCmd; fimCmd = -1; if (a !== era || a !== b || !/^[a-z]/i.test(x)) return false; w.dispatch({ changes: { from: a, insert: ' ' + x }, selection: { anchor: a + 1 + x.length }, userEvent: 'input.type' }); return true; }),

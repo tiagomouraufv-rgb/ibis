@@ -1,5 +1,5 @@
 // Guarda os arquivos do app para funcionar sem internet. Seus dados ficam no IndexedDB, não aqui.
-const CACHE = 'paperleaf-v1.4.0';
+const CACHE = 'paperleaf-v1.5.0';
 const FILES = [
   './',
   'index.html',
@@ -35,6 +35,8 @@ const FILES = [
   'js/postits.js',
   'js/simbolos.js',
   'js/store.js',
+  'js/supl.js',
+  'js/figcut.js',
   'js/update.js',
   'js/util.js',
   'js/visor.js',

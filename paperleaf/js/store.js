@@ -6,8 +6,8 @@ import { uid, hash, norm, cleanDoi } from './util.js';
 import { deviceLabel } from './platform.js';
 
 export const DIA = 86400000, PRAZO = 30 * DIA, POR_APARELHO = 2;
-export const TIPOS = { art: 'Artigo', tema: 'Tema', tec: 'Técnica', nota: 'Nota', dado: 'Dado-chave', fig: 'Gráfico', trecho: 'Trecho', post: 'Post-it', later: 'Ler depois' };
-const COM_HISTORICO = new Set(['art', 'tema', 'tec', 'nota', 'dado', 'fig', 'trecho', 'post']);
+export const TIPOS = { art: 'Artigo', tema: 'Tema', tec: 'Técnica', nota: 'Nota', dado: 'Dado-chave', fig: 'Gráfico', trecho: 'Trecho', post: 'Post-it', later: 'Ler depois', sup: 'Material suplementar' };
+const COM_HISTORICO = new Set(['art', 'tema', 'tec', 'nota', 'dado', 'fig', 'trecho', 'post', 'sup']);
 
 export const R = new Map();        // todos os registros, na memória
 export const H = new Map();        // versões anteriores
@@ -121,6 +121,7 @@ export async function limpar() {
       if (f.z || !(f.art === r.id || (f.k === 'nota' && f.arts?.length === 1 && f.arts[0] === r.id) || (f.k === 'post' && f.em === 'art:' + r.id))) continue;
       fora(f);
     }
+    if (r.k === 'sup') for (const f of [...R.values()]) if (!f.z && f.k === 'fig' && f.sup === r.id) fora(f);
     fora(r);
   }
   for (const h of [...H.values()]) if (now - h.at > PRAZO || R.get(h.rec)?.z) { H.delete(h.id); ops.push(['hist', h.id, true]); }
@@ -156,15 +157,18 @@ export const arts = () => todos('art');
 export const temas = () => once('temas', () => { const ok = t => !t.pai || (vivo(t.pai) && ok(get(t.pai))); return todos('tema').filter(ok).sort(porTitulo); });
 export const tecs = () => once('tecs', () => [...todos('tec')].sort(porTitulo));
 const doArt = k => once('va:' + k, () => todos(k).filter(r => vivo(r.art)));
-// Dado-chave sem número é uma citação-chave: o que vale é a frase. "cit" (1) é a escolha feita à mão.
-// Um número solto, sem unidade, no meio de uma frase longa ("ver a Ref. 12") não conta como valor.
-const semValor = d => !d.v || (d.v === d.v0 && !d.u && !d.g && String(d.q).trim().split(/\s+/).length > 8);
-export const ehCita = d => d.k === 'dado' && !!d.q && (!!d.cit || semValor(d));
-export const dados = () => once('dados', () => doArt('dado').filter(d => !ehCita(d))), citas = () => once('citas', () => doArt('dado').filter(ehCita)), figs = () => doArt('fig'), trechos = () => doArt('trecho'), laters = () => doArt('later');
+// Citação-chave (cit: 1) é a frase que vale citar, marcada com ## no Leitor ou escrita aqui. Dado-chave é valor e condição.
+export const ehCita = d => d.k === 'dado' && !!d.q && !!d.cit;
+export const dados = () => once('dados', () => doArt('dado').filter(d => !ehCita(d))), citas = () => once('citas', () => doArt('dado').filter(ehCita)), sups = () => doArt('sup'), figs = () => once('figs', () => doArt('fig').filter(f => !f.sup || vivo(f.sup))), trechos = () => doArt('trecho'), laters = () => doArt('later');
 // uma nota que liga vários artigos continua viva se um deles for apagado
 export const notas = () => once('notas', () => todos('nota').map(n => n.arts.every(vivo) ? n : { ...n, arts: n.arts.filter(vivo) }).filter(n => n.arts.length).sort((a, b) => (b.criada || b.up) - (a.criada || a.up)));
 export const posts = () => todos('post');
-const pag = r => parseFloat(r.p) || 1e6, numero = f => parseFloat(nkey(f.n).replace(/\D/g, '')) || 1e6;
+// o que vem do suplementar fica depois do que é do artigo
+export const doSup = r => !!(r.sup || r.src?.sup);
+export const pgn = r => r.p ? (doSup(r) ? 'supl., p. ' : 'p. ') + r.p : '';
+const pag = r => (parseFloat(r.p) || 1e6) + (doSup(r) ? 1e7 : 0), numero = f => (parseFloat(nkey(f.n).replace(/\D/g, '')) || 1e6) + (f.sup || nkey(f.n)[0] === 's' ? 1e7 : 0);
+export const supDe = a => sups().filter(s => s.art === a).sort((x, y) => x.criado - y.criado);
+export const figsDeSup = s => figs().filter(f => f.sup === s);
 export const dadosDe = a => dados().filter(d => d.art === a).sort((x, y) => pag(x) - pag(y));
 export const figsDe = a => figs().filter(f => f.art === a).sort((x, y) => numero(x) - numero(y) || pag(x) - pag(y));
 export const citasDe = a => citas().filter(d => d.art === a).sort((x, y) => pag(x) - pag(y));
@@ -211,7 +215,7 @@ export const CATS = [['importante', 'Importante', '#FFB866'], ['duvida', 'Dúvid
 // trechos por tipo; o destaque que tem comentário entra com o texto destacado
 export function porCategoria(a) {
   const T = trechosDe(a), tem = new Set(T.map(q => q.id.slice(2)));
-  for (const n of comentariosDe(a)) if (n.q && n.cat !== 'parametro' && !tem.has(n.id.slice(2)) && !vivo('d_' + n.id.slice(2))) T.push({ id: n.id, x: n.q, p: n.p, src: n.src, cat: n.cat, com: n });
+  for (const n of comentariosDe(a)) if (n.q && !['parametro', 'chave'].includes(n.cat) && !tem.has(n.id.slice(2)) && !vivo('d_' + n.id.slice(2))) T.push({ id: n.id, x: n.q, p: n.p, src: n.src, cat: n.cat, com: n });
   T.sort((x, y) => pag(x) - pag(y) || (x.src?.y || 0) - (y.src?.y || 0));
   return CATS.map(([id, nome, cor]) => ({ id, nome, cor, L: T.filter(q => (CATS.some(c => c[0] === q.cat) ? q.cat : '') === id) }));
 }
@@ -223,7 +227,7 @@ export function autoresCurto(a) {
   const L = a.au || [], f = x => typeof x === 'string' ? x : x.f || x.g || '';
   return !L.length ? (a.t || '').slice(0, 40) : f(L[0]) + (L.length > 2 ? ' et al.' : L[1] ? ' e ' + f(L[1]) : '');
 }
-export const cita = d => { const a = get(d.art) || {}; return autoresCurto(a) + (a.y ? ', ' + a.y : '') + (d.p ? ', p. ' + d.p : ''); };
+export const cita = d => { const a = get(d.art) || {}; return autoresCurto(a) + (a.y ? ', ' + a.y : '') + (d.p ? ', ' + pgn(d) : ''); };
 
 // ---------- criar ----------
 export const idArt = doi => 'a_' + hash(doi);
@@ -233,6 +237,8 @@ export function acharArt({ doi, leitor, t }) {
   return artPorDoi(doi) || (leitor && arts().find(a => (a.leitor || []).includes(leitor) && (!doi || !a.doi || a.doi === doi)))
     || (t && arts().find(a => norm(a.t) === norm(t) && (!doi || !a.doi))) || null;
 }
+// o que o Leitor precisa saber para ligar o PDF suplementar a este artigo
+export const paraLeitor = a => ({ id: a.id, doi: a.doi || '', t: a.t, doc: (a.leitor || [])[0] || '', au: (a.au || []).map(x => typeof x === 'string' ? { f: x, g: '' } : { f: x.f || '', g: x.g || '' }), j: a.j || '', y: a.y || '', vol: a.vol || '', num: a.num || '', pp: a.pp || '' });
 export async function novoArt(o) {
   const doi = cleanDoi(o.doi), id = doi ? idArt(doi) : uid('a');
   const old = R.get(id);          // estava na lixeira ou já venceu: volta com o que tinha

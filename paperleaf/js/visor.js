@@ -31,7 +31,7 @@ export function ver(itens, qual, comLink) {
 }
 async function mostrar() {
   const it = L[i], solta = it.v.startsWith('b:'), f = solta ? null : S.get(it.v), a = f && S.get(f.art), b = solta ? it.v.slice(2) : f?.b;
-  $('#vq').innerHTML = [f ? `<b>${esc(f.n)}</b>${f.p ? ', p. ' + esc(f.p) : ''}` : '', L.length > 1 ? `${i + 1} de ${L.length}` : ''].filter(Boolean).join(' · ');
+  $('#vq').innerHTML = [f ? `<b>${esc(f.n)}</b>${f.p ? ', ' + esc(S.pgn(f)) : ''}` : '', L.length > 1 ? `${i + 1} de ${L.length}` : ''].filter(Boolean).join(' · ');
   $('#vl').innerHTML = (f ? (f.cap ? `<p>${rt(f.cap)}</p>` : '<p class="s">Sem legenda.</p>') : it.l ? `<p>${rt(it.l)}</p>` : '') + (f ? S.notasDaFig(f).filter(n => n.md).map(n => `<div class="mine att"><small>${S.ehComentario(n) ? 'Seu comentário' : 'Sua nota'}</small><p>${pvw(n.md, 1200)}</p></div>`).join('') : '') + (a ? `<small>${rt(a.t)}. ${esc([S.autoresCurto(a), a.j, a.y].filter(Boolean).join(', '))}</small>${link ? ` <button type="button" class="lk" data-a="art" data-v="${a.id}" data-to="fig-${f.id}" data-ft="${f.auto ? 'auto' : 'meus'}">Abrir a página do artigo</button>` : ''}` : '');
   $('#vl').hidden = !$('#vl').innerHTML; $('#vl').scrollTop = 0;
   box.querySelector('[data-z=ant]').hidden = i === 0; box.querySelector('[data-z=prox]').hidden = i === L.length - 1;

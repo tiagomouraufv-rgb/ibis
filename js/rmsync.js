@@ -306,7 +306,7 @@ export async function applyReturn(ret) {
         made = sticky(n.x, n.y, text);
       } else if (rects) made = { id, kind: 'hl', docId: doc.id, pageKey: p.key, rects, text: quote, note: text, cat: str(n.cat), rmCat: str(n.cat), style: 'highlight', rmDoc: ret.rmDoc, rs: rsNew(text) };
     }
-    if (!made) { const t = quote && text ? '“' + quote + '”\n\n' + text : (text || ('“' + quote + '”')); made = sticky(n.x, n.y, t); if (quote && str(n.cat) === 'parametro') { made.cat = 'parametro'; made.quote = quote; } }
+    if (!made) { const t = quote && text ? '“' + quote + '”\n\n' + text : (text || ('“' + quote + '”')); made = sticky(n.x, n.y, t); if (quote && ['parametro', 'chave'].includes(str(n.cat))) { made.cat = str(n.cat); made.quote = quote; } }
     made.created = Date.now();
     puts.push(made); out.added++;
   }

@@ -19,7 +19,9 @@ export function lerValor(q) {
 export async function importar(pkg) {
   if (!pkg || pkg.v !== 1 || !pkg.art || !Array.isArray(pkg.itens)) return null;
   const A = { ...pkg.art, t: semTags(pkg.art.t).trim(), j: semTags(pkg.art.j).trim() };      // o Crossref manda <i>, <sub>…
-  let a = S.acharArt({ doi: A.doi, leitor: A.doc, t: A.t }), novo = false;
+  // anotações feitas no PDF suplementar: o artigo é o que está ligado a ele, e o PDF dele não é o do artigo
+  const sup = pkg.sup?.id ? { sup: pkg.sup.id, doc: pkg.sup.doc } : null;
+  let a = (sup && S.vivo(pkg.art.id) && S.get(pkg.art.id)) || S.acharArt({ doi: A.doi, leitor: A.doc, t: A.t }), novo = false;
   if (!a) { a = await S.novoArt({ doi: A.doi, t: A.t || 'Artigo sem título', au: A.au || [], j: A.j, y: A.y, vol: A.vol, num: A.num, pp: A.pp, abs: A.abs || '', leitor: A.doc ? [A.doc] : [], ...(A.t0 ? { t0: A.t } : {}) }); novo = true; }
   else {
     const o = {};
@@ -40,9 +42,9 @@ export async function importar(pkg) {
       for (const r of [S.get('q_' + it.id), S.get('n_' + it.id)]) if (r && !r.z && r.de === 'Leitor' && r.cat0 !== it.cat) { L.push({ ...r, cat: it.cat, cat0: it.cat }); n.cat++; }
       continue;
     }
-    const src = it.pg || it.p ? { doc: A.doc, pg: it.pg, y: it.y } : undefined;
+    const src = it.pg || it.p ? { doc: A.doc, ...sup, pg: it.pg, y: it.y } : undefined;
     const { b, voz, ...txt } = it, s0 = hash(JSON.stringify(txt) + (b?.b64?.length || '') + (voz?.b64?.length || ''));
-    const id = it.para && S.get(it.para) ? it.para : it.tipo === 'fig' && it.auto ? 'f_' + a.id + '_' + S.nkey(it.n) : { dado: 'd_', fig: 'f_', trecho: 'q_', nota: 'n_', later: 'l_' }[it.tipo] + it.id;
+    const id = it.para && S.get(it.para) ? it.para : it.tipo === 'fig' && it.auto ? 'f_' + a.id + '_' + (sup ? sup.sup + '_s' + S.nkey(it.n).replace(/^s/, '') : S.nkey(it.n)) : { dado: 'd_', fig: 'f_', trecho: 'q_', nota: 'n_', later: 'l_' }[it.tipo] + it.id;
     const old = S.get(id), há = old && !old.z;
     if (há && old.s0 === s0 && !it.para) { if (old.del && !it.auto) await S.restaurar(id); continue; }
     if (há && old.del && it.auto) continue;      // você apagou aqui: o envio automático não traz de volta
@@ -52,15 +54,19 @@ export async function importar(pkg) {
     const base = { ...(há ? old : {}), del: undefined, id, art: a.id, s0, src, p: it.p ? String(it.p) : old?.p, de: 'Leitor' };
     if (it.tipo === 'dado') {
       const l = lerValor(it.q || '');
-      L.push({ ...base, k: 'dado', q: it.q, g: old?.g || l.g, v: há && old.v !== old.v0 ? old.v : l.v, u: há && old.v !== old.v0 ? old.u : l.u, v0: l.v, c: old?.c || '' });
+      // o que você decidiu aqui (dado ou citação) vale até o tipo mudar de novo no Leitor
+      const c1 = it.cit ? 1 : undefined, cit = há && old.cit0 === c1 ? old.cit : c1;
+      L.push({ ...base, k: 'dado', cit, cit0: c1, q: it.q, g: old?.g || l.g, v: há && old.v !== old.v0 ? old.v : l.v, u: há && old.v !== old.v0 ? old.u : l.u, v0: l.v, c: old?.c || '' });
     } else if (it.tipo === 'fig') {
       const nb = b ? await S.putBlob(b64ToBlob(b.b64, b.type)) : old?.b;
-      L.push({ ...base, k: 'fig', n: há ? old.n : it.n || 'Recorte', cap: há && old.cap && (!it.cap || old.cap !== old.cap0) ? old.cap : it.cap || '', cap0: it.cap || '', tags: old?.tags || it.tags || [], b: há && old.rev && it.auto && !it.para ? old.b : nb,
-        auto: it.auto ? (há ? old.auto : 1) : undefined, pdf: it.auto || old?.pdf ? 1 : undefined, rev: it.para ? 1 : old?.rev, note: it.nota || old?.note, box: it.box || old?.box });
-    } else if (it.tipo === 'trecho') L.push({ ...base, ...cat, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
-    else if (it.tipo === 'nota') {
+      L.push({ ...base, k: 'fig', sup: sup && S.vivo(sup.sup) ? sup.sup : old?.sup, n: há ? old.n : it.n || 'Recorte', cap: há && old.cap && (!it.cap || old.cap !== old.cap0) ? old.cap : it.cap || '', cap0: it.cap || '', tags: old?.tags || it.tags || [], b: há && old.rev && it.auto && !it.para ? old.b : nb,
+        auto: it.auto && !sup ? (há ? old.auto : 1) : undefined, pdf: (it.auto && !sup) || old?.pdf ? 1 : undefined, rev: it.para ? 1 : old?.rev, note: it.nota || old?.note, box: it.box || old?.box });
+    } else if (it.tipo === 'trecho') {
+      if (it.era && S.vivo('d_' + it.id)) L.push({ ...S.get('d_' + it.id), del: Date.now() });     // deixou de ser dado ou citação-chave no Leitor
+      L.push({ ...base, ...cat, k: 'trecho', x: it.x, note: it.nota || old?.note || '', tags: old?.tags || it.tags || [] });
+    } else if (it.tipo === 'nota') {
       const { art, ...r } = base;
-      L.push({ ...r, ...cat, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig || undefined, criada: old?.criada || it.quando || Date.now(),
+      L.push({ ...r, ...cat, k: 'nota', arts: há ? old.arts : [a.id], t: há ? old.t : it.t || 'Nota do Leitor', md: it.md || '', q: it.q, fig: it.fig ? (sup ? 'S' + String(it.fig).replace(/^\s*s/i, '') : it.fig) : undefined, criada: old?.criada || it.quando || Date.now(),
         voz: voz ? { b: await S.putBlob(b64ToBlob(voz.b64, voz.type)), dur: voz.dur, type: voz.type } : old?.voz });
     } else if (it.tipo === 'later') {
       const x = { w: it.w, doi: it.doi, t: it.t, au: it.au || [], j: it.j || '', y: it.y || '', c: it.c };

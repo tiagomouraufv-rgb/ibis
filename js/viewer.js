@@ -679,7 +679,7 @@ export class Viewer {
         const bx = 3, by = r0[1] + r0[3] / 2;
         const mark = sv('g', { class: 'hlmark' });
         mark.appendChild(sv('circle', { cx: bx + 5, cy: by, r: 5.5, fill: ci.sym ? darker(col) : '#1D5A8A' }));
-        const t = sv('text', { x: bx + 5, y: by + 2.6, 'text-anchor': 'middle', 'font-size': 7.5, fill: '#fff', 'font-weight': 700 });
+        const t = sv('text', { x: bx + 5, y: by + 2.6, 'text-anchor': 'middle', 'font-size': ci.sym.length > 1 ? 6 : 7.5, fill: '#fff', 'font-weight': 700 });
         t.textContent = ci.sym || (a.audioId ? '♪' : a.digestId ? 'D' : '✎');
         mark.appendChild(t);
         grp.appendChild(mark);

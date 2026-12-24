@@ -159,7 +159,7 @@ function tabela(G, fn) {
 }
 
 // ---------- gráficos, trechos e dados ----------
-const cartFig = f => `<button type="button" class="gf" data-f="${f.id}">${desenho(f)}<b>${esc(f.n)}${f.p ? ', p. ' + esc(f.p) : ''}</b><span class="c2">${rt(f.cap)}</span></button>`;
+const cartFig = f => `<button type="button" class="gf" data-f="${f.id}">${desenho(f)}<b>${esc(f.n)}${f.p ? ', ' + esc(S.pgn(f)) : ''}</b><span class="c2">${rt(f.cap)}</span></button>`;
 function painelFigs(L, comNome) {
   return L.map(a => { const T = S.figsDe(a), g = T.filter(f => !f.auto), p = T.filter(f => f.auto); return T.length ? `${comNome ? `<h3>${rt(S.get(a).t)}</h3>` : ''}${g.length ? `<div class="gfs">${g.map(cartFig).join('')}</div>` : ''}${p.length ? `<p class="s" style="margin-top:12px">Cortados do PDF, ainda não guardados</p><div class="gfs">${p.map(cartFig).join('')}</div>` : ''}` : ''; }).join('') || '<p class="s" style="padding:14px 0">Nenhum gráfico guardado aqui ainda.</p>';
 }
