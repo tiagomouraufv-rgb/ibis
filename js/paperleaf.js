@@ -99,15 +99,16 @@ export async function enviar(doc, itens, dados) {
 }
 
 // Entrega o que está na fila. Resolve com 'local', 'drive' ou 'fila' (ainda não deu).
-let entregando = null;
+let entregando = null, motivo = null;   // motivo: por que o último envio ficou na fila
 export function entregar() { return entregando = (entregando || Promise.resolve()).catch(() => {}).then(() => comTrava(despachar)); }
 async function despachar() {
+  motivo = null;
   let onde = 'local';
   for (const id of await fila()) {
     const pkg = await db.kvGet(KV_FILA + ':' + id, null);
     if (pkg) {
       let r = 'fila';
-      try { r = await canal(id, pkg); } catch (e) { console.warn('Paperleaf', e); }
+      try { r = await canal(id, pkg); } catch (e) { console.warn('Paperleaf', e); motivo = e; }
       if (r === 'fila') return 'fila';
       onde = r;
       await db.del('kv', KV_FILA + ':' + id);
@@ -124,10 +125,16 @@ async function canal(id, pkg) {
       if (r.ok) return 'local';
       if (r.msg !== 'ausente') throw new Error(r.msg);
     }
-  } else if (await temPaperleaf() || !(await temDrive())) { await entrada(id, pkg); return 'local'; }
+  } else if (await temPaperleaf()) { await entrada(id, pkg); return 'local'; }
   if (!(await temDrive())) return 'fila';
   await (await import('./sync.js')).uploadToPaperleaf('pl-envio-' + id + '.json', new Blob([txt], { type: 'application/json' }));
   return 'drive';
+}
+// No navegador, o login do Google vence em uma hora e só pode ser renovado num toque.
+// Chamada no começo de cada envio pedido por você, antes de qualquer espera longa.
+export async function preparar() {
+  if (isAndroidApp || await temPaperleaf() || !(await temDrive())) return;
+  try { await (await import('./sync.js')).getToken(true); } catch (e) { console.warn('login para o Paperleaf', e); }
 }
 const temDrive = async () => !!(await (await import('./sync.js')).syncInfo()).enabled;
 // no navegador: o Paperleaf já foi aberto aqui?
@@ -147,11 +154,16 @@ function entrada(id, pkg) {
     };
   });
 }
-const AVISO = {
-  local: 'Enviado ao Paperleaf.', drive: 'Enviado ao Paperleaf pelo Google Drive.',
-  fila: 'Guardado para o Paperleaf. Vai quando ele estiver instalado aqui ou com a sincronização do Drive ligada.',
-};
-export const avisar = (r, oq) => { const t = AVISO[r] || AVISO.fila; toast(oq ? oq + ': ' + t[0].toLowerCase() + t.slice(1) : t, r === 'fila' ? 6000 : 2600); };
+const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.' };
+function porque() {
+  const c = motivo && motivo.code;
+  if (c === 'login' || c === 'noclient' || c === 'auth') return 'Guardado, mas ainda não foi: falta entrar no Google. Toque em Sincronizar no Leitor e o envio segue sozinho.';
+  if (c === 'net') return 'Guardado para o Paperleaf. Sem internet agora; vai sozinho depois.';
+  if (motivo) return 'Guardado, mas o envio ao Paperleaf falhou: ' + motivo.message;
+  return isAndroidApp ? 'Guardado para o Paperleaf. Vai quando ele estiver instalado aqui ou com a sincronização do Drive ligada.'
+    : 'Guardado, mas ainda não foi: o Paperleaf não foi aberto neste navegador. Abra-o aqui, ou ligue o Google Drive no Leitor.';
+}
+export const avisar = (r, oq) => { const t = AVISO[r] || porque(); toast(oq ? oq + ': ' + t[0].toLowerCase() + t.slice(1) : t, AVISO[r] ? 2600 : 8000); };
 
 // ---------- o que cada anotação vira no Paperleaf ----------
 const onde = a => ({ p: pageNum(a.pageKey) || '', pg: a.pageKey, y: Math.round(a.rects && a.rects[0] ? a.rects[0][1] : a.y || 0) });
@@ -210,7 +222,7 @@ export async function startPaperleaf() {
   const c = await cfg();
   S.on('annots', p => { if (p && p.docId) { filaDocs.add(p.docId); rodar(); } });
   IX.lerIndice();
-  if (window.BroadcastChannel && !isAndroidApp) new BroadcastChannel('paperleaf').onmessage = e => { if (e.data === 'indice') IX.lerIndice(); };
+  if (window.BroadcastChannel && !isAndroidApp) new BroadcastChannel('paperleaf').onmessage = e => { if (e.data === 'indice') { IX.lerIndice(); tentar().catch(() => {}); } };
   const tentar = async () => {
     if ((await fila()).length) await entregar();
     // artigos enviados sem internet, com o nome do arquivo no lugar do título: completa os dados agora
@@ -252,6 +264,7 @@ export function marcaNota(a, doc) {
 // Campo do DOI com a conferência: dados do Crossref e o que o Paperleaf já tem desse artigo.
 // st: { art, certo, ex } — ex é o artigo que já existe no Paperleaf (ou null).
 function blocoDoi(doc, aoMudar) {
+  if (!isAndroidApp) import('./sync.js').then(m => m.preloadLogin()).catch(() => {});   // para a janela do Google abrir logo no toque
   const artigo = isArticle(doc), st = { art: null, certo: false, ex: null };
   const inp = h('input', { type: 'text', autocomplete: 'off', placeholder: '10.xxxx/…', 'aria-label': 'DOI do artigo' });
   const bt = h('button.sbtn', { type: 'button', onclick: () => conferir() }, 'Conferir DOI');
@@ -268,6 +281,11 @@ function blocoDoi(doc, aoMudar) {
         h('button.sbtn.small', { type: 'button', onclick: () => IX.abrirNoPaperleaf(st.ex) }, 'Ver no Paperleaf'));
     } else if (e === 'ok') sit.append(a.doi ? 'Ainda não está no Paperleaf. Vai ser criada uma página com este DOI.' : 'Sem DOI, o Paperleaf só reconhece o artigo por este PDF ou pelo título. Se tiver o DOI, escreva acima.');
     else if (e === 'antigo') sit.append('Para conferir o que já foi enviado, atualize o Paperleaf para a versão 1.1.0 e abra-o uma vez. O envio funciona assim mesmo.');
+    else if (!isAndroidApp) {
+      const d = await temDrive(); if (st.art !== a) return;
+      sit.append(h('p', 'O Paperleaf ainda não foi aberto neste navegador, onde está o Leitor. ' + (d ? 'O envio vai pelo Google Drive e aparece no Paperleaf quando ele sincronizar.' : 'Para o envio chegar, abra o Paperleaf aqui ou ligue o Google Drive no Leitor.')));
+      if (!d) sit.append(h('button.sbtn.small', { type: 'button', onclick: () => window.open(new URL('paperleaf/', location.origin + location.pathname.replace(/[^/]*$/, '')), 'paperleaf') }, 'Abrir o Paperleaf neste navegador'));
+    }
     else sit.append('O Paperleaf não está neste aparelho, então não dá para conferir aqui o que ele já tem. Ao receber, ele junta pelo DOI.');
     if (a && a.doi) {
       const c = await cfg(), o = (await S.allDocs()).find(d => d.id !== doc.id && isArticle(d) && [d.meta && d.meta.doi, c.metas[d.id] && c.metas[d.id].doi].some(x => norm(x) === a.doi));
@@ -345,6 +363,7 @@ export async function openSendText(doc) {
     { label: 'Enviar', primary: true, onclick: async fechar => {
       go.disabled = true;
       try {
+        await preparar();
         if (!await bl.pronto()) { go.disabled = false; return; }
         const r = await enviar(doc, await itensTexto(doc), bl.st);
         doc.plTxt = sigTexto(doc); await S.saveDoc(doc);
@@ -440,13 +459,14 @@ export async function openSend(doc) {
   auto.addEventListener('change', async () => { c.auto = auto.checked; await guardar(); });
   corpo.appendChild(h('label.check', auto, h('span', 'Enviar sozinho todo destaque do tipo Dado-chave')));
   const espera = (await fila()).length;
-  if (espera) corpo.appendChild(h('div.inrow', h('span.muted', espera + (espera === 1 ? ' envio na fila.' : ' envios na fila.')), h('button.sbtn.small', { type: 'button', onclick: async () => avisar(await entregar()) }, 'Tentar agora')));
+  if (espera) corpo.appendChild(h('div.inrow', h('span.muted', espera + (espera === 1 ? ' envio na fila.' : ' envios na fila.')), h('button.sbtn.small', { type: 'button', onclick: async () => { await preparar(); avisar(await entregar()); } }, 'Tentar agora')));
   let aberta = true;
   const m = modal('Exportar o artigo para o Paperleaf', corpo, [
     { label: 'Cancelar' },
     { label: 'Exportar', primary: true, onclick: async fechar => {
       go.disabled = true; go.textContent = 'Enviando…';
       try {
+        await preparar();
         if (!await bl.pronto()) { conta(); return; }
         const L = linhas.filter(l => l.cb.checked), itens = [];
         for (const l of L) itens.push(...[await l.faz()].flat());
@@ -527,8 +547,8 @@ const nome = s => { const p = String(s).trim().split(/\s+/); return { f: p.pop()
 // "Fig. 3. Espectro…" vira "Espectro…" (o número já vai à parte)
 const semNumero = t => String(t || '').replace(/^\s*(?:supplementary\s+)?fig(?:ure|ura)?s?\s*\.?\s*S?\d+\s*[.:|–—-]?\s*/i, '');
 
-export async function sendAnnot(a, doc) { avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? 'Dado-chave' : 'Trecho'); }
-export async function sendText(doc, q, pageKey, y) { avisar(await enviar(doc, [{ tipo: 'trecho', id: hash(doc.id + pageKey + q), x: q, p: pageNum(pageKey) || '', pg: pageKey, y: Math.round(y || 0) }]), 'Trecho'); }
+export async function sendAnnot(a, doc) { await preparar(); avisar(await enviar(doc, [ehDado(a) ? itemDado(a) : itemTrecho(a)]), ehDado(a) ? 'Dado-chave' : 'Trecho'); }
+export async function sendText(doc, q, pageKey, y) { await preparar(); avisar(await enviar(doc, [{ tipo: 'trecho', id: hash(doc.id + pageKey + q), x: q, p: pageNum(pageKey) || '', pg: pageKey, y: Math.round(y || 0) }]), 'Trecho'); }
 
 // ---------- recorte na página ----------
 // opts: page, box [x, y, w, h] na escala 1, para (figura do Paperleaf que está sendo refeita), n, cap
@@ -573,6 +593,7 @@ export async function openCrop(doc, opts = {}) {
       if (!b) return;
       go.disabled = true;
       try {
+        await preparar();
         const blob = await recorte(pg, b);
         const it = { tipo: 'fig', id: hash(doc.id + 'r' + n + b.map(Math.round).join()), para: opts.para, n: num.value.trim() || 'Recorte', p: n, pg: 'p' + n, y: Math.round(b[1]), cap: cap.value.trim(), box: [n].concat(b.map(v => Math.round(v * 10) / 10)), b: { type: 'image/png', b64: await blobToB64(blob) } };
         const r = await enviar(doc, [it]);
