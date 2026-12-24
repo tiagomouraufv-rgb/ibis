@@ -12,6 +12,8 @@ import { openNotebookExport } from './dialogs.js';
 import * as SY from './sync.js';
 import * as TX from './textdoc.js';
 import { openExternal } from './platform.js';
+import * as PL from './paperleaf.js';
+import { aoMudarIndice } from './plindex.js';
 
 export class Library {
   constructor(app) {
@@ -22,6 +24,7 @@ export class Library {
     S.on('docs', () => { if (this.root.isConnected && !this.busy) this.renderMain(); });
     S.on('projects', () => { if (this.root.isConnected) this.render(); });
     S.on('readLater', () => { if (this.root.isConnected && (this.view === 'lerdepois' || this.ptab === 'ler')) this.renderMain(); });
+    aoMudarIndice(() => { if (this.root.isConnected && !this.busy) this.renderMain(); });
     S.on('sync', () => this.paintSync());
   }
 
@@ -173,7 +176,7 @@ export class Library {
     const n = (this.annCount && this.annCount.get(d.id)) || 0;
     const r = h('div.docrow', { 'data-id': d.id },
       h('button.docrowopen', { type: 'button', onclick: () => this.app.openDoc(d.id), 'aria-label': 'Abrir ' + S.docTitle(d) }, thumb,
-        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', metaLine(d) + (n ? ' · ' + n + ' anot.' : '')))),
+        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', metaLine(d) + (n ? ' · ' + n + ' anot.' : '') + (PL.noPaperleaf(d) ? ' · no Paperleaf' : '')))),
       h('button.ibtn.small', { type: 'button', 'aria-label': 'Opções', onclick: e => this.docMenu(d, e.clientX, e.clientY) }, icon('more', 18)));
     r.addEventListener('contextmenu', e => { e.preventDefault(); this.docMenu(d, e.clientX + 220, e.clientY); });
     this.dragCard(r, d);
@@ -190,7 +193,7 @@ export class Library {
       h('div.cardinfo',
         h('div.ctitle', S.docTitle(d)),
         h('div.cmeta', metaLine(d)),
-        h('div.cmeta', (d.opened ? 'Aberto em ' + fmtDate(d.opened) : 'Novo') + (n ? ' · ' + n + ' anotações' : ''))),
+        h('div.cmeta', (d.opened ? 'Aberto em ' + fmtDate(d.opened) : 'Novo') + (n ? ' · ' + n + ' anotações' : '') + (PL.noPaperleaf(d) ? ' · no Paperleaf' : ''))),
       h('button.ibtn.cardmenu', { type: 'button', 'aria-label': 'Opções', onclick: e => this.docMenu(d, e.clientX, e.clientY) }, icon('more', 20)));
     card.addEventListener('contextmenu', e => { e.preventDefault(); this.docMenu(d, e.clientX + 220, e.clientY); });
     this.dragCard(card, d);
@@ -426,6 +429,8 @@ export class Library {
       { icon: 'folder', label: 'Projetos…', onclick: () => openProjectsDialog(d) },
       this.view.startsWith('projeto:') ? { icon: 'folder', label: 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
       d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
+      PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
+      PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : d.kind === 'text' ? { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: () => PL.openSendText(d) } : null,
       d.kind ? null : { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => openObsidianDialog(d) },
       d.kind === 'notebook' || d.kind === 'html' || d.format === 'djvu' ? null : { icon: 'upload', label: 'Enviar ao reMarkable', onclick: async () => (await import('./remarkable.js')).sendToRemarkable(d) },
       d.kind === 'notebook' ? { icon: 'upload', label: d.rmNb && !d.rmNb.off ? '✓ Sincronizado com o reMarkable (desligar)' : 'Sincronizar com o reMarkable', onclick: async () => (await import('./rmnb.js')).toggleDialog(d) } : null,

@@ -30,6 +30,11 @@ export async function importar(pkg) {
     if (Object.keys(o).length) a = await S.patch(a.id, o);
   }
   const n = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }, L = [];
+  // o mesmo artigo importado duas vezes no Leitor: o que já veio do outro PDF não entra repetido
+  const txtDe = r => r.k === 'dado' ? r.q : r.k === 'trecho' ? r.x : r.k === 'nota' ? (r.md ? r.md + '|' + (r.q || '') : '') : '';
+  const jaTem = new Set([...S.dadosDe(a.id), ...S.trechosDe(a.id), ...S.notas().filter(x => x.arts.includes(a.id))]
+    .filter(r => r.src?.doc && r.src.doc !== A.doc && txtDe(r)).map(r => r.k + ':' + norm(txtDe(r))));
+  let rep = 0;
   for (const it of pkg.itens) {
     const src = it.pg || it.p ? { doc: A.doc, pg: it.pg, y: it.y } : undefined;
     const { b, voz, ...txt } = it, s0 = hash(JSON.stringify(txt) + (b?.b64?.length || '') + (voz?.b64?.length || ''));
@@ -37,6 +42,7 @@ export async function importar(pkg) {
     const old = S.get(id), há = old && !old.z;
     if (há && old.s0 === s0 && !it.para) { if (old.del && !it.auto) await S.restaurar(id); continue; }
     if (há && old.del && it.auto) continue;      // você apagou aqui: o envio automático não traz de volta
+    if (!há && jaTem.size && jaTem.has(it.tipo + ':' + norm(txtDe({ ...it, k: it.tipo })))) { rep++; continue; }
     const base = { ...(há ? old : {}), del: undefined, id, art: a.id, s0, src, p: it.p ? String(it.p) : old?.p, de: 'Leitor' };
     if (it.tipo === 'dado') {
       const l = lerValor(it.q || '');
@@ -59,7 +65,7 @@ export async function importar(pkg) {
   }
   await S.saveMany(L);
   for (const r of L) if (r.k === 'nota') await S.puxar(S.get(r.id));
-  return { art: a, novo, n, total: L.length };
+  return { art: a, novo, n, total: L.length, rep };
 }
 
 // ---------- de onde os pacotes chegam ----------
@@ -94,6 +100,6 @@ export function resumoEnvios(L) {
   const s = { dado: 0, fig: 0, trecho: 0, nota: 0, later: 0 }; let t = 0;
   for (const r of L) { t += r.total; for (const k in s) s[k] += r.n[k]; }
   const p = [[s.dado, 'dado-chave', 'dados-chave'], [s.fig, 'gráfico', 'gráficos'], [s.trecho, 'trecho', 'trechos'], [s.nota, 'nota', 'notas'], [s.later, 'artigo para ler depois', 'artigos para ler depois']].filter(x => x[0]).map(([n, a, b]) => n + ' ' + (n === 1 ? a : b));
-  return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : '';
+  return t ? 'Chegou do Leitor: ' + p.join(', ') + '.' : L.some(r => r.novo) ? 'Chegou um artigo do Leitor.' : L.some(r => r.rep) ? 'O que chegou do Leitor já estava neste artigo.' : '';
 }
 if (!nativeInbox && 'BroadcastChannel' in window) { const c = new BroadcastChannel('paperleaf'); c.onmessage = e => { if (e.data === 'envio') window.dispatchEvent(new Event('pl-envio')); }; }

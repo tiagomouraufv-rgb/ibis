@@ -395,6 +395,8 @@ export class Reader {
     this.onNav(this.active);
     if (this.sideOpen) this.renderSide();
     if (!nb) this.app.indexDoc(this.doc);
+    const aberto = this.doc;
+    setTimeout(() => { if (this.doc === aberto) PL.aoAbrir(aberto).catch(e => console.warn('Paperleaf', e)); }, 1500);
     this.noteRecent(this.doc.id);
     // tela dividida: PDF com as bordas cortadas (texto na largura do painel)
     if (!nb && this.active) this.active.setCrop(this.cropManual !== undefined ? this.cropManual : (this.app.split && (this.settings || {}).cropInSplit !== false)).then(() => { if (this.active && this.active.doc && this.active.doc.colMode && !this.active.colMode) this.openArticle(true); });
@@ -1688,7 +1690,8 @@ export class Reader {
       nb || d.kind ? null : { icon: 'ai', label: 'Resumo por capítulo/seção (IA)' + (this.active && this.active.hd && this.active.hd.pdf.numPages > 40 ? ' — recomendado para este PDF' : ''), onclick: async () => { const { openSectionBriefing } = await import('./dialogs.js'); openSectionBriefing(d); } },
       { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); toast(d.fav ? 'Nos favoritos.' : 'Fora dos favoritos.'); } },
-      PL.isArticle(d) ? { icon: 'article', label: 'Enviar ao Paperleaf…', onclick: () => PL.openSend(d) } : null,
+      PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
+      PL.isArticle(d) ? { icon: 'article', label: PL.rotuloEnvio(d), onclick: () => PL.openSend(d) } : null,
       { icon: 'share', label: 'Enviar ao Obsidian', onclick: () => nb ? openNotebookExport(d) : openObsidianDialog(d) },
       nb ? null : { icon: 'speak', label: 'Ler a página atual em voz alta', onclick: async () => { const k = this.active.currentKey(); if (k[0] === 'p') speak(await pageText(this.active.hd, pageNum(k))); } },
       { icon: 'stop', label: 'Parar leitura em voz alta', onclick: () => stopSpeak() },

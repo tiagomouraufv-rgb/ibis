@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
     private String pendingSaveId;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Object backCallback;
+    private String rota;   // artigo que o Leitor pediu para abrir
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -135,7 +136,23 @@ public class MainActivity extends Activity {
         // o app não carrega páginas de fora: a ponte só fica à disposição dos arquivos do próprio APK
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
         setupBack();
+        lerRota(getIntent());
         web.loadUrl(START_URL);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        if (lerRota(i)) js("window.__rota&&window.__rota()");
+    }
+
+    /** paperleaf://artigo/ID, vindo do Leitor. */
+    private synchronized boolean lerRota(Intent i) {
+        Uri u = i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? null : i.getData();
+        if (u == null || !"paperleaf".equals(u.getScheme()) || !InboxProvider.nomeOk(u.getLastPathSegment())) return false;
+        rota = u.getLastPathSegment();
+        return true;
     }
 
     /** Avisado pela caixa de entrada: chegou um pacote do Leitor. */
@@ -552,6 +569,23 @@ public class MainActivity extends Activity {
                 return new JSONObject().put("name", name == null ? "" : name).put("model", Build.MODEL)
                         .put("manufacturer", Build.MANUFACTURER).put("sdk", Build.VERSION.SDK_INT).toString();
             } catch (Exception e) { return "{}"; }
+        }
+
+        @JavascriptInterface
+        public String rotaPendente() {
+            synchronized (MainActivity.this) { String r = rota; rota = null; return r == null ? "" : r; }
+        }
+
+        // ---- resumo para o Leitor conferir o que já está aqui ----
+        @JavascriptInterface
+        public void guardarIndice(String json) {
+            File f = InboxProvider.indice(MainActivity.this), t = new File(f.getPath() + ".parte");
+            io.execute(() -> {
+                try (FileOutputStream os = new FileOutputStream(t)) { os.write(json.getBytes(StandardCharsets.UTF_8)); }
+                catch (Exception e) { return; }   // fica o resumo anterior
+                //noinspection ResultOfMethodCallIgnored
+                t.renameTo(f);
+            });
         }
 
         // ---- caixa de entrada: pacotes que o Leitor deixou ----

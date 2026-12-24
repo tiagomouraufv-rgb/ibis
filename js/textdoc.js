@@ -71,6 +71,7 @@ export class TextScreen extends MdEditBase {
     this.root = h('div.reader.textdoc.textbar');
     this.build();
     S.on('links', () => { if (this.root.isConnected && this.doc && !this.cur) this.paintBacklinks(); });
+    S.on('docs', d => { if (this.doc && (!d || d.id === this.doc.id)) this.paintDoi(); });
     S.on('docRemote', d => {
       if (!this.doc || d.id !== this.doc.id || !this.root.isConnected) return;
       Object.assign(this.doc, JSON.parse(JSON.stringify(d)));
@@ -112,7 +113,8 @@ export class TextScreen extends MdEditBase {
     this.side = h('aside.side');
     this.article = h('article.tdoc.md', { 'aria-label': 'Documento de texto' });
     this.flow = h('div.tdflow', this.article);
-    this.pane = h('main.tdpane', this.flow);
+    this.doiBar = h('div');   // de que artigo é esta nota (Paperleaf)
+    this.pane = h('main.tdpane', this.doiBar, this.flow);
     new ResizeObserver(() => { if (this.inkPad && this.inkPad.on) this.inkPad.layout(); }).observe(this.article);
     this.mathPal = buildMathPal(code => this.insertMath(code), () => this.toggleMathPal(), {
       ai: { kind: 'text', doc: () => { if (this.doc) { try { this.doc.md = this.joined(); } catch (e) {} } return this.doc; }, viewer: () => null, selection: () => String(window.getSelection() || '').trim(), goTo: () => {} } });
@@ -155,6 +157,10 @@ export class TextScreen extends MdEditBase {
       h('span.fsep'),
       b('Concluir', 'Concluir a edição do bloco', () => this.commit(), '.done'));
   }
+  async paintDoi() {
+    const { faixaDoi } = await import('./paperleaf.js');
+    if (this.doc) this.doiBar.replaceChildren(faixaDoi(this.doc));
+  }
   toggleMathPal() { this.mathPrefOpen = !this.mathPal.classList.contains('open'); this.mathPal.classList.toggle('open', this.mathPrefOpen); }
 
   // ---------- abrir ----------
@@ -168,6 +174,7 @@ export class TextScreen extends MdEditBase {
     this.right.classList.remove('open');
     this.mathPal.classList.toggle('open', this.app.split ? !!this.mathPrefSplit : this.mathPrefOpen !== false);
     this.renderAll();
+    this.paintDoi();
     this.toggleInk(!!doc.inkOpen, true);
     doc.opened = Date.now();
     S.saveDoc(doc);
@@ -818,6 +825,7 @@ export class TextScreen extends MdEditBase {
       { icon: 'doc', label: 'Editar tudo como Markdown', onclick: () => this.sourceMode() },
       { icon: 'bookmark', label: this.doc.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { this.doc.fav = !this.doc.fav; await S.saveDoc(this.doc); toast(this.doc.fav ? 'Nos favoritos.' : 'Fora dos favoritos.'); } },
       { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => { await this.saveNow(); (await import('./share.js')).shareDoc(this.doc); } },
+      { icon: 'article', label: 'Enviar ao Paperleaf (pelo DOI)…', onclick: async () => { await this.saveNow(); (await import('./paperleaf.js')).openSendText(this.doc); } },
       { icon: 'list', label: 'Sumário, ligações e busca', onclick: () => this.toggleSide() },
       { icon: 'folder', label: 'Projetos…', onclick: async () => { const { openProjectsDialog } = await import('./dialogs.js'); openProjectsDialog(this.doc); } },
       { icon: 'digest', label: 'Abrir o Digest', onclick: () => this.app.showDigest() },

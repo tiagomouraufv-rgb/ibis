@@ -14,7 +14,7 @@ import java.io.FileNotFoundException;
 
 /**
  * Caixa de entrada: o Leitor de Pesquisa grava aqui os pacotes que manda (dados-chave, notas, figuras).
- * Só aceita apps com a mesma assinatura e só deixa gravar: ninguém lê nada por aqui.
+ * Só aceita apps com a mesma assinatura. A única leitura é "indice": quais DOIs e itens já estão no Paperleaf.
  */
 public class InboxProvider extends ContentProvider {
     static final String PERMISSAO = "com.tiago.paperleaf.ENVIAR";
@@ -26,6 +26,8 @@ public class InboxProvider extends ContentProvider {
         return d;
     }
 
+    static File indice(Context c) { return new File(c.getFilesDir(), "indice.json"); }
+
     static boolean nomeOk(String n) { return n != null && n.matches("[A-Za-z0-9_-]{1,80}"); }
 
     @Override public boolean onCreate() { return true; }
@@ -33,6 +35,7 @@ public class InboxProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         String n = uri.getLastPathSegment();
+        if (getContext() != null && "indice".equals(n) && "r".equals(mode)) return ParcelFileDescriptor.open(indice(getContext()), ParcelFileDescriptor.MODE_READ_ONLY);
         if (getContext() == null || !nomeOk(n) || !mode.startsWith("w")) throw new FileNotFoundException("pedido inválido");
         // grava com outro nome; só vale depois do aviso "pronto", para nunca ler um pacote pela metade
         return ParcelFileDescriptor.open(new File(pasta(getContext()), n + ".parte"),

@@ -34,6 +34,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- o Leitor abre um artigo aqui -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="paperleaf" android:host="artigo" />
+            </intent-filter>
         </activity>
 
         <!-- caixa de entrada: o Leitor grava aqui os pacotes que manda -->

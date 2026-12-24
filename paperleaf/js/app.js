@@ -1,4 +1,5 @@
 // Paperleaf: liga as telas, os toques, a busca, o Drive e o que chega do Leitor.
+import { publicar } from './indice.js';
 import * as S from './store.js';
 import * as OA from './oa.js';
 import * as D from './dialogs.js';
@@ -208,15 +209,19 @@ S.onChange(o => { if (o.remote) mudou(); });
 // artigos que chegaram do Leitor sem abstract nem citações: busca pelo DOI
 const tentados = new Set();
 async function completar() {
-  for (const a of S.arts().filter(a => a.doi && a.leitor?.length && !S.oa(a.id) && !tentados.has(a.id)).slice(0, 10)) {
+  for (const a of S.arts().filter(a => a.doi && (a.leitor?.length || a.t0) && !S.oa(a.id) && !tentados.has(a.id)).slice(0, 10)) {
     tentados.add(a.id); let r; try { r = await OA.porDoi(a.doi); } catch (e) { tentados.delete(a.id); return; }
     if (!r) continue;
     const now = S.get(a.id), o = {}; for (const k of ['abs', 'j', 'y', 'vol', 'num', 'pp']) if (!now[k] && r.art[k]) o[k] = r.art[k];
+    if (now.t0 && now.t === now.t0 && r.art.t) { o.t = r.art.t; o.t0 = undefined; if (!now.au?.length) o.au = r.art.au; }
     if (Object.keys(o).length) await S.patch(a.id, o); await OA.guardarResumo(a.id, r.oa); mudou();
   }
 }
 async function entrada() { const L = await receberEnvios(); completar(); if (!L.length) return; mudou(); const t = resumoEnvios(L); if (t) say(t, 6000); Drive.agendar(2000); }
 window.__temaMudou = aplicarTema; aplicarTema();
+// o Leitor pediu para abrir um artigo daqui
+function rota() { const id = window.AndroidBridge?.rotaPendente?.(); if (id && S.vivo(id)) ir('art/' + id); else if (id) say('Este artigo não está mais aqui.'); }
+window.__rota = rota;
 window.__envio = entrada; window.addEventListener('pl-envio', entrada);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) entrada(); });
 Drive.onStatus(s => {
@@ -230,7 +235,7 @@ Drive.onStatus(s => {
 (async () => {
   try {
     await S.load(); await Drive.iniciar(); lerRota(); await desenhar(true);
-    await entrada(); Drive.automatico(); await D.recuperar();
+    await entrada(); await publicar(); rota(); Drive.automatico(); await D.recuperar();
   } catch (e) { console.error(e); M.innerHTML = `<div class="w sec"><div class="vazio"><h2>Não consegui abrir a biblioteca</h2><p>${esc(e.message || e)}</p><p>Seus dados não foram apagados. Feche outras janelas do Paperleaf e abra de novo.</p></div></div>`; }
 })();
 if (!isAndroidApp && 'serviceWorker' in navigator && location.protocol === 'https:') {

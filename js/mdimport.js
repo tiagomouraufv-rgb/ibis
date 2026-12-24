@@ -6,6 +6,7 @@
 // - links da internet (https://...) ficam como estão.
 import * as S from './store.js';
 import { createTextDoc } from './textdoc.js';
+import { doiDoMd } from './paperleaf.js';
 
 export const MD_RE = /\.(md|markdown|mdown|txt)$/i;
 export const IMG_RE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
@@ -71,6 +72,7 @@ export async function importMarkdownFiles(mdFiles, imageFiles) {
     const doc = await createTextDoc(title);
     doc.md = r.md.trim() + '\n';
     doc.fileName = f.name;
+    const doi = doiDoMd(text); if (doi) doc.meta = Object.assign({}, doc.meta, { doi });   // o .md diz de que artigo é
     await S.saveDoc(doc, { noUndo: true });
     out.push({ doc, missing: r.missing });
   }

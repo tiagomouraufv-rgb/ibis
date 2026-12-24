@@ -50,7 +50,7 @@ function mdTec(id, c) {
   const t = S.get(id), U = S.usosDe(id);
   return `# ${t.t}\n\n${pits('tec:' + id)}${externo(t.md, c)}\n\n${U.length ? '## Artigos que usam\n\n' + U.map(u => `- ${S.get(u.art).t}${u.c || u.p ? ' (' + [u.c, u.p && 'p. ' + u.p].filter(Boolean).join(', ') + ')' : ''}`).join('\n') + '\n' : ''}`;
 }
-const mdNota = (id, c) => { const n = S.get(id); return `# ${n.t}\n\n${n.arts.map(a => '*' + S.get(a).t + '*').join('\n')}\n\n${somMd(n, c)}${externo(n.md, c)}\n`; };
+const mdNota = (id, c) => { const n = S.get(id); return `# ${n.t}\n\n${n.arts.map(a => '*' + S.get(a).t + '*' + (S.get(a).doi ? ` DOI: [${S.get(a).doi}](https://doi.org/${S.get(a).doi})` : '')).join('\n')}\n\n${somMd(n, c)}${externo(n.md, c)}\n`; };
 const FAZ = { art: mdArt, tema: mdTema, tec: mdTec, nota: mdNota };
 const lf = s => s.replace(/\n{3,}/g, '\n\n').trim() + '\n';
 

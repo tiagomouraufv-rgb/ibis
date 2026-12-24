@@ -1,13 +1,15 @@
 // Ligação com o Paperleaf (a biblioteca de artigos). O que vai para lá:
 //  - dados-chave: todo destaque desse tipo, sozinho (também os feitos no reMarkable);
 //  - notas digitadas ou de voz marcadas com "Enviar ao Paperleaf", com o número do gráfico (se houver);
-//  - figuras, trechos e artigos para ler depois, quando você escolhe na janela "Enviar ao Paperleaf".
+//  - o artigo inteiro (notas, trechos, figuras, Digest…), pela janela "Exportar o artigo para o Paperleaf";
+//  - textos .md, presos ao artigo pelo DOI.
 // Tudo passa antes por uma fila guardada no aparelho: só sai dela depois de entregue.
 import * as S from './store.js';
 import { db } from './db.js';
 import { h, clear, btn, modal, toast, uid, fold, debounce } from './util.js';
 import { findDoi, crossref } from './ai.js';
 import { openPdf, getPage, pageText, pageNum, pageLabel, pdfjs, isDjvu } from './pdfdoc.js';
+import * as IX from './plindex.js';
 import { isAndroidApp, nativeCall, blobToB64, openExternal } from './platform.js';
 
 const KV = 'paperleaf', KV_FILA = 'paperleafFila';
@@ -15,14 +17,14 @@ const LIMITE = 3e6;   // tamanho de cada pacote (em letras), para não pesar na 
 
 // Só PDF e DjVu são artigos; cadernos, textos e páginas HTML ficam de fora.
 export const isArticle = d => !!d && !d.kind;
-const norm = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '');
+const norm = IX.normDoi;
 const hash = s => { let a = 0x811c9dc5, b = 7; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 31) + c) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
 
 // ---------- estado deste aparelho ----------
 let conf = null;
 async function cfg() {
   if (!conf) {
-    conf = Object.assign({ since: 0, auto: true, metas: {}, falta: [], enviados: {} }, await db.kvGet(KV, {}));
+    conf = Object.assign({ since: 0, auto: true, metas: {}, falta: [], enviados: {}, fora: {}, dois: {} }, await db.kvGet(KV, {}));
     // os "Parâmetro" antigos não vão sozinhos: ficam na lista da janela, para você escolher
     if (!conf.since) { conf.since = Date.now(); await db.kvSet(KV, conf); }
   }
@@ -38,42 +40,43 @@ async function firstPages(doc) {
   for (let n = 1; n <= Math.min(2, hd.pdf.numPages); n++) t += await pageText(hd, n) + '\n';
   return t;
 }
+// todos os DOIs que aparecem no texto, na ordem
+const acharDois = t => { const L = []; let r = String(t || ''); for (let i = 0; i < 8; i++) { const d = findDoi(r); if (!d) break; if (!L.includes(d)) L.push(d); r = r.slice(r.indexOf(d) + d.length); } return L; };
+const bate = (titulo, txt) => { const w = words(titulo), set = new Set(words(txt)); return w.length > 0 && w.filter(x => set.has(x)).length >= w.length * 0.7; };
+const paraArt = (doc, m) => ({
+  doc: isArticle(doc) ? doc.id : '', doi: norm(m.doi), t: m.title || (isArticle(doc) ? S.docTitle(doc) : 'DOI ' + norm(m.doi)), t0: !m.title, au: (m.authors || []).map(a => ({ f: a.family || '', g: a.given || '' })),
+  j: m.journal || '', y: String(m.year || ''), vol: m.volume || '', num: m.issue || '', pp: m.pages || '',
+});
 // O DOI achado no texto só vale se o título que o Crossref dá para ele também estiver nas primeiras páginas
 // (o primeiro DOI de um PDF às vezes é o de outro artigo).
 export async function artMeta(doc) {
   const c = await cfg(), m = Object.assign({}, c.metas[doc.id], doc.meta && doc.meta.title ? doc.meta : doc.meta && doc.meta.doi ? { doi: doc.meta.doi } : {});
+  if (!m.doi && c.dois[doc.id]) m.doi = c.dois[doc.id];
   let certo = !!(m.title && m.doi);
   if (!certo) {
     try {
       if (m.doi) { Object.assign(m, await crossref(norm(m.doi))); certo = true; }
       else {
-        const txt = await firstPages(doc), doi = findDoi(txt);
-        if (!doi) certo = true;   // sem DOI no texto: não adianta tentar de novo
-        else {
-          const r = await crossref(doi), w = words(r.title), set = new Set(words(txt));
-          if (w.length && w.filter(x => set.has(x)).length >= w.length * 0.7) Object.assign(m, r);
-          certo = true;
+        const txt = await firstPages(doc);
+        for (const doi of acharDois(txt).slice(0, 4)) {
+          let r; try { r = await crossref(doi); } catch (e) { if (/não encontrado/.test(e.message)) continue; throw e; }
+          if (bate(r.title, txt)) { Object.assign(m, r); break; }
         }
+        certo = true;   // sem DOI que sirva: não adianta tentar de novo
       }
-    } catch (e) { console.warn('dados do artigo', e); }
+    } catch (e) { console.warn('dados do artigo', e); if (/não encontrado/.test(e.message)) certo = true; }
     if (m.title) { c.metas[doc.id] = m; await guardar(); }
   }
-  return {
-    certo,
-    art: {
-      doc: doc.id, doi: norm(m.doi), t: m.title || S.docTitle(doc), t0: !m.title, au: (m.authors || []).map(a => ({ f: a.family || '', g: a.given || '' })),
-      j: m.journal || '', y: String(m.year || ''), vol: m.volume || '', num: m.issue || '', pp: m.pages || '',
-    },
-  };
+  return { certo, art: paraArt(doc, m) };
 }
 
 // ---------- fila de envio ----------
 const fila = () => db.kvGet(KV_FILA, []);
 const comTrava = fn => navigator.locks && navigator.locks.request ? navigator.locks.request('leitor-paperleaf', fn) : fn();
 
-export async function enviar(doc, itens) {
-  const { art, certo } = await artMeta(doc), c = await cfg();
-  if (!certo && !c.falta.includes(doc.id)) { c.falta.push(doc.id); await guardar(); }
+export async function enviar(doc, itens, dados) {
+  const { art, certo } = dados && dados.art ? dados : await artMeta(doc), c = await cfg();
+  if (!certo && isArticle(doc) && !c.falta.includes(doc.id)) { c.falta.push(doc.id); await guardar(); }
   const lotes = [[]];
   let n = 0;
   for (const it of itens) {
@@ -90,7 +93,9 @@ export async function enviar(doc, itens) {
     }
     await db.kvSet(KV_FILA, f);
   });
-  return entregar();
+  const r = await entregar();
+  setTimeout(() => IX.lerIndice(), 3000);
+  return r;
 }
 
 // Entrega o que está na fila. Resolve com 'local', 'drive' ou 'fila' (ainda não deu).
@@ -204,6 +209,8 @@ const rodar = debounce(async () => {
 export async function startPaperleaf() {
   const c = await cfg();
   S.on('annots', p => { if (p && p.docId) { filaDocs.add(p.docId); rodar(); } });
+  IX.lerIndice();
+  if (window.BroadcastChannel && !isAndroidApp) new BroadcastChannel('paperleaf').onmessage = e => { if (e.data === 'indice') IX.lerIndice(); };
   const tentar = async () => {
     if ((await fila()).length) await entregar();
     // artigos enviados sem internet, com o nome do arquivo no lugar do título: completa os dados agora
@@ -216,7 +223,7 @@ export async function startPaperleaf() {
     }
   };
   S.on('sync', st => { if (st.state === 'idle') tentar().catch(() => {}); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tentar().catch(() => {}); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) IX.lerIndice(), tentar().catch(() => {}); });
   // dados-chave que chegaram enquanto o app estava fechado
   for (const a of await S.allAnnots()) if ((ehDado(a) && !a.pl && Math.max(a.created || 0, a.catAt || 0) >= c.since) || (a.plNota && !a.plN)) filaDocs.add(a.docId);
   if (filaDocs.size) rodar();
@@ -241,62 +248,226 @@ export function marcaNota(a, doc) {
   };
 }
 
-// ---------- janela "Enviar ao Paperleaf" ----------
+// ---------- DOI: a identidade do artigo ----------
+// Campo do DOI com a conferência: dados do Crossref e o que o Paperleaf já tem desse artigo.
+// st: { art, certo, ex } — ex é o artigo que já existe no Paperleaf (ou null).
+function blocoDoi(doc, aoMudar) {
+  const artigo = isArticle(doc), st = { art: null, certo: false, ex: null };
+  const inp = h('input', { type: 'text', autocomplete: 'off', placeholder: '10.xxxx/…', 'aria-label': 'DOI do artigo' });
+  const bt = h('button.sbtn', { type: 'button', onclick: () => conferir() }, 'Conferir DOI');
+  const refl = h('p.muted', artigo ? 'Conferindo os dados do artigo…' : ''), sit = h('div.plsit', { role: 'status' });
+  const refa = a => [a.t0 ? '' : limpa(a.t), a.au.map(x => x.f).slice(0, 3).join(', ') + (a.au.length > 3 ? ' e outros' : ''), a.j, a.y].filter(Boolean).join(' · ');
+  const pinta = async () => {
+    const a = st.art, e = IX.estado(); clear(sit); sit.className = 'plsit';
+    st.ex = a && (a.doi || a.doc) ? IX.achar({ doi: a.doi, doc: a.doc, t: a.t0 ? '' : a.t }) : null;
+    if (!a) sit.append(artigo ? '' : 'Informe o DOI do artigo a que este texto pertence.');
+    else if (st.ex) {
+      sit.classList.add('ja');
+      const n = IX.contagem(st.ex);
+      sit.append(h('p', h('b', a.doi && st.ex.doi === a.doi ? 'Este DOI já está no Paperleaf' : 'Este artigo já está no Paperleaf'), n ? ', com ' + n + '.' : '.', ' O que você enviar entra junto, na mesma página.'),
+        h('button.sbtn.small', { type: 'button', onclick: () => IX.abrirNoPaperleaf(st.ex) }, 'Ver no Paperleaf'));
+    } else if (e === 'ok') sit.append(a.doi ? 'Ainda não está no Paperleaf. Vai ser criada uma página com este DOI.' : 'Sem DOI, o Paperleaf só reconhece o artigo por este PDF ou pelo título. Se tiver o DOI, escreva acima.');
+    else if (e === 'antigo') sit.append('Para conferir o que já foi enviado, atualize o Paperleaf para a versão 1.1.0 e abra-o uma vez. O envio funciona assim mesmo.');
+    else sit.append('O Paperleaf não está neste aparelho, então não dá para conferir aqui o que ele já tem. Ao receber, ele junta pelo DOI.');
+    if (a && a.doi) {
+      const c = await cfg(), o = (await S.allDocs()).find(d => d.id !== doc.id && isArticle(d) && [d.meta && d.meta.doi, c.metas[d.id] && c.metas[d.id].doi].some(x => norm(x) === a.doi));
+      if (o && artigo && st.art === a) sit.append(h('p.muted', 'Você também tem este artigo no Leitor como “' + S.docTitle(o) + '”.'));
+    }
+    aoMudar && aoMudar(st);
+  };
+  const por = (r, aviso) => { st.art = r.art; st.certo = r.certo; if (r.art.doi) inp.value = r.art.doi; refl.textContent = aviso || refa(r.art) || (r.certo ? '' : 'Sem internet: os dados do artigo vão depois.'); return pinta(); };
+  // devolve true se o DOI escrito vale
+  async function conferir() {
+    const doi = norm(inp.value);
+    if (doi && !/^10\.\d{4,9}\/\S+$/.test(doi)) { refl.textContent = 'Isso não parece um DOI. Ele começa com 10. e tem uma barra, como 10.1021/ma991234.'; return false; }
+    if (!doi) {
+      if (!artigo) { refl.textContent = 'Informe o DOI.'; return false; }
+      const m = Object.assign({}, doc.meta, { doi: '' }), c = await cfg();
+      doc.meta = m; delete c.metas[doc.id]; delete c.dois[doc.id]; await guardar(); await S.saveDoc(doc);
+      await por({ certo: true, art: paraArt(doc, m) }); return true;
+    }
+    bt.disabled = true; refl.textContent = 'Consultando o Crossref…';
+    let r = null, erro = '';
+    try { r = await crossref(doi); r.title = limpa(r.title); } catch (e) { erro = /não encontrado/.test(e.message) ? 'O Crossref não conhece este DOI. Confira se está certo; se estiver, pode enviar assim mesmo.' : 'Não consegui consultar o Crossref agora. O DOI fica guardado e os dados vão depois.'; }
+    bt.disabled = false;
+    if (r && artigo) {
+      try { if (!bate(r.title, await firstPages(doc))) erro = 'Atenção: o título deste DOI (“' + limpa(r.title) + '”) não aparece no começo do PDF. Confira se é mesmo este artigo.'; } catch (e) { /* PDF sem texto */ }
+    }
+    const c = await cfg(), m = artigo ? Object.assign({}, doc.meta, r || {}, { doi }) : Object.assign({}, r || {}, { doi });
+    delete c.metas[doc.id]; if (r) c.metas[doc.id] = m; c.dois[doc.id] = doi; await guardar();
+    doc.meta = artigo ? m : Object.assign({}, doc.meta, { doi }); await S.saveDoc(doc);
+    await por({ certo: !!r || /não conhece/.test(erro), art: paraArt(doc, m) }, erro); return true;
+  }
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); conferir(); } });
+  const tira = IX.aoMudarIndice(() => { if (sit.isConnected) pinta(); });
+  (async () => {
+    IX.lerIndice();
+    if (artigo) await por(await artMeta(doc));
+    else { inp.value = norm(doc.meta && doc.meta.doi) || doiDoMd(doc.md); if (inp.value) await conferir(); else await pinta(); }
+  })().catch(e => { console.error(e); refl.textContent = 'Não consegui conferir: ' + e.message; });
+  return {
+    st, tira,
+    el: h('div', h('div.inrow.pldoi', h('label.field', h('span', 'DOI'), inp), bt), refl, sit),
+    pronto: async () => { if (!st.art || norm(inp.value) !== st.art.doi) return conferir(); return true; },
+  };
+}
+const limpa = t => String(t || '').replace(/<[^>]+>/g, '');
+
+// ---------- textos .md do Leitor ----------
+// O DOI de um .md: no cabeçalho (doi: …) ou numa linha "DOI: …"
+export function doiDoMd(t) {
+  t = String(t || '');
+  const cab = /^\s*---\n([\s\S]*?)\n---/.exec(t), m = (cab && /^doi:\s*["']?([^"'\n]+)/mi.exec(cab[1])) || /\bdoi(?:\.org\/|\s*:\s*\[?)\s*(10\.\d{4,9}\/[^\s"<>\])]+)/i.exec(t);
+  const d = m ? norm(m[1]).replace(/[.,;]+$/, '') : '';
+  return /^10\.\d{4,9}\/\S+$/.test(d) ? d : '';
+}
+const sigTexto = d => hash(d.name + '\n' + (d.md || ''));
+async function itensTexto(d) {
+  let md = String(d.md || '').replace(/^\s*---\n[\s\S]*?\n---\n/, '');
+  const h1 = /^\s*#\s+(.+?)\s*#*\s*(?:\n|$)/.exec(md);
+  if (h1 && h1[1].trim() === d.name.trim()) md = md.slice(h1[0].length);   // o título já vai à parte
+  const figs = [];
+  for (const m of md.matchAll(/!\[([^\]\n]*)\]\(img:([\w-]+)\)/g)) {
+    if (figs.some(f => f.id === m[2])) continue;
+    const b = await S.audioBlob(m[2]);
+    if (b) figs.push({ tipo: 'fig', id: m[2], n: m[1].split('|')[0].trim() || 'Imagem de “' + d.name + '”', cap: '', b: { type: b.type || 'image/png', b64: await blobToB64(b) } });
+  }
+  md = md.replace(/!\[([^\]\n]*)\]\(img:([\w-]+)\)/g, (m, l, id) => figs.some(f => f.id === id) ? '![' + l.split('|')[0] + '](fig:f_' + id + ')' : '')
+    .replace(/!?\[([^\]\n]*)\]\(audio:[\w-]+\)/g, (m, l) => '*(áudio no Leitor' + (l ? ': ' + l : '') + ')*');
+  return [...figs, { tipo: 'nota', id: d.id, t: d.name, md: md.trim(), q: '', fig: '', quando: d.added }];
+}
+export async function openSendText(doc) {
+  let go = null;
+  const bl = blocoDoi(doc, st => { if (go) { go.disabled = false; go.textContent = st.ex ? 'Juntar ao artigo' : 'Enviar'; } });
+  const m = modal('Artigo desta nota', h('div', h('p', h('b', doc.name)), bl.el,
+    h('p.muted', doc.plTxt ? doc.plTxt === sigTexto(doc) ? 'Já foi enviado e não mudou desde então.' : 'Mudou desde o último envio. A nota de lá recebe o texto novo, e a versão anterior fica no histórico.' : 'O texto vira uma nota .md na página do artigo. O DOI fica guardado neste texto.')), [
+    { label: 'Só guardar o DOI', onclick: async fechar => { if (await bl.pronto()) { fechar(); toast('DOI guardado nesta nota.'); } } },
+    { label: 'Enviar', primary: true, onclick: async fechar => {
+      go.disabled = true;
+      try {
+        if (!await bl.pronto()) { go.disabled = false; return; }
+        const r = await enviar(doc, await itensTexto(doc), bl.st);
+        doc.plTxt = sigTexto(doc); await S.saveDoc(doc);
+        fechar(); avisar(r, 'Texto');
+      } catch (e) { console.error(e); go.disabled = false; toast('Não consegui enviar: ' + e.message, 6000); }
+    } },
+  ], { wide: true, focus: false, onclose: bl.tira });
+  go = m.box.querySelector('.modal-foot .pbtn');
+}
+
+// faixa no topo do texto: de que artigo é a nota, e o envio
+export function faixaDoi(doc) {
+  const doi = norm(doc.meta && doc.meta.doi), s = doi && doc.plTxt ? (doc.plTxt === sigTexto(doc) ? 'Enviada ao Paperleaf' : 'Mudou desde o último envio') : '';
+  return h('div.tddoi', h('span.muted.grow', doi ? 'Artigo: DOI ' + doi + (s ? ' · ' + s : '') : 'Esta nota é de um artigo?'),
+    h('button.sbtn.small', { type: 'button', onclick: () => openSendText(doc) }, !doi ? 'Informar o DOI para o Paperleaf' : s === 'Enviada ao Paperleaf' ? 'Ver ou trocar o DOI' : s ? 'Enviar de novo' : 'Enviar ao Paperleaf'));
+}
+// cria um texto .md já preso ao artigo
+export async function criarNota(app, doc) {
+  toast('Criando a nota…');
+  const { art } = await artMeta(doc), t = 'Notas: ' + limpa(art.t);
+  const d = await (await import('./textdoc.js')).createTextDoc(t);
+  d.md = '# ' + t + '\n\n[Abrir o PDF](leitor://' + doc.id + '/p1)\n\n';
+  if (art.doi) d.meta = Object.assign({}, d.meta, { doi: art.doi });
+  d.projects = (doc.projects || []).slice();
+  await S.saveDoc(d, { noUndo: true });
+  await app.openDoc(d.id);
+  toast(art.doi ? 'Nota presa ao DOI ' + art.doi + '.' : 'Não achei o DOI deste PDF. Informe-o no alto da nota.', 5000);
+}
+
+// ---------- janela "Exportar o artigo para o Paperleaf" ----------
 const cortes = new Map();   // figuras já cortadas nesta sessão
+const nfig = x => (fold(String(x || '')).match(/s?\d+/) || [''])[0];
 export async function openSend(doc) {
   if (!isArticle(doc)) { toast('Só artigos (PDF ou DjVu) vão para o Paperleaf.'); return; }
-  const c = await cfg(), ja = new Set(c.enviados[doc.id] || []);
+  const c = await cfg(), enviados = new Set(c.enviados[doc.id] || []), fora = new Set(c.fora[doc.id] || []);
   const anns = (await S.annots(doc.id)).slice().sort((a, b) => pageNum(a.pageKey) - pageNum(b.pageKey) || onde(a).y - onde(b).y);
   const later = (await S.readLater()).filter(x => x.fromDocId === doc.id);
+  const textos = (await S.allDocs()).filter(d => d.kind === 'text' && d.meta && d.meta.doi);
   const linhas = [];
-  const linha = (key, marcado, txt, sub, faz) => {
-    const cb = h('input', { type: 'checkbox' }); cb.checked = marcado && !ja.has(key);
-    linhas.push({ key, cb, faz }); cb.addEventListener('change', conta);
-    return h('label.plrow', cb, h('span.grow', h('span.clamp', txt), h('span.muted', sub + (ja.has(key) ? ' · já enviado' : ''))));
+  // rid: como o item se chama no Paperleaf, para saber se já está lá (ou se foi apagado lá)
+  const linha = (key, txt, sub, faz, { rid, ja, marca } = {}) => {
+    const cb = h('input', { type: 'checkbox' }), nota = h('span.muted'), l = { key, cb, faz, marca, rid, tocado: false };
+    l.ver = () => {
+      const ex = bl.st.ex, id = typeof rid === 'function' ? ex && rid(ex) : rid;
+      const la = !!(ex && id && ex.i.includes(id)), apagado = !!(ex && id && ex.d.includes(id));
+      const foi = la || ja || enviados.has(key);
+      nota.textContent = [sub, apagado ? 'apagado no Paperleaf' : foi ? 'já enviado' : fora.has(key) ? 'você deixou de fora' : ''].filter(Boolean).join(' · ');
+      if (!l.tocado) cb.checked = !apagado && !foi && !fora.has(key);
+    };
+    linhas.push(l); cb.addEventListener('change', () => { l.tocado = true; conta(); });
+    return h('label.plrow', cb, h('span.grow', h('span.clamp', txt), nota));
   };
+  const marcar = (ls, v) => { ls.forEach(l => { l.cb.checked = v; l.tocado = true; }); conta(); };
   const secao = (t, L, dica) => {
     if (!L.length) return null;
-    const all = h('button.sbtn.small', { type: 'button', onclick: () => { const cs = [...s.querySelectorAll('input[type=checkbox]')], v = cs.some(x => !x.checked); cs.forEach(x => { x.checked = v; }); conta(); } }, 'Marcar ou desmarcar todos');
-    const s = h('section.plsec', h('div.inrow', h('h3', t + ' (' + L.length + ')'), all), dica ? h('p.muted', dica) : null, L);
+    const s = h('section.plsec', h('div.inrow', h('h3', t + ' (' + L.length + ')'),
+      h('button.sbtn.small', { type: 'button', onclick: () => { const ls = linhas.filter(l => s.contains(l.cb)); marcar(ls, ls.some(l => !l.cb.checked)); } }, 'Marcar ou desmarcar')), dica ? h('p.muted', dica) : null, L);
     return s;
   };
-  const dados = anns.filter(ehDado), velhos = dados.filter(a => !a.pl);
-  const tre = anns.filter(a => a.kind === 'hl' && !ehDado(a) && a.text && a.text !== '(continuação)');
+  const digest = await S.digest();   // antes do bloco do DOI: ele chama as seções abaixo assim que tiver os dados
+  let go = null;
+  const bl = blocoDoi(doc, () => { titulo.textContent = bl.st.art && !bl.st.art.t0 ? limpa(bl.st.art.t) : S.docTitle(doc); verTextos(); linhas.forEach(l => l.ver()); conta(); });
+  const pl = a => pageLabel(a.pageKey);
+  const dados = anns.filter(a => ehDado(a) && !a.pl);
+  // destaque com nota vai como nota (ela leva o trecho junto); sem nota, como trecho
+  const tre = anns.filter(a => a.kind === 'hl' && !ehDado(a) && a.text && a.text !== '(continuação)' && !temNota(a));
   const notas = anns.filter(a => temNota(a) && !a.plNota);
-  const titulo = h('p', h('b', S.docTitle(doc))), refl = h('p.muted', 'Conferindo os dados do artigo…');
-  const figs = h('div.plfigs'), figSt = h('p.muted');
-  const corpo = h('div', titulo, refl,
+  const hls = new Set(anns.filter(a => a.kind === 'hl').map(a => fold(a.text || '').replace(/\s+/g, ' ').trim()));
+  const dg = digest.items.filter(it => it.src.doc === doc.id && (it.quote || it.note || it.images.length) && !(it.quote && !it.note && !it.images.length && hls.has(fold(it.quote).replace(/\s+/g, ' ').trim())));
+  const titulo = h('b', S.docTitle(doc)), resumo = h('span.muted.grow');
+  const figs = h('div.plfigs'), figSt = h('p.muted'), sTxt = h('div');
+  const tudo = h('button.sbtn.small', { type: 'button', onclick: () => marcar(linhas, linhas.some(l => !l.cb.checked)) }, 'Marcar tudo');
+  const corpo = h('div', h('p', titulo), bl.el,
+    h('div.inrow.pltudo', resumo, tudo),
+    secao('Notas', notas.map(a => linha('n:' + a.id, textoNota(a) || 'Nota de voz', pl(a), () => itemNota(a), { rid: 'n_' + a.id, ja: !!a.plN, marca: [a, 'plN', () => sigNota(a)] }))),
+    sTxt,
+    secao('Dados-chave ainda não enviados', dados.map(a => linha('d:' + a.id, itemDado(a).q, pl(a), () => itemDado(a), { rid: 'd_' + a.id, marca: [a, 'pl', () => hash(itemDado(a).q)] })), 'Os antigos “Parâmetro”. Os novos vão sozinhos.'),
+    secao('Trechos destacados', tre.map(a => linha('t:' + a.id, a.text, pl(a), () => itemTrecho(a), { rid: 'q_' + a.id, ja: !!a.plT, marca: [a, 'plT', () => '1'] }))),
+    secao('Do Digest', dg.map(it => linha('g:' + it.id, it.quote || it.note || 'Imagem', it.page ? 'p. ' + it.page : '', () => itensDigest(it), { rid: (it.images.length ? 'f_dg' : it.quote ? 'q_dg' : 'n_dg') + it.id + (it.images.length ? '_0' : '') }))),
     h('section.plsec', h('h3', 'Figuras do PDF'), figSt, figs),
-    secao('Dados-chave ainda não enviados', velhos.map(a => linha('d:' + a.id, false, itemDado(a).q, pageLabel(a.pageKey), () => itemDado(a))), 'São os trechos que você marcou como “Parâmetro” antes desta versão. Os novos vão sozinhos.'),
-    secao('Notas', notas.map(a => linha('n:' + a.id, false, textoNota(a) || 'Nota de voz', pageLabel(a.pageKey), () => itemNota(a)))),
-    secao('Trechos destacados', tre.map(a => linha('t:' + a.id, false, a.text, pageLabel(a.pageKey), () => itemTrecho(a)))),
-    secao('Para ler depois', later.map(x => linha('l:' + x.id, false, x.title || x.ref, [x.venue, x.year].filter(Boolean).join(', '), () => ({ tipo: 'later', id: x.id, doi: norm(x.doi), t: x.title, au: (x.authors || []).map(nome), j: x.venue || '', y: String(x.year || ''), c: x.cites })))));
+    secao('Para ler depois', later.map(x => linha('l:' + x.id, x.title || x.ref, [x.venue, x.year].filter(Boolean).join(', '), () => ({ tipo: 'later', id: x.id, doi: norm(x.doi), t: x.title, au: (x.authors || []).map(nome), j: x.venue || '', y: String(x.year || ''), c: x.cites })))));
+  // textos .md que já têm este DOI
+  let doiTxt = null;
+  function verTextos() {
+    const doi = bl.st.art ? bl.st.art.doi : ''; if (doi === doiTxt) return; doiTxt = doi;
+    for (const l of linhas.filter(l => sTxt.contains(l.cb))) linhas.splice(linhas.indexOf(l), 1);
+    clear(sTxt);
+    const L = doi ? textos.filter(d => norm(d.meta.doi) === doi) : [];
+    const s = secao('Textos .md deste artigo', L.map(d => linha('x:' + d.id, d.name, d.plTxt && d.plTxt !== sigTexto(d) ? 'mudou desde o último envio' : '', () => itensTexto(d), { rid: d.plTxt && d.plTxt !== sigTexto(d) ? '' : 'n_' + d.id, ja: d.plTxt === sigTexto(d), marca: [d, 'plTxt', () => sigTexto(d)] })));
+    if (s) sTxt.appendChild(s);
+  }
   const auto = h('input', { type: 'checkbox' }); auto.checked = c.auto;
   auto.addEventListener('change', async () => { c.auto = auto.checked; await guardar(); });
   corpo.appendChild(h('label.check', auto, h('span', 'Enviar sozinho todo destaque do tipo Dado-chave')));
   const espera = (await fila()).length;
   if (espera) corpo.appendChild(h('div.inrow', h('span.muted', espera + (espera === 1 ? ' envio na fila.' : ' envios na fila.')), h('button.sbtn.small', { type: 'button', onclick: async () => avisar(await entregar()) }, 'Tentar agora')));
-  const m = modal('Enviar ao Paperleaf', corpo, [
+  let aberta = true;
+  const m = modal('Exportar o artigo para o Paperleaf', corpo, [
     { label: 'Cancelar' },
-    { label: 'Enviar', primary: true, onclick: async fechar => {
-      const L = linhas.filter(l => l.cb.checked), itens = [];
+    { label: 'Exportar', primary: true, onclick: async fechar => {
       go.disabled = true; go.textContent = 'Enviando…';
       try {
-        for (const l of L) itens.push(await l.faz());
-        const r = await enviar(doc, itens);
-        c.enviados[doc.id] = [...new Set([...ja, ...L.map(l => l.key)])]; await guardar();
-        for (const a of velhos) if (L.some(l => l.key === 'd:' + a.id)) { a.pl = hash(itemDado(a).q); await S.putAnnot(a, { noUndo: true }); }
+        if (!await bl.pronto()) { conta(); return; }
+        const L = linhas.filter(l => l.cb.checked), itens = [];
+        for (const l of L) itens.push(...[await l.faz()].flat());
+        const r = await enviar(doc, itens, bl.st);
+        c.enviados[doc.id] = [...new Set([...enviados, ...L.map(l => l.key)])];
+        c.fora[doc.id] = linhas.filter(l => !l.cb.checked && !c.enviados[doc.id].includes(l.key)).map(l => l.key);
+        await guardar();
+        for (const { marca } of L) if (marca) { const [a, k, v] = marca; a[k] = v(); if (k === 'plTxt') await S.saveDoc(a); else await S.putAnnot(a, { noUndo: true }); }
         fechar(); avisar(r, L.length === 1 ? '1 item' : L.length ? L.length + ' itens' : 'Artigo');
-      } catch (e) { console.error(e); go.disabled = false; conta(); toast('Não consegui enviar: ' + e.message, 6000); }
+      } catch (e) { console.error(e); conta(); toast('Não consegui enviar: ' + e.message, 6000); }
     } },
-  ], { wide: true, focus: false });
-  const go = m.box.querySelector('.modal-foot .pbtn');
-  function conta() { if (!go) return; const n = linhas.filter(l => l.cb.checked).length; go.textContent = n ? 'Enviar ' + n + (n === 1 ? ' item' : ' itens') : 'Enviar só o artigo'; }
-  conta();
-  artMeta(doc).then(({ art, certo }) => {
-    titulo.firstChild.textContent = art.t.replace(/<[^>]+>/g, '');
-    refl.textContent = [art.au.map(a => a.f).slice(0, 3).join(', ') + (art.au.length > 3 ? ' e outros' : ''), art.j, art.y, art.doi ? 'DOI ' + art.doi : certo ? 'Sem DOI. Coloque-o em ⋯ ▸ Dados do artigo, se tiver.' : 'Sem internet: os dados do artigo vão depois.'].filter(Boolean).join(' · ');
-  });
+  ], { wide: true, focus: false, onclose: () => { aberta = false; bl.tira(); } });
+  go = m.box.querySelector('.modal-foot .pbtn');
+  function conta() {
+    if (!go) return;
+    const n = linhas.filter(l => l.cb.checked).length, q = n + (n === 1 ? ' item' : ' itens');
+    go.disabled = false; go.textContent = n ? (bl.st.ex ? 'Juntar ' + q + ' ao artigo' : 'Exportar ' + q) : bl.st.ex ? 'Atualizar só os dados' : 'Exportar só o artigo';
+    resumo.textContent = linhas.length ? n + ' de ' + linhas.length + ' marcados' : '';
+    tudo.textContent = linhas.some(l => !l.cb.checked) ? 'Marcar tudo' : 'Desmarcar tudo'; tudo.style.display = linhas.length ? '' : 'none';
+  }
+  linhas.forEach(l => l.ver()); conta();
   // figuras: cortadas aqui, na hora
   try {
     let F = cortes.get(doc.id);
@@ -310,14 +481,47 @@ export async function openSend(doc) {
       if (!F) {
         figSt.textContent = 'Procurando figuras e legendas…';
         const { figures } = await import('./figcut.js');
-        F = (await figures(pdfjs, hd.pdf, 2, (n, N) => { figSt.textContent = 'Cortando figuras… página ' + n + ' de ' + N; })).filter(x => x.img);
+        F = (await figures(pdfjs, hd.pdf, 2, (n, N) => { figSt.textContent = 'Cortando figuras… página ' + n + ' de ' + N + '. Espere terminar para elas irem junto.'; })).filter(x => x.img);
         cortes.set(doc.id, F);
       }
     }
+    if (!aberta) return;
     figSt.textContent = F.length ? 'Confira os cortes. No Paperleaf elas ficam em “Cortados do PDF”, e você guarda as que quiser.' : 'Não achei figuras com legenda. Use a ferramenta de recorte na página.';
-    for (const f of F) figs.appendChild(h('figure.plf', h('img', { src: f.img, alt: 'Figura ' + f.id }), linha('f:' + f.id, true, 'Fig. ' + f.id, 'p. ' + f.n, () => ({ tipo: 'fig', auto: true, id: hash(doc.id + 'f' + f.id), n: 'Fig. ' + f.id, p: f.n, pg: 'p' + f.n, y: Math.round(f.box[1]), cap: semNumero(f.cap), box: [f.n].concat(f.box), b: { type: 'image/png', b64: f.img.split(',')[1] } }))));
-    conta();
+    for (const f of F) figs.appendChild(h('figure.plf', h('img', { src: f.img, alt: 'Figura ' + f.id }), linha('f:' + f.id, 'Fig. ' + f.id, 'p. ' + f.n, () => ({ tipo: 'fig', auto: true, id: hash(doc.id + 'f' + f.id), n: 'Fig. ' + f.id, p: f.n, pg: 'p' + f.n, y: Math.round(f.box[1]), cap: semNumero(f.cap), box: [f.n].concat(f.box), b: { type: 'image/png', b64: f.img.split(',')[1] } }), { rid: ex => 'f_' + ex.id + '_' + nfig('Fig. ' + f.id) })));
+    linhas.forEach(l => l.ver()); conta();
   } catch (e) { console.error(e); figSt.textContent = 'Não consegui procurar as figuras: ' + e.message; }
+}
+// um trecho do Digest: imagens viram gráficos guardados; texto vira trecho (ou nota, se só tem nota)
+async function itensDigest(it) {
+  const lugar = { p: it.page || '', pg: it.pageKey || (it.page ? 'p' + it.page : ''), y: 0 }, out = [];
+  for (let i = 0; i < it.images.length; i++) {
+    const b = await S.audioBlob(String(it.images[i]).split('.')[0]);
+    if (b) out.push(Object.assign({ tipo: 'fig', id: 'dg' + it.id + '_' + i, n: 'Recorte do Digest', cap: it.quote || '', nota: it.note || '', tags: it.tags || [], b: { type: b.type || 'image/png', b64: await blobToB64(b) } }, lugar));
+  }
+  if (out.length) return out;
+  if (it.quote) return [Object.assign({ tipo: 'trecho', id: 'dg' + it.id, x: it.quote, nota: it.note || '', tags: it.tags || [] }, lugar)];
+  return [Object.assign({ tipo: 'nota', id: 'dg' + it.id, t: tituloNota({ kind: 'note', text: it.note, pageKey: lugar.pg || 'p1' }), md: it.note, q: '', fig: '', quando: Date.parse(it.created) || Date.now() }, lugar)];
+}
+
+// ---------- aviso ao abrir ----------
+// O artigo aberto já está no Paperleaf, por outro PDF ou de outra época? O DOI é procurado aqui mesmo, sem internet.
+const avisados = new Set();
+export const noPaperleaf = d => isArticle(d) && !IX.vazio() ? IX.achar({ doi: (d.meta && d.meta.doi) || (conf && ((conf.metas[d.id] || {}).doi || conf.dois[d.id])), doc: d.id }) : null;
+export const rotuloEnvio = d => noPaperleaf(d) ? 'No Paperleaf: enviar o que falta…' : 'Exportar o artigo para o Paperleaf…';
+export async function aoAbrir(doc) {
+  if (!isArticle(doc) || avisados.has(doc.id)) return;
+  const c = await cfg(); await IX.lerIndice();
+  if (IX.vazio() || avisados.has(doc.id)) return;
+  avisados.add(doc.id);
+  let ex = noPaperleaf(doc);
+  if (!ex) {
+    const txt = await firstPages(doc), d = acharDois(txt).find(x => { const a = IX.achar({ doi: x }); return a && a.doi === norm(x) && bate(a.t, txt); });
+    if (!d) return;
+    c.dois[doc.id] = norm(d); await guardar(); ex = noPaperleaf(doc);
+  }
+  if (!ex || ex.l.includes(doc.id)) return;   // este mesmo PDF já foi enviado: o menu e a biblioteca mostram
+  const n = IX.contagem(ex);
+  toast('Este artigo já está no Paperleaf' + (n ? ', com ' + n : '') + '. O que você enviar entra junto.', 7000);
 }
 const nome = s => { const p = String(s).trim().split(/\s+/); return { f: p.pop() || '', g: p.join(' ') }; };
 // "Fig. 3. Espectro…" vira "Espectro…" (o número já vai à parte)

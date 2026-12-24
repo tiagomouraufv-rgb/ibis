@@ -1232,6 +1232,22 @@ public class MainActivity extends Activity {
         public void penStop() { runOnUiThread(() -> { if (pen != null) try { pen.stop(); } catch (Throwable ignored) { } }); }
 
         // Entrega um pacote ao Paperleaf (outro app, com a mesma assinatura). Responde "ausente" se ele não está instalado.
+        // Resumo do que o Paperleaf já tem (DOIs e itens), para conferir antes de enviar.
+        @JavascriptInterface
+        public void paperleafIndice(String id) {
+            io.execute(() -> {
+                if (!hasApp("com.tiago.paperleaf")) { jsCallback(id, false, "ausente"); return; }
+                Uri u = new Uri.Builder().scheme("content").authority("com.tiago.paperleaf.entrada").appendPath("indice").build();
+                try (InputStream is = getContentResolver().openInputStream(u)) {
+                    if (is == null) throw new IOException("sem resposta");
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[16384];
+                    for (int n; (n = is.read(b)) > 0; ) bo.write(b, 0, n);
+                    jsCallback(id, true, new String(bo.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception e) { jsCallback(id, false, "antigo"); }
+            });
+        }
+
         @JavascriptInterface
         public void paperleafSend(String id, String name, String json) {
             io.execute(() -> {
