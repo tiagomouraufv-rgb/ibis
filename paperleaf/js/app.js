@@ -208,7 +208,7 @@ const T = {
   atualizarApp: () => procurar(VERSAO),
 };
 async function sincronizar() { avisar(await Drive.sincronizar(true)); }
-function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), r.ok ? 6000 : 12000); }
+function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está em Google Drive.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
 const fecharMenus = () => document.querySelectorAll('.menu>div:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
   const l = e.target.closest('a[href]'); if (l) { e.preventDefault(); abrirLink(l.getAttribute('href'), l); }
