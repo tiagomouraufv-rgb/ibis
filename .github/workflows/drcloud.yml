@@ -71,10 +71,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 36, gpu: guest }
+          - { api: 30, gpu: swiftshader_indirect }
+          # com swiftshader_indirect, abrir um vídeo derruba o simulador do Android 16 (não o app)
           - { api: 36, gpu: swangle_indirect }
-          - { api: 35, gpu: swiftshader_indirect }
-          - { api: 34, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5

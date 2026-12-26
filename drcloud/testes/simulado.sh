@@ -14,6 +14,7 @@ QUEM=$$
 ( while sleep 5; do timeout 5 adb get-state 2>&1 | grep -q '^device$' && continue; sleep 10; timeout 5 adb get-state 2>&1 | grep -q '^device$' && continue
   echo "::error::O simulador caiu. $(tail -30 ../telas/ao-vivo.txt | cut -c1-220 | sed 's/%/%25/g' | tr '\n' '|')"; pkill -x emulator; pkill -f qemu-system; pkill -x adb; kill -9 $QUEM; exit; done ) &
 VIGIA=$!
+adb shell settings put global hide_error_dialogs 1 # aviso do próprio simulador ("Pixel Launcher isn't responding") cobria a tela
 adb install -r n0.apk > /dev/null; adb install -r teste.apk > /dev/null
 for t in usaANuvem guardaOsArquivos; do
   adb shell pm clear $P > /dev/null
