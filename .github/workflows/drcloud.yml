@@ -70,7 +70,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 36]
+        include:
+          - { api: 36, gpu: guest }
+          - { api: 36, gpu: swangle_indirect }
+          - { api: 35, gpu: swiftshader_indirect }
+          - { api: 34, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -89,11 +93,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
           script: bash drcloud/testes/simulado.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: telas-${{ matrix.api }}
+          name: telas-${{ matrix.api }}-${{ matrix.gpu }}
           path: drcloud/telas
 
   windows:
