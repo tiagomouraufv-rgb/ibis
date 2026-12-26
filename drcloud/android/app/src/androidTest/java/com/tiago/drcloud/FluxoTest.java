@@ -104,6 +104,19 @@ public class FluxoTest {
         Thread.sleep(400);
     }
 
+    /** Toque de verdade na tela: o Android só abre o seletor de arquivos assim. A página pode se redesenhar no meio. */
+    private void dedo(String comeco) throws Exception {
+        for (int i = 0; i < 20; i++) try {
+            UiObject2 b = u.wait(Until.findObject(By.textStartsWith(comeco)), 5000);
+            if (b != null) {
+                b.click();
+                return;
+            }
+        } catch (androidx.test.uiautomator.StaleObjectException deNovo) { }
+        captura("faltou");
+        fail("não achei \"" + comeco + "\" para tocar");
+    }
+
     private void captura(String nome) throws Exception {
         Thread.sleep(700);
         Bitmap b = in.getUiAutomation().takeScreenshot();
@@ -174,13 +187,10 @@ public class FluxoTest {
         // enviar pelo seletor do Android
         toca("Arquivos");
         ve("Nada aqui ainda");
-        UiObject2 b = u.wait(Until.findObject(By.text("Enviar arquivos")), 15000);
-        assertNotNull("botão visível para leitor de tela", b);
-        b.click();
-        UiObject2 f = u.wait(Until.findObject(By.textStartsWith("aula")), 15000);
+        dedo("Enviar arquivos");
+        assertNotNull("arquivo no seletor", u.wait(Until.findObject(By.textStartsWith("aula")), 15000));
         captura("seletor");
-        assertNotNull("arquivo no seletor", f);
-        f.click();
+        dedo("aula");
         espera("enviou", "[...document.querySelectorAll('.item')].some(x=>x.innerText.includes('aula.webm'))");
         assertEquals(1, s.deposito().blobs().size());
         captura("arquivos");
@@ -188,7 +198,10 @@ public class FluxoTest {
         espera("vídeo aberto", "document.querySelector('video')&&document.querySelector('video').readyState>=1");
         js("document.querySelector('video').currentTime=45");
         espera("pulou para o meio", "!document.querySelector('video').seeking&&document.querySelector('video').readyState>=2&&document.querySelector('video').currentTime>44");
+        js("(document.querySelector('video').muted=true)&&document.querySelector('video').play()");
+        espera("vídeo anda", "document.querySelector('video').currentTime>47||!!document.querySelector('video').error");
         captura("video");
+        assertEquals("erro no vídeo", "nada", js("document.querySelector('video').error?document.querySelector('video').error.code+' '+document.querySelector('video').error.message:'nada'"));
         String id = js("S.arq.id");
         toca("Baixar");
         ve("Salvo em Downloads");
@@ -216,7 +229,7 @@ public class FluxoTest {
 
         // servidor desligado: o que foi guardado continua abrindo, pelo link tocado em outro app
         s.close();
-        sh("am start -a android.intent.action.VIEW -d " + "drcloud:a?" + id + "\\&t=30");
+        sh("am start -a android.intent.action.VIEW -d drcloud:a?" + id + "&t=30"); // sem shell no meio: nada a escapar
         espera("link abre no ponto", "document.querySelector('video')&&document.querySelector('video').currentTime>=30");
         captura("link");
         toca("Ajustes");

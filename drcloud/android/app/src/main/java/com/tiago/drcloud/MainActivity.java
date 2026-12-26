@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true); // só para ler o arquivo que a pessoa escolheu enviar
-        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setMediaPlaybackRequiresUserGesture(false); // o vídeo só toca quando a página manda, e ela só manda com um toque
         web.setWebViewClient(new Paginas());
         web.setWebChromeClient(new Extras());
         if (b == null) link(getIntent());

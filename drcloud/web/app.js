@@ -270,7 +270,7 @@ function desenha(forca) {
 function prepara() {
   const t = $('tocador'), x = $('texto');
   if (t) {
-    t.onerror = () => recado('Este aparelho não conseguiu tocar este formato. Tente "Abrir em outro app".');
+    t.onerror = () => recado('O vídeo ou áudio parou. Se não voltar, tente "Abrir em outro app".');
     if (S.ponto) { const p = S.ponto; S.ponto = 0; t.onloadedmetadata = () => { t.currentTime = p; }; }
   }
   if (x) fetch(`ver/${S.arq.id}${S.versao ? '/' + S.versao : ''}`).then(r => r.ok ? r.text() : r.json().then(j => j.erro)).then(s => { x.textContent = s; });

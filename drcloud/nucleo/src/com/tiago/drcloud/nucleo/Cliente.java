@@ -549,6 +549,8 @@ public final class Cliente {
             String id = Util.shaHex(o.getString("c"));
             if (lidos.has(id)) continue;
             JSONObject c = new JSONObject(o.getString("c"));
+            // aparelho que já foi desligado não precisa mais de resposta
+            if (c.getString("tipo").equals("aparelho") && !e.ativo(digitalDoCert(c))) continue;
             String[] f = Servico.frase(e, c);
             if (f != null) l.add(new JSONObject().put("id", id).put("titulo", f[0]).put("texto", f[1]).put("t", c.optLong("t")).put("tipo", c.getString("tipo"))
                     .put("alvo", c.optString("tipo").equals("aparelho") ? digitalDoCert(c) : null));

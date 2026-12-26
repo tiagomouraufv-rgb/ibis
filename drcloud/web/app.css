@@ -1,5 +1,5 @@
 /* Sem "gap" em flex, "inset" nem "aspect-ratio": o navegador interno do Android 11 pode ser antigo. */
-@font-face{font-family:Montserrat;src:url(fonts/montserrat.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:Montserrat;src:url(fonts/montserrat.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{color-scheme:dark;--bg:#132532;--ink:#eef4f7;--mut:#a5b8c5;--line:#34505f;--card:#1a3344;--soft:#0c1a25;--pri:#8fd6ea;--onpri:#0e1f2b;--acc:#d9b56f;--on:#3f9dbb;--bad:#ff9d8f}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
