@@ -32,6 +32,8 @@ public final class ServidorDeTeste implements Local.Casca {
     @Override public InputStream pagina(String nome) throws IOException { return new FileInputStream(new File(web, nome)); }
     @Override public String salva(String nome, InputStream in) { throw new IllegalStateException(); }
     @Override public void abreFora(String nome, InputStream in) { throw new IllegalStateException(); }
+    @Override public void editaFora(File f) { throw new IllegalStateException(); }
+    @Override public File pasta() { return web; }
     @Override public Servico servico() { return s; }
     @Override public Cliente cliente() { return null; }
     @Override public void ocupado(boolean sim) { }

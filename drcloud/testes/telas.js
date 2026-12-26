@@ -6,11 +6,12 @@ const jars = p => fs.readdirSync(path.join(SAIDA, p)).map(f => path.join(SAIDA, 
 const CP = [path.join(SAIDA, 'classes'), path.join(SAIDA, 'testes'), ...jars('libs'), ...jars('testlibs')].join(path.delimiter);
 const env = { ...process.env }; delete env.JAVA_TOOL_OPTIONS; delete env._JAVA_OPTIONS;
 for (const p of [D, FOTOS]) { fs.rmSync(p, { recursive: true, force: true }); fs.mkdirSync(p, { recursive: true }); }
+const HDS = ['HD-azul', 'HD-cofre'].map(x => path.join(D, x)); HDS.forEach(x => fs.mkdirSync(x));
 const procs = [], dorme = ms => new Promise(r => setTimeout(r, ms));
 const sobe = a => new Promise(ok => { const p = spawn('java', ['-cp', CP, ...a], { env }); procs.push(p); p.stdout.on('data', d => ok({ url: String(d).trim(), p })); p.stderr.on('data', d => console.log('ERR', String(d).slice(0, 600))); });
 /** O programa do PC, com a pasta dele separada; escreve o endereço da tela em aberto.txt. */
 const sobePc = async n => {
-  const pasta = path.join(D, n), op = ['-Ddrcloud.semJanela=1', '-Ddrcloud.farol=8799', '-Ddrcloud.pasta=' + pasta, '-Ddrcloud.baixados=' + path.join(D, 'baixados-' + n)];
+  const pasta = path.join(D, n), op = ['-Ddrcloud.semJanela=1', '-Ddrcloud.farol=8799', '-Ddrcloud.pasta=' + pasta, '-Ddrcloud.baixados=' + path.join(D, 'baixados-' + n), '-Ddrcloud.abre=' + path.join(D, 'abriu-' + n), '-Ddrcloud.discos=' + HDS.join(path.delimiter)];
   const p = process.env.PROGRAMA ? spawn(process.env.PROGRAMA, [], { env: { ...env, JAVA_TOOL_OPTIONS: op.join(' ') } }) : spawn('java', ['-cp', CP, ...op, 'com.tiago.drcloud.pc.Principal'], { env });
   procs.push(p);
   for (let i = 0; i < 150; i++) { try { return { url: fs.readFileSync(path.join(pasta, 'aberto.txt'), 'utf8'), p }; } catch (e) { await dorme(200); } }
@@ -85,6 +86,35 @@ const AULA = path.join(__dirname, 'aula.webm'), M = 'exemplo-de-mestra', P = 'ex
   await A.locator('.trilha button').first().click(); await A.waitForSelector('.item:has-text("Gauss")');
   await bt(A, 'Lixeira'); await A.waitForSelector('text=Toque para recuperar'); await foto(A, 'lixeira'); await bt(A, 'Apagar tudo de vez'); await Dl(A).locator('.risco').click(); await A.waitForSelector('text=A lixeira está vazia');
   marca('arquivos');
+  // editar em outro programa: a versão nova sobe sozinha
+  await bt(A, 'Meus arquivos'); await A.click('.item:has-text("Gauss")'); await bt(A, /^Editar$/); await A.waitForSelector('text=em edição');
+  const aberto = fs.readFileSync(D + '/abriu-A', 'utf8'); ok(/Gauss\.txt$/.test(aberto), 'abriu ' + aberto); fs.writeFileSync(aberto, 'Fluxo = Q/ε₀, corrigido\n');
+  await A.waitForSelector('text=Salvo na nuvem às'); await A.waitForSelector('text=Versões anteriores'); await foto(A, 'edicao');
+  await bt(A, 'Terminei'); await A.waitForSelector('text=em edição', { state: 'detached' }); ok(!fs.existsSync(aberto), 'a cópia aberta some');
+  await bt(B, 'Arquivos'); await B.waitForSelector('.item:has-text("Gauss")', { timeout: 30000 }); await B.click('.item:has-text("Gauss")'); await B.waitForSelector('text=corrigido', { timeout: 30000 }); await foto(B, 'versoes'); await bt(B, 'Voltar');
+  await bt(A, 'Apagar versões anteriores'); await Dl(A).locator('.risco').click(); await A.waitForSelector('h2:has-text("Versões anteriores")', { state: 'detached' }); await bt(A, 'Voltar');
+  marca('edição');
+  // pasta nos dois celulares
+  await A.click('.item:has-text("Curso")'); await bt(A, 'Opções da pasta'); await foto(A, 'opcoes-pasta'); await bt(A, 'Guardar nos dois celulares'); await A.waitForSelector('text=Esta pasta fica nos dois');
+  await A.click('.item:has-text("aula.webm")'); await A.waitForSelector('text=/Guardado no .* e no /', { timeout: 30000 }); await bt(A, 'Voltar');
+  await bt(A, 'Aparelhos'); await A.waitForSelector('text=Os espaços se somam'); await foto(A, 'somar');
+  marca('espelho');
+  // backup em HD, em pastas comuns
+  await bt(A, 'Backup'); await A.waitForSelector('text=Discos ligados sem backup'); await foto(A, 'backup-inicio');
+  await bt(A.locator('.cartao', { hasText: 'HD-azul' }), 'Usar para backup'); await campo(A, 'nome', 'HD azul'); await foto(A, 'backup-hd'); await Dl(A).locator('.pri').click();
+  await A.waitForSelector('text=arquivos copiados e conferidos'); await A.waitForSelector('text=Tudo o que está na nuvem tem cópia'); await foto(A, 'backup-feito');
+  const hd = HDS[0] + '/Backup Dr Cloud/Arquivos'; ok(fs.readFileSync(hd + '/Curso/aula.webm').equals(fs.readFileSync(AULA)), 'cópia no HD'); ok(/corrigido/.test(fs.readFileSync(hd + '/Gauss.txt', 'utf8')), 'texto no HD');
+  fs.writeFileSync(hd + '/Gauss.txt', 'mudado no HD\n');
+  await bt(A, 'Arquivos'); await A.click('.item:has-text("Curso")'); await A.click('.item:has-text("aula.webm")'); await bt(A, 'Mandar para a lixeira'); await A.waitForSelector('.item:has-text("aula.webm")', { state: 'detached' });
+  await bt(A, 'Backup'); await bt(A, 'Restaurar do HD'); await A.waitForSelector('text=Faltam na nuvem (1)'); await A.waitForSelector('text=Diferentes (1)'); await bt(A, /^Ver$/); await A.waitForSelector('.item:has-text("aula.webm")'); await foto(A, 'restaurar');
+  await bt(A, 'Diferentes'); await A.waitForSelector('text=Meus arquivos'); await A.click('.grupo .item'); await A.waitForSelector('text=Restaurar 2 arquivos'); await bt(A, 'Restaurar 2 arquivos'); await A.waitForSelector('text=2 arquivos voltaram'); await foto(A, 'restaurado');
+  await bt(A, 'Arquivos'); await A.click('.item:has-text("Gauss")'); await A.waitForSelector('text=mudado no HD'); await bt(A, 'Voltar'); await A.click('.item:has-text("Curso")'); await A.waitForSelector('.item:has-text("aula.webm")');
+  // e cifrado
+  await bt(A, 'Backup'); await A.locator('.cartao', { hasText: 'HD-cofre' }).locator('button').click(); await A.selectOption('[name=m]', 'cifrado'); await Dl(A).locator('.pri').click();
+  const cofre = () => A.locator('.cartao', { hasText: 'só abre no Dr Cloud' }); await cofre().locator('text=Último backup').waitFor(); ok(!fs.existsSync(HDS[1] + '/Backup Dr Cloud/Arquivos') && fs.existsSync(HDS[1] + '/Backup Dr Cloud/indice.bin'), 'HD cifrado');
+  await cofre().locator('button', { hasText: 'Conferir o HD' }).click(); await A.waitForSelector('text=Todos estão perfeitos'); await foto(A, 'backup-cifrado');
+  await bt(B, 'Backup'); await B.waitForSelector('text=HD azul'); await foto(B, 'backup-estreito'); await bt(B, 'Aparelhos'); await foto(B, 'aparelhos-estreito');
+  marca('backup');
   // segurança
   await bt(A, 'Segurança'); await A.waitForSelector('table'); await A.waitForTimeout(500); await foto(A, 'seguranca'); ok((await A.textContent('table')).includes('Enviou'), 'registro');
   await bt(A, 'Trocar a senha de pareamento'); await campo(A, 'p', 'par-novo-1'); await campo(A, 'p2', 'par-novo-1'); await Dl(A).locator('.pri').click(); await A.waitForSelector('text=pareamento trocada');

@@ -74,6 +74,15 @@ nav button[aria-current=page]{color:var(--acc);box-shadow:inset 0 3px var(--acc)
 .visor iframe{width:100%;height:72vh;border:0;display:block;background:#fff}
 .visor pre{margin:0;padding:16px;text-align:left;white-space:pre-wrap;max-height:60vh;overflow:auto;background:var(--soft);font:14px/1.5 ui-monospace,Consolas,monospace}
 
+/* restaurar do HD */
+.caixa{width:26px;height:26px;border:2px solid var(--mut);border-radius:7px;flex:none;margin-right:14px;text-align:center;line-height:22px;font-weight:800}
+.item[aria-checked=true] .caixa,.item[aria-checked=mixed] .caixa{background:var(--acc);border-color:var(--acc);color:var(--onpri)}
+.grupo{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.grupo .item{border:0;flex:1;min-width:0}
+.dentroDe{padding-left:40px}
+.escolhido{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.rodape{position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin:0}
+
 /* aparelhos */
 .barra{height:10px;border-radius:5px;background:var(--soft);overflow:hidden;margin:8px 0}
 .barra i{display:block;height:100%;background:var(--acc)}
@@ -86,6 +95,8 @@ th{color:var(--mut);font-size:14px}
 td:first-child{white-space:normal;min-width:130px;font-weight:600}
 
 @media(max-width:500px){table{font-size:13px}th{font-size:12px}th,td{padding-right:7px}td:first-child{min-width:84px}}
+
+@media(max-width:480px){nav button:first-of-type:nth-last-of-type(5),nav button:first-of-type:nth-last-of-type(5)~button{font-size:12px;letter-spacing:-.3px}}
 
 /* começo */
 .inicio{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px 16px}

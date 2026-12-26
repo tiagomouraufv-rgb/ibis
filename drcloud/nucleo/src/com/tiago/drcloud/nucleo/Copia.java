@@ -42,12 +42,19 @@ public final class Copia {
         boolean andou(long bytes, String oque);
     }
 
+    /** Abre um arquivo do HD para conferir, de preferência lendo do próprio disco e não da memória do computador. */
+    public interface Leitor {
+        InputStream abre(File f) throws IOException;
+    }
+
     private final Cliente c;
+    private final Leitor leitor;
     private final File fResumo;
     /** {id do HD: {nome, modo, ultimo, quantos, tam, faltou, tem: {arquivo da nuvem: começo do sha}}}: para saber, sem o HD, o que ele tem. */
     private JSONObject resumo = new JSONObject();
 
-    public Copia(Cliente c, File pasta) throws IOException {
+    public Copia(Cliente c, File pasta, Leitor leitor) throws IOException {
+        this.leitor = leitor;
         this.c = c;
         fResumo = new File(pasta, "hds.json");
         if (fResumo.isFile()) try {
@@ -206,7 +213,8 @@ public final class Copia {
                 continue;
             }
             copiar.add(f);
-            bytes += f.getLong("tam");
+            boolean soMuda = !h.cifrado && i != null && i.getString("sha").equals(f.getString("sha")) && noLugar(h, i);
+            if (!soMuda) bytes += f.getLong("tam");
         }
         total.accept(bytes * 2);
         if (bytes + (100L << 20) > h.raiz.getUsableSpace()) throw new Cliente.Aviso("Não cabe neste HD: faltam " + ((bytes - h.raiz.getUsableSpace()) / (1 << 20) + 101) + " MB livres.");
@@ -214,48 +222,50 @@ public final class Copia {
         long[] marca = {System.currentTimeMillis()};
         List<String> falhas = new ArrayList<>();
         try {
-            // 1. tira do caminho o que mudou de conteúdo ou de lugar
-            Map<String, File> movidos = new HashMap<>();
-            for (JSONObject f : copiar) {
+            // 1. o que só mudou de nome ou de pasta: sai tudo do lugar antigo e depois entra no novo (dois arquivos podem ter trocado de nome)
+            Map<JSONObject, File> movidos = new HashMap<>();
+            if (!h.cifrado) for (JSONObject f : copiar) {
                 JSONObject i = h.indice.optJSONObject(f.getString("id"));
-                if (i == null) continue;
-                if (h.cifrado) {
-                    if (!i.getString("arq").equals(f.getString("arq")) && !i.getString("sha").equals(f.getString("sha"))) h.antigos.put(new JSONObject(i.toString()));
-                } else if (noLugar(h, i)) {
-                    if (i.getString("sha").equals(f.getString("sha"))) {
-                        File t = new File(h.raiz, "mudando-" + f.getString("id"));
-                        Files.move(noHd(h, i).toPath(), t.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        movidos.put(f.getString("id"), t);
-                    } else guardaAntigo(h, noHd(h, i), i.getString("c"));
-                }
+                if (i == null || i.getString("c").equals(f.getString("c")) || !noLugar(h, i)) continue;
+                if (i.getString("sha").equals(f.getString("sha"))) {
+                    File t = new File(h.raiz, "mudando-" + f.getString("id"));
+                    Files.move(noHd(h, i).toPath(), t.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    movidos.put(f, t);
+                } else guardaAntigo(h, noHd(h, i), i.getString("c"));
                 h.indice.remove(f.getString("id"));
+            }
+            for (Map.Entry<JSONObject, File> m : movidos.entrySet()) {
+                JSONObject i = item(m.getKey());
+                File para = noHd(h, i);
+                para.getParentFile().mkdirs();
+                if (para.exists()) guardaAntigo(h, para, i.getString("c"));
+                Files.move(m.getValue().toPath(), para.toPath());
+                h.indice.put(m.getKey().getString("id"), i.put("m", para.lastModified()));
+                copiar.remove(m.getKey());
+                feitos++;
             }
             // 2. copia
             for (JSONObject f : copiar) {
                 String nome = f.getString("nome"), lugar = f.getString("c");
                 long tam = f.getLong("tam");
-                JSONObject i = new JSONObject().put("c", lugar).put("arq", f.getString("arq")).put("tam", tam).put("sha", f.getString("sha")).put("mudou", f.getLong("mudou"));
+                JSONObject i = item(f), antes = h.indice.optJSONObject(f.getString("id"));
                 File para = noHd(h, i), parte = new File(h.raiz, "copiando.parte");
                 try {
                     para.getParentFile().mkdirs();
-                    if (movidos.containsKey(f.getString("id"))) {
-                        if (para.exists()) guardaAntigo(h, para, lugar);
-                        Files.move(movidos.remove(f.getString("id")).toPath(), para.toPath());
-                    } else {
-                        if (fat && Math.max(tam, h.cifrado ? Cifra.tamCifrado(tam) : 0) > LIMITE_FAT) throw new Cliente.Aviso("o HD está em FAT32, que não aceita arquivos de mais de 4 GB");
-                        try (InputStream in = h.cifrado ? c.cru(f.getString("id")) : c.abre(f.getString("id"), null, 0, tam); FileOutputStream o = new FileOutputStream(parte)) {
-                            byte[] b = new byte[1 << 16];
-                            for (int n; (n = in.read(b)) > 0; ) {
-                                o.write(b, 0, n);
-                                if (!p.andou(n, "Copiando " + nome)) throw new Parou();
-                            }
-                            o.getFD().sync();
+                    if (fat && Math.max(tam, h.cifrado ? Cifra.tamCifrado(tam) : 0) > LIMITE_FAT) throw new Cliente.Aviso("o HD está em FAT32, que não aceita arquivos de mais de 4 GB");
+                    try (InputStream in = h.cifrado ? c.cru(f.getString("id")) : c.abre(f.getString("id"), null, 0, tam); FileOutputStream o = new FileOutputStream(parte)) {
+                        byte[] b = new byte[1 << 16];
+                        for (int n; (n = in.read(b)) > 0; ) {
+                            o.write(b, 0, n);
+                            if (!p.andou(n, "Copiando " + nome)) throw new Parou();
                         }
-                        // relê do HD o que acabou de gravar
-                        if (!Util.igual(sha(h, i, parte, p, "Conferindo " + nome), i.getString("sha"))) throw new Cliente.Aviso("a cópia não ficou igual");
-                        if (para.exists() && !h.cifrado) guardaAntigo(h, para, lugar);
-                        Files.move(parte.toPath(), para.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        o.getFD().sync();
                     }
+                    // relê do HD o que acabou de gravar
+                    if (!Util.igual(sha(h, i, parte, p, "Conferindo " + nome), i.getString("sha"))) throw new Cliente.Aviso("a cópia não ficou igual");
+                    if (para.exists() && !h.cifrado) guardaAntigo(h, para, lugar);
+                    Files.move(parte.toPath(), para.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    if (h.cifrado && antes != null && !antes.getString("arq").equals(i.getString("arq")) && !antes.getString("sha").equals(i.getString("sha"))) h.antigos.put(antes);
                     if (!h.cifrado) para.setLastModified(f.getLong("mudou"));
                     h.indice.put(f.getString("id"), i.put("m", para.lastModified()));
                     feitos++;
@@ -272,7 +282,6 @@ public final class Copia {
                     marca[0] = System.currentTimeMillis();
                 }
             }
-            for (Map.Entry<String, File> m : movidos.entrySet()) guardaAntigo(h, m.getValue(), m.getKey());
         } finally {
             if (h.raiz.isDirectory()) gravaIndice(h);
             anota(h, nuvem, falhas.size());
@@ -280,6 +289,10 @@ public final class Copia {
         if (h.cifrado) guardaNuvem(h.raiz);
         String r = feitos == 0 && falhas.isEmpty() ? "Nada novo: o HD já tinha tudo." : feitos + (feitos == 1 ? " arquivo copiado e conferido." : " arquivos copiados e conferidos.");
         return falhas.isEmpty() ? r : r + " " + falhas.size() + (falhas.size() == 1 ? " não foi: " : " não foram: ") + String.join("; ", falhas.subList(0, Math.min(5, falhas.size()))) + (falhas.size() > 5 ? "…" : ".");
+    }
+
+    private static JSONObject item(JSONObject f) {
+        return new JSONObject().put("c", f.getString("c")).put("arq", f.getString("arq")).put("tam", f.getLong("tam")).put("sha", f.getString("sha")).put("mudou", f.getLong("mudou")).put("app", f.optBoolean("app"));
     }
 
     private static final class Parou extends IOException {
@@ -319,7 +332,7 @@ public final class Copia {
     /** SHA-256 do conteúdo, decifrando se for preciso. */
     private String sha(Hd h, JSONObject i, File f, Passo p, String oque) throws IOException {
         MessageDigest d = Util.sha();
-        InputStream cru = new BufferedInputStream(new FileInputStream(f), 1 << 17);
+        InputStream cru = leitor.abre(f);
         try (InputStream in = h != null && h.cifrado ? c.decifra(i.getString("arq"), i.getLong("tam"), cru) : cru) {
             byte[] b = new byte[1 << 16];
             for (int n; (n = in.read(b)) > 0; ) {
@@ -398,7 +411,7 @@ public final class Copia {
             anda(new File(h.raiz, ARQUIVOS), "", l);
             for (JSONObject o : l) {
                 JSONObject i = conhecidos.get(o.getString("c"));
-                if (i != null && i.getLong("tam") == o.getLong("tam") && Math.abs(i.optLong("m") - o.getLong("mudou")) < 2500) o.put("sha", i.getString("sha")).put("mudou", i.getLong("mudou"));
+                if (i != null && i.getLong("tam") == o.getLong("tam") && Math.abs(i.optLong("m") - o.getLong("mudou")) < 2500) o.put("sha", i.getString("sha")).put("mudou", i.getLong("mudou")).put("app", i.optBoolean("app"));
                 else {
                     JSONObject f = nuvem.get(o.getString("c").toLowerCase(Locale.ROOT));
                     // só gasta tempo lendo o arquivo se o tamanho não bastar para saber que é outro
@@ -409,6 +422,8 @@ public final class Copia {
         for (JSONObject o : l) {
             JSONObject f = nuvem.get(o.getString("c").toLowerCase(Locale.ROOT));
             boolean igual = f != null && f.getString("sha").equals(o.optString("sha"));
+            // dado de app: cada app já junta o que é novo; o do HD só serve se a nuvem não tiver um mais recente
+            igual |= f != null && !f.optBoolean("perdido") && o.optBoolean("app") && f.getLong("mudou") >= o.getLong("mudou");
             o.put("estado", o.optBoolean("velho") ? "antiga" : f == null || igual && f.optBoolean("perdido") ? "falta" : igual ? "igual" : "diferente");
             String k = Util.shaHex(o.getString("c") + "\n" + o.optString("arq")).substring(0, 24);
             r.put(o.getString("c").toLowerCase(Locale.ROOT) + "\n" + k, o.put("k", k));
@@ -446,15 +461,17 @@ public final class Copia {
             File f = noHd(h, o);
             try {
                 String[] partes = cam.split("/");
-                boolean app = partes.length == 3 && partes[0].equals("Apps");
+                boolean app = o.optBoolean("app") && partes.length == 3;
                 String sha = o.has("sha") ? o.getString("sha") : sha(null, null, f, null, "");
                 InputStream cru = new BufferedInputStream(new FileInputStream(f), 1 << 17);
                 long tam = o.getLong("tam");
-                try (InputStream in = contado(h.cifrado ? c.decifra(o.getString("arq"), tam, cru) : cru, p, "Subindo " + nome)) {
+                String pai = app ? "" : pasta(pastas, cam.contains("/") ? cam.substring(0, cam.lastIndexOf('/')) : "");
+                if (!app && c.tiraDaLixeira(pai, Util.nomeSeguro(nome), sha)) p.andou(tam, "");
+                else try (InputStream in = contado(h.cifrado ? c.decifra(o.getString("arq"), tam, cru) : cru, p, "Subindo " + nome)) {
                     if (app) {
                         // dado de app volta para o próprio app, que o junta com o que tem
                         c.gravaDoApp(partes[1], nome, in, tam);
-                    } else c.restaura(pasta(pastas, cam.contains("/") ? cam.substring(0, cam.lastIndexOf('/')) : ""), Util.nomeSeguro(nome), o.getLong("mudou"), sha, in, tam, null);
+                    } else c.restaura(pai, Util.nomeSeguro(nome), o.getLong("mudou"), sha, in, tam, null);
                 }
                 feitos++;
             } catch (Parou e) {

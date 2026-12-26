@@ -1,1 +1,3 @@
-Primeira versão do Dr Cloud: celulares servidores, app de Android e programa para Windows. Enviar, ver, baixar e tocar vídeos; lista de aparelhos, alerta de aparelho novo, registro da semana e links de arquivos.
+Editar em outro programa: a versão nova sobe sozinha cada vez que você salva, e as anteriores ficam guardadas.
+Guardar uma pasta, ou a nuvem inteira, nos dois celulares servidores.
+No PC, a aba Backup: copiar tudo para um HD externo, em pastas comuns ou cifrado, conferir o HD e restaurar dele.

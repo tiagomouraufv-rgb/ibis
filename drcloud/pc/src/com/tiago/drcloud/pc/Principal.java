@@ -1,6 +1,8 @@
 package com.tiago.drcloud.pc;
 
 import com.sun.jna.platform.win32.Advapi32Util;
+import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinReg;
 import com.tiago.drcloud.json.JSONException;
 import com.tiago.drcloud.json.JSONObject;
@@ -34,7 +36,9 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -110,6 +114,7 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         cliente = new Cliente(pasta, eu, cofre, nome, WINDOWS ? "Windows" : System.getProperty("os.name"), Integer.getInteger("drcloud.farol", Farol.PORTA), this);
         atualizacao = new Atualizacao(Long.parseLong(versao.getProperty("codigo")), "pc", new File(pasta, "DrCloud-novo.msi"), this::instala);
         local = new Local(this, Integer.getInteger("drcloud.porta", 0));
+        local.edicao(); // o que foi mudado e ainda não subiu, sobe agora
         Util.gravaArquivo(new File(pasta, "aberto.txt"), Util.utf(local.endereco()));
     }
 
@@ -283,10 +288,51 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         File f = grava(new File(d, Util.nomeSeguro(nome)), in);
         // só leitura: o que fosse mudado aqui não voltaria para a nuvem
         f.setReadOnly();
-        if (GraphicsEnvironment.isHeadless() || !Desktop.isDesktopSupported()) throw new Cliente.Aviso("Este sistema não abre outros programas.");
+        abreNoPrograma(f);
+    }
+
+    @Override public void editaFora(File f) throws IOException {
+        abreNoPrograma(f);
+    }
+
+    @Override public File pasta() {
+        return pasta;
+    }
+
+    @Override public InputStream leDoDisco(File f) throws IOException {
+        return LeituraDireta.abre(f);
+    }
+
+    /** Tudo o que tem letra no Windows, menos o disco do sistema, a rede e o CD. */
+    @Override public Map<String, String> discos() {
+        Map<String, String> l = new LinkedHashMap<>();
+        String teste = System.getProperty("drcloud.discos");
+        if (teste != null) {
+            for (String d : teste.split(File.pathSeparator)) if (new File(d).isDirectory()) l.put(d, new File(d).getName());
+            return l;
+        }
+        if (!WINDOWS) return l;
+        String sistema = System.getenv("SystemDrive");
+        for (File d : File.listRoots()) {
+            String letra = d.getPath().substring(0, 2);
+            int tipo = Kernel32.INSTANCE.GetDriveType(d.getPath());
+            if (letra.equalsIgnoreCase(sistema) || tipo != WinBase.DRIVE_FIXED && tipo != WinBase.DRIVE_REMOVABLE || d.getTotalSpace() == 0) continue;
+            String nome = "";
+            try {
+                nome = Files.getFileStore(d.toPath()).name();
+            } catch (IOException semNome) { }
+            l.put(d.getPath(), (nome.isEmpty() ? "Disco" : nome) + " (" + letra + ")");
+        }
+        return l;
+    }
+
+    private static void abreNoPrograma(File f) throws IOException {
+        String teste = System.getProperty("drcloud.abre");
+        if (teste == null && (GraphicsEnvironment.isHeadless() || !Desktop.isDesktopSupported())) throw new Cliente.Aviso("Este sistema não abre outros programas.");
         // nunca abre programa: um .exe ou script guardado na nuvem só pode ser baixado
         if (f.getName().matches("(?i).*\\.(exe|msi|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|reg|jar|cpl|msc|pif|application|gadget|scf|inf|py|pyw)")) throw new Cliente.Aviso("Este tipo de arquivo só pode ser baixado, não aberto daqui.");
-        Desktop.getDesktop().open(f);
+        if (teste != null) Files.write(new File(teste).toPath(), f.getPath().getBytes(StandardCharsets.UTF_8));
+        else Desktop.getDesktop().open(f);
     }
 
     @Override public Servico servico() {

@@ -44,6 +44,25 @@ public final class Local implements AutoCloseable {
         /** Abre em outro programa do aparelho. */
         void abreFora(String nome, InputStream in) throws IOException;
 
+        /** Abre em outro programa um arquivo para mudar. Ele fica onde está: cada vez que for salvo, a versão nova sobe. */
+        void editaFora(java.io.File f) throws IOException;
+
+        /** Há arquivo aberto em outro programa: continuar vivo para enviar cada vez que for salvo. */
+        default void editando(boolean sim) { }
+
+        /** Onde o programa guarda as coisas dele. */
+        java.io.File pasta();
+
+        /** Discos externos ligados: {caminho: nome}. null onde não há backup em HD (celular e tablet). */
+        default Map<String, String> discos() {
+            return null;
+        }
+
+        /** Lê um arquivo do HD para conferir. */
+        default InputStream leDoDisco(java.io.File f) throws IOException {
+            return new java.io.BufferedInputStream(new java.io.FileInputStream(f), 1 << 17);
+        }
+
         /** null no aparelho que só usa. */
         Servico servico();
 
@@ -57,8 +76,9 @@ public final class Local implements AutoCloseable {
     }
 
     private static final class Tarefa {
-        String nome, erro = "", fim = "";
+        String nome, erro = "", fim = "", nota = "";
         long feito, total;
+        JSONObject dado;
         boolean acabou, para;
     }
 
@@ -69,6 +89,9 @@ public final class Local implements AutoCloseable {
     private final AtomicInteger conta = new AtomicInteger(), andando = new AtomicInteger();
     private final ExecutorService equipe = Executors.newFixedThreadPool(2);
     private final AtomicBoolean sincronizando = new AtomicBoolean();
+    private final Map<Integer, Tarefa> comparacoes = new java.util.concurrent.ConcurrentHashMap<>();
+    private Edicao edicao;
+    private Copia copia;
     private volatile long ultimaVez, visto = System.currentTimeMillis();
 
     public Local(Casca casca, int porta) throws IOException {
@@ -92,6 +115,36 @@ public final class Local implements AutoCloseable {
     @Override public void close() {
         equipe.shutdownNow();
         http.fecha();
+    }
+
+    /** O que está aberto em outros programas. Chamar ao ligar o app: o que ficou por enviar sobe. */
+    public synchronized Edicao edicao() throws IOException, GeneralSecurityException {
+        if (edicao == null) {
+            edicao = new Edicao(casca.pasta(), casca.cliente());
+            if (!edicao.vazia()) casca.editando(true);
+        }
+        return edicao;
+    }
+
+    private synchronized Copia copia() throws IOException, GeneralSecurityException {
+        if (copia == null) copia = new Copia(casca.cliente(), casca.pasta(), casca::leDoDisco);
+        return copia;
+    }
+
+    /** O disco escolhido na tela, só se for mesmo um dos discos externos ligados. */
+    private java.io.File disco(JSONObject j) throws IOException {
+        Map<String, String> d = casca.discos();
+        String onde = j.getString("onde");
+        if (d == null || !d.containsKey(onde)) throw new Cliente.Aviso("Este HD não está mais ligado.");
+        return new java.io.File(onde);
+    }
+
+    private static Copia.Passo passo(Tarefa t) {
+        return (n, oque) -> {
+            t.feito += n;
+            if (!oque.isEmpty()) t.nota = oque;
+            return !t.para;
+        };
     }
 
     private Http.Resposta trata(Http.Pedido p) throws Exception {
@@ -248,9 +301,9 @@ public final class Local implements AutoCloseable {
         List<JSONObject> l = new ArrayList<>();
         for (Map.Entry<Integer, Tarefa> e : tarefas.entrySet()) {
             Tarefa t = e.getValue();
-            l.add(new JSONObject().put("n", e.getKey()).put("nome", t.nome).put("feito", t.feito).put("total", t.total).put("acabou", t.acabou).put("erro", t.erro).put("fim", t.fim));
+            l.add(new JSONObject().put("n", e.getKey()).put("nome", t.nome).put("feito", t.feito).put("total", t.total).put("acabou", t.acabou).put("erro", t.erro).put("fim", t.fim).put("nota", t.nota));
         }
-        return r.put("ligados", c.ligados()).put("servidores", c.elenco().servidores().size()).put("revisao", c.revisao()).put("sincronizando", sincronizando.get()).put("alertas", c.alertas()).put("tarefas", l).put("mestraAberta", c.mestraAberta());
+        return r.put("edicoes", edicao().lista()).put("ligados", c.ligados()).put("servidores", c.elenco().servidores().size()).put("revisao", c.revisao()).put("sincronizando", sincronizando.get()).put("alertas", c.alertas()).put("tarefas", l).put("mestraAberta", c.mestraAberta());
     }
 
     private static JSONObject qr(Convite c) {
@@ -343,6 +396,79 @@ public final class Local implements AutoCloseable {
                     }
                 });
             }
+            case "edita": {
+                JSONObject f = c.ve(id);
+                if (f.optBoolean("app")) throw new Cliente.Aviso("Estes são os dados de um app seu. Só o próprio app mexe neles.");
+                return emFundo("Abrindo " + f.getString("nome"), f.getLong("tam"), t -> {
+                    java.io.File x;
+                    try (InputStream in = contado(c.abre(id, null, 0, t.total), t)) {
+                        x = edicao().comeca(id, in, f);
+                    }
+                    try {
+                        casca.editando(true);
+                        casca.editaFora(x);
+                    } catch (IOException | RuntimeException e) {
+                        edicao().desiste(x);
+                        casca.editando(!edicao().vazia());
+                        throw e;
+                    }
+                    return "";
+                });
+            }
+            case "abreEdicao":
+                casca.editaFora(edicao().aberto(j.getString("k")));
+                return ok;
+            case "terminaEdicao":
+                edicao().termina(j.getString("k"), j.optBoolean("assim"));
+                casca.editando(!edicao().vazia());
+                return ok;
+            case "espelhaPasta":
+                c.espelhaPasta(id, j.optBoolean("sim"));
+                return ok;
+            case "espelhaTudo":
+                c.ajusta("espelho", j.optBoolean("sim") ? "1" : "0", m);
+                sincroniza(true);
+                return ok;
+            case "apagaVelhas":
+                c.apagaVelhas(id, m);
+                return ok;
+            case "hds": return copia().tela(casca.discos());
+            case "cadastraHd":
+                copia().cadastra(disco(j), j.getString("nome"), j.optBoolean("cifrado"));
+                return ok;
+            case "esqueceHd":
+                copia().esquece(id);
+                return ok;
+            case "fazBackup": {
+                java.io.File d = disco(j);
+                return emFundo("Backup em " + j.optString("nome"), 0, t -> copia().faz(d, passo(t), n -> t.total = n));
+            }
+            case "confereHd": {
+                java.io.File d = disco(j);
+                return emFundo("Conferindo " + j.optString("nome"), 0, t -> copia().confere(d, passo(t), n -> t.total = n));
+            }
+            case "comparaHd": {
+                java.io.File d = disco(j);
+                JSONObject r2 = emFundo("Comparando " + j.optString("nome"), 0, t -> {
+                    t.dado = copia().compara(d, passo(t));
+                    return "";
+                });
+                int n = (int) r2.getLong("tarefa");
+                comparacoes.clear();
+                if (tarefas.containsKey(n)) comparacoes.put(n, tarefas.get(n));
+                return r2;
+            }
+            case "comparado": {
+                Tarefa t = comparacoes.get((int) j.getLong("n"));
+                if (t == null) throw new Cliente.Aviso("Compare de novo.");
+                return ok.put("acabou", t.acabou).put("erro", t.erro).put("dado", t.dado);
+            }
+            case "restauraHd": {
+                java.io.File d = disco(j);
+                java.util.Set<String> quais = new java.util.HashSet<>(j.getJSONArray("quais").textos());
+                return emFundo("Restaurando de " + j.optString("nome"), 0, t -> copia().restaura(d, quais, passo(t), n -> t.total = n));
+            }
+            case "recuperaDoHd": return ok.put("recuperacao", c.recuperaDoHd(Copia.nuvemDe(disco(j)), j.getString("recuperacao"), m, j.getString("pareamento")));
             case "para":
                 if (tarefas.containsKey((int) j.getLong("n"))) tarefas.get((int) j.getLong("n")).para = true;
                 return ok;

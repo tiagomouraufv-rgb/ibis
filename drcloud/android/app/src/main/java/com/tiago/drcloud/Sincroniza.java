@@ -23,6 +23,7 @@ public class Sincroniza extends JobService {
         Central.EQUIPE.execute(() -> {
             try {
                 Central.de(this).cliente().sincroniza();
+                Central.de(this).local().edicao().confere();
             } catch (IOException | GeneralSecurityException | RuntimeException e) {
                 Log.w(Central.TAG, "sincroniza", e);
             }

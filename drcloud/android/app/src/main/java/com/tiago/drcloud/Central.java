@@ -137,9 +137,7 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
 
     @Override public synchronized Cliente cliente() throws IOException, GeneralSecurityException {
         if (cliente == null) {
-            File p = new File(c.getFilesDir(), "nuvem");
-            p.mkdirs();
-            cliente = new Cliente(p, cofre().identidade(), cofre(), nomeDoAparelho(), "Android", Farol.PORTA, this);
+            cliente = new Cliente(pasta(), cofre().identidade(), cofre(), nomeDoAparelho(), "Android", Farol.PORTA, this);
         }
         return cliente;
     }
@@ -195,8 +193,42 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
         }
     }
 
-    @Override public void ocupado(boolean sim) {
-        Transferencia.liga(c, sim);
+    private static void leva(Context c, Intent i) throws IOException {
+        try {
+            c.startActivity(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (android.content.ActivityNotFoundException e) {
+            throw new Cliente.Aviso("Nenhum app deste aparelho edita este tipo de arquivo.");
+        }
+    }
+
+    @Override public void editaFora(File f) throws IOException {
+        if (f.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) throw new Cliente.Aviso("Este tipo de arquivo só pode ser baixado, não aberto daqui.");
+        Uri u = FileProvider.getUriForFile(c, c.getPackageName() + ".arquivos", f);
+        try {
+            leva(c, new Intent(Intent.ACTION_EDIT).setDataAndType(u, tipo(f.getName())));
+        } catch (Cliente.Aviso soAbre) {
+            // vários editores (Word, por exemplo) só se apresentam para "abrir", mas salvam no mesmo lugar
+            leva(c, new Intent(Intent.ACTION_VIEW).setDataAndType(u, tipo(f.getName())));
+        }
+    }
+
+    @Override public File pasta() {
+        File p = new File(c.getFilesDir(), "nuvem");
+        p.mkdirs();
+        return p;
+    }
+
+    private boolean transferindo, editando;
+
+    @Override public synchronized void ocupado(boolean sim) {
+        transferindo = sim;
+        Transferencia.liga(c, transferindo, editando);
+    }
+
+    @Override public synchronized void editando(boolean sim) {
+        if (editando == sim) return;
+        editando = sim;
+        Transferencia.liga(c, transferindo, editando);
     }
 
     private MainActivity precisaDaTela() throws IOException {

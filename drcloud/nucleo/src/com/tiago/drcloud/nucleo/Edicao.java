@@ -26,15 +26,13 @@ public final class Edicao {
 
     private final File pasta, fLista;
     private final Cliente c;
-    private final String aparelho;
     private final List<JSONObject> l = new ArrayList<>();
     private Thread vigia;
 
     /** Cada item: {k, id, base (versão aberta), nome, t, s (hora e tamanho já enviados), sha, salvo, erro, outro}. */
-    public Edicao(File pasta, Cliente c, String aparelho) throws IOException {
+    public Edicao(File pasta, Cliente c) throws IOException {
         this.pasta = new File(pasta, "edicao");
         this.c = c;
-        this.aparelho = aparelho;
         fLista = new File(this.pasta, "lista.json");
         if (fLista.isFile()) try {
             l.addAll(new JSONArray(new String(Util.leArquivo(fLista), StandardCharsets.UTF_8)).objetos());
@@ -84,6 +82,20 @@ public final class Edicao {
         return r;
     }
 
+    public boolean vazia() {
+        synchronized (l) {
+            return l.isEmpty();
+        }
+    }
+
+    /** O arquivo aberto, para abrir de novo no outro programa. */
+    public File aberto(String k) throws IOException {
+        synchronized (l) {
+            for (JSONObject o : l) if (o.getString("k").equals(k) && arquivo(o).isFile()) return arquivo(o);
+        }
+        throw new Cliente.Aviso("Este arquivo não está mais em edição.");
+    }
+
     private boolean mudou(JSONObject o) {
         File a = arquivo(o);
         return a.isFile() && (a.lastModified() != o.getLong("t") || a.length() != o.getLong("s"));
@@ -91,15 +103,20 @@ public final class Edicao {
 
     private synchronized void vigia() {
         synchronized (l) {
-            if (l.isEmpty() || vigia != null && vigia.isAlive()) return;
+            if (l.isEmpty() || vigia != null) return;
         }
         vigia = new Thread(() -> {
             try {
                 while (true) {
                     Thread.sleep(2000);
                     confere();
-                    synchronized (l) {
-                        if (l.isEmpty()) return;
+                    synchronized (Edicao.this) {
+                        synchronized (l) {
+                            if (l.isEmpty()) {
+                                vigia = null;
+                                return;
+                            }
+                        }
                     }
                 }
             } catch (InterruptedException fim) { }
@@ -141,7 +158,7 @@ public final class Edicao {
             if (!sha.equals(o.getString("sha"))) {
                 String n = o.getString("nome");
                 int p = n.lastIndexOf('.');
-                String outro = (p < 0 ? n : n.substring(0, p)) + " (editado no " + aparelho + ", " + new SimpleDateFormat("dd-MM HH'h'mm", Locale.ROOT).format(new Date()) + ")" + (p < 0 ? "" : n.substring(p));
+                String outro = (p < 0 ? n : n.substring(0, p)) + " (editado no " + c.elenco().membro(c.digital()).nome + ", " + new SimpleDateFormat("dd-MM HH'h'mm", Locale.ROOT).format(new Date()) + ")" + (p < 0 ? "" : n.substring(p));
                 JSONObject r;
                 try (InputStream in = new FileInputStream(copia)) {
                     r = c.salvaEdicao(o.getString("id"), o.getString("base"), outro, in, s);
@@ -181,6 +198,11 @@ public final class Edicao {
             l.remove(o);
         }
         grava();
+    }
+
+    /** O outro programa não abriu: esquece a cópia. */
+    public void desiste(File a) throws IOException {
+        for (JSONObject o : lista()) if (a.getParentFile().getName().equals(o.getString("k"))) termina(o.getString("k"), true);
     }
 
     private void apaga(JSONObject o) {

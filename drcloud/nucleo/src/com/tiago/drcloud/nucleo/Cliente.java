@@ -1104,6 +1104,22 @@ public final class Cliente {
     }
 
     /** Cifra e envia para o servidor com mais espaço. Cada pedaço de 4 MB é conferido por ele e repetido se a conexão cair. */
+    /** Se o arquivo do HD for igual a um que está na lixeira, com cópia nos servidores, é só tirá-lo de lá: nada a subir, e os links para ele continuam valendo. */
+    boolean tiraDaLixeira(String pai, String nome, String sha) throws IOException {
+        synchronized (this) {
+            if (achaNome(pai, nome, false) != null) return false;
+            String id = null;
+            for (Map.Entry<String, JSONObject> e : abertas.entrySet()) {
+                JSONObject f = e.getValue();
+                if (!f.optBoolean("fim") && !f.optBoolean("pasta") && f.optLong("lixo") > 0 && f.optString("pai").equals(pai) && f.getString("nome").equalsIgnoreCase(nome) && f.getString("sha").equals(sha) && !donos(f.getString("arq")).isEmpty()) id = e.getKey();
+            }
+            if (id == null) return false;
+            escreve(Collections.singletonMap(id, ficha(id).put("lixo", 0)));
+        }
+        espalha();
+        return true;
+    }
+
     private Enviado manda(InputStream in, long tamPrevisto, boolean deApp, Andamento a) throws IOException {
         precisaNuvem();
         if (ligados.isEmpty()) sincroniza();
@@ -1196,6 +1212,7 @@ public final class Cliente {
     /** Grava ou troca um arquivo do app. A versão anterior sai dos servidores depois de 14 dias. */
     public void gravaDoApp(String app, String nome, InputStream in, long tam) throws IOException {
         precisaNuvem();
+        if (!Util.nomeSeguro(nome).equals(nome) || !Util.nomeSeguro(app).equals(app)) throw new Aviso("Este nome de arquivo não é aceito.");
         Enviado e = manda(in, tam, true, null);
         synchronized (this) {
             String p = pastaDoApp(app, true);

@@ -1,7 +1,7 @@
 'use strict';
 const $ = i => document.getElementById(i);
 const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-const S = { est: {}, tela: 'arquivos', pasta: '', lixeira: false, busca: '', arq: null, itens: [], envios: [], fins: {} };
+const S = { est: {}, tela: 'arquivos', pasta: '', lixeira: false, busca: '', arq: null, itens: [], envios: [], fins: {}, sel: new Set(), abertas: new Set() };
 let conta = 0;
 
 async function api(acao, dados) {
@@ -136,27 +136,27 @@ const T = {
 
   entrada: () => `<div class="inicio"><div><img src="img/logo.jpg" alt="Dr Cloud">${S.est.expulso ? `<div class="cartao alerta"><b>${E(S.est.expulso)}</b><br><small>O que o app guardava aqui foi apagado. Os arquivos que você salvou em Downloads continuam no aparelho.</small></div>` : ''}
     <h1>Sua nuvem</h1>
-    ${b('entra', 'Entrar na minha nuvem<small>Já uso o Dr Cloud em outro aparelho</small>', 'escolha')}${b('cria', 'Criar uma nuvem nova<small>É a primeira vez que uso</small>', 'escolha')}${b('recupera', 'Recuperar o acesso<small>Perdi os aparelhos ou esqueci a senha mestra</small>', 'escolha')}
+    ${b('entra', 'Entrar na minha nuvem<small>Já uso o Dr Cloud em outro aparelho</small>', 'escolha')}${b('cria', 'Criar uma nuvem nova<small>É a primeira vez que uso</small>', 'escolha')}${b('recupera', 'Recuperar o acesso<small>Perdi os aparelhos ou esqueci a senha mestra</small>', 'escolha')}${S.est.sistema === 'PC' ? b('recuperaDoHd', 'Começar de novo pelo HD<small>Os celulares servidores quebraram e tenho um backup cifrado</small>', 'escolha') : ''}
     <p class="m">Versão ${E(S.est.versao)}</p></div></div>`,
 
-  arquivos: () => S.arq ? T.arquivo() : `<div class="dentro">${avisos()}<div class="trilha">${trilha()}</div>
+  arquivos: () => S.arq ? T.arquivo() : `<div class="dentro">${avisos()}${edicoes()}<div class="trilha">${trilha()}</div>
     ${S.lixeira ? '' : `<input class="busca" type="search" id="busca" placeholder="Buscar em toda a nuvem" aria-label="Buscar" value="${E(S.busca)}">`}
     <div class="botoes" style="margin-bottom:10px">${S.lixeira ? b('esvazia', 'Apagar tudo de vez', 'risco', S.itens.length ? '' : 'disabled')
-      : b('enviar', 'Enviar arquivos', 'pri') + (S.est.sistema === 'PC' ? b('enviarPasta', 'Enviar pasta') : '') + b('novaPasta', 'Nova pasta') + (S.pasta ? b('estaPasta', 'Opções da pasta') : b('lixeira', 'Lixeira') + b('abrirLink', 'Abrir link'))}</div>
-    <div id="lista">${lista()}</div></div>`,
+      : daApp() ? '' : b('enviar', 'Enviar arquivos', 'pri') + (S.est.sistema === 'PC' ? b('enviarPasta', 'Enviar pasta') : '') + b('novaPasta', 'Nova pasta') + (S.pasta ? b('estaPasta', 'Opções da pasta') : b('lixeira', 'Lixeira') + b('abrirLink', 'Abrir link'))}</div>
+    ${daApp() ? '<p class="m">Dados dos seus apps. Só o próprio app mexe neles, e eles ficam sempre nos dois celulares.</p>' : S.itens.eu && S.itens.eu.espelhado && !S.lixeira && !S.busca ? '<p class="m">Esta pasta fica nos dois celulares servidores.</p>' : ''}<div id="lista">${lista()}</div></div>`,
 
   arquivo: () => {
-    const f = S.arq, v = S.versao ? '/' + S.versao : '', u = `ver/${f.id}${v}`, m = f.mime;
+    const ed = (S.est.edicoes || []).find(x => x.id === S.arq.id), f = S.arq, v = S.versao ? '/' + S.versao : '', u = `ver/${f.id}${v}`, m = f.mime;
     const pode = f.abre && !(S.est.sistema === 'Android' && m === 'application/pdf');
     const visor = !pode ? '' : m.startsWith('video/') ? `<video id="tocador" src="${u}" controls playsinline preload="metadata"></video>` : m.startsWith('audio/') ? `<audio id="tocador" src="${u}" controls preload="metadata"></audio>`
       : m.startsWith('image/') ? `<img src="${u}" alt="${E(f.nome)}">` : m === 'application/pdf' ? `<iframe src="${u}" title="${E(f.nome)}"></iframe>` : m.startsWith('text/') && f.tam < 2e6 ? '<pre id="texto">Abrindo…</pre>' : '';
     const toca = /^(video|audio)\//.test(m);
-    return `<div class="dentro"><div class="trilha" id="cima">${b('fechaArquivo', '‹ Voltar')}</div>${visor ? `<div class="visor" data-de="${u}">${visor}</div>` : ''}<div id="baixo"><h1>${E(f.nome)}</h1>
+    return `<div class="dentro"><div class="trilha" id="cima">${b('fechaArquivo', '‹ Voltar')}</div>${visor ? `<div class="visor" data-de="${u} ${f.arq}">${visor}</div>` : ''}<div id="baixo"><h1>${E(f.nome)}</h1>
       <p class="m">${tamanho(f.tam)} · ${hora(f.mudou)} · enviado por ${E(f.por)}<br>${f.em.length ? 'Guardado no ' + E(f.em.join(' e no ')) : 'Não está em nenhum servidor'}${f.aqui ? ' · também neste aparelho' : ''}</p>
-      ${f.abre ? '' : `<div class="cartao alerta">O celular que guarda este arquivo está desligado ou fora da rede.</div>`}
-      ${S.versao ? `<div class="cartao">Você está vendo uma versão antiga. ${b('versao:', 'Ver a atual')}</div>` : `<div class="botoes">${f.abre && !visor ? b('abreFora', 'Abrir', 'pri') : ''}${b('salva', 'Baixar', '', f.abre ? '' : 'disabled')}${f.aqui ? b('solta', 'Tirar deste aparelho') : b('guarda', 'Deixar disponível sem internet', '', f.abre ? '' : 'disabled')}
+      ${ed ? edicoes(ed.id) : ''}${f.abre ? '' : `<div class="cartao alerta">O celular que guarda este arquivo está desligado ou fora da rede.</div>`}
+      ${S.versao ? `<div class="cartao">Você está vendo uma versão antiga. ${b('versao:', 'Ver a atual')}</div>` : f.app ? `<div class="botoes">${b('salva', 'Baixar', '', f.abre ? '' : 'disabled')}</div>` : `<div class="botoes">${f.abre && !toca && !m.startsWith('image/') ? b('edita', 'Editar', 'pri') : ''}${f.abre && !visor ? b('abreFora', 'Abrir só para ver') : ''}${b('salva', 'Baixar', '', f.abre ? '' : 'disabled')}${f.aqui ? b('solta', 'Tirar deste aparelho') : b('guarda', 'Deixar disponível sem internet', '', f.abre ? '' : 'disabled')}
       ${b('copiaLink', toca ? 'Copiar link deste ponto' : 'Copiar link')}${visor ? b('abreFora', 'Abrir em outro app') : ''}${b('renomeia', 'Mudar o nome')}${b('move', 'Mudar de pasta')}${b('joga', 'Mandar para a lixeira', 'risco')}</div>`}
-      ${(f.velhas || []).length ? `<h2>Versões anteriores</h2>${f.velhas.slice().reverse().map(x => b('versao:' + x.arq, `<span class="texto">${hora(x.mudou)}<small>${tamanho(x.tam)}${x.por ? ' · ' + E(x.por) : ''}</small></span>`, 'item')).join('')}` : ''}</div></div>`;
+      ${(f.velhas || []).length ? `<h2>Versões anteriores</h2>${f.velhas.slice().reverse().map(x => b('versao:' + x.arq, `<span class="texto">${hora(x.mudou)}<small>${tamanho(x.tam)}${x.por ? ' · ' + E(x.por) : ''}</small></span>`, 'item')).join('')}${S.versao ? '' : `<p class="m">Elas ocupam ${tamanho(f.velhas.reduce((s, x) => s + x.tam, 0))}.</p>${b('apagaVelhas', 'Apagar versões anteriores', 'risco')}`}` : ''}</div></div>`;
   },
 
   aparelhos: () => {
@@ -166,6 +166,7 @@ const T = {
     return `<div class="dentro">${avisos()}<h1>Aparelhos</h1><p class="m">Uma lista só para todos os servidores: o que você muda aqui vale em todos.</p>
       <div class="botoes" style="margin-bottom:18px">${b('convida', 'Adicionar aparelho', 'pri')}${b('servidorNovo', 'Adicionar servidor')}</div>
       <h2>Servidores</h2>${srv.map(x => `<div class="cartao"><div class="linha"><div class="cresce"><i class="luz ${x.ligado ? 'sim' : ''}"></i><b>${E(x.nome)}</b><br><small>${x.ligado ? 'Ligado' : 'Fora do alcance'}${x.estado ? ` · ${tamanho(x.estado.livre)} livres de ${tamanho(x.estado.total)}` : ''}</small></div>${b('mexe:' + x.id, 'Opções')}</div>${x.estado ? `<div class="barra"><i style="width:${Math.round(100 - 100 * x.estado.livre / x.estado.total)}%"></i></div>` : ''}</div>`).join('') || '<div class="cartao alerta">Sua nuvem ainda não tem servidor. Abra o Dr Cloud no celular velho, escolha <b>Ser um servidor</b> e toque em <b>Adicionar servidor</b> aqui.</div>'}
+      ${srv.length > 1 ? `<div class="cartao linha"><div class="cresce"><b>${a.espelho.tudo ? 'Tudo fica em dois celulares' : 'Os espaços se somam'}</b><br><small>${a.espelho.tudo ? 'Se um quebrar, o outro tem tudo.' : 'Cada arquivo fica em um celular. Para guardar uma pasta nos dois, abra a pasta e toque em Opções da pasta.'}${a.espelho.faltam ? ` Falta copiar ${a.espelho.faltam} ${a.espelho.faltam === 1 ? 'arquivo' : 'arquivos'}: os dois precisam estar ligados.` : ''}</small></div>${b('espelhaTudo', 'Mudar')}</div>` : ''}
       <h2>Aparelhos que usam a nuvem</h2>${apa.map(x => `<div class="cartao linha"><div class="cresce"><b>${E(x.nome)}</b>${x.eu ? '<span class="selo">este</span>' : ''}<br><small>${E(x.sistema)} · ${x.eu ? 'usando agora' : faz(x.visto)} · desde ${dia(x.entrou)}</small></div>${b('mexe:' + x.id, 'Opções')}</div>`).join('')}
       <h2>Desligar sozinho</h2><div class="cartao linha"><div class="cresce">${a.parado === '0' ? 'Desativado.' : `Aparelho parado há ${E(a.parado)} dias perde o acesso.`}</div>${b('parado', 'Mudar')}</div>
       ${fora.length ? `<h2>Desligados</h2>${fora.map(x => `<div class="cartao"><b>${E(x.nome)}</b><br><small>Sem acesso desde ${hora(x.saiu)}${x.saiuPor === 'parado' ? ', por falta de uso' : ''}</small></div>`).join('')}` : ''}</div>`;
@@ -178,6 +179,32 @@ const T = {
       ${!r ? '<p class="m">Lendo…</p>' : semanas.length ? semanas.slice(0, S.maisSemanas ? 26 : 2).map(s => `<div class="cartao"><b>Semana de ${dia(s + 'T12:00')}</b><div class="tabela"><table><tr><th>Aparelho</th><th>Dias de uso</th><th>Enviou</th><th>Recebeu</th></tr>${Object.keys(r.semanas[s]).map(q => { const x = r.semanas[s][q]; return `<tr><td>${nome(q)}</td><td>${Object.keys(x.dias).length}</td><td>${tamanho(x.enviou)}</td><td>${tamanho(x.recebeu)}</td></tr>`; }).join('')}</table></div></div>`).join('') + (semanas.length > 2 && !S.maisSemanas ? b('maisSemanas', 'Ver semanas anteriores') : '')
         : '<p>Nenhum servidor respondeu agora. Ligue um servidor para ver o registro.</p>'}
       <h2>Senhas</h2><div class="botoes">${b('trocaPareamento', 'Trocar a senha de pareamento')}${b('trocaSenhas', 'Trocar a senha mestra')}</div><p class="m" style="margin-top:12px">Trocar a senha mestra também cria outra chave de recuperação, e a antiga deixa de valer.</p></div>`;
+  },
+
+  backup: () => S.rest ? T.restaurar() : (() => {
+    const h = S.hds;
+    if (!h) return '<div class="dentro"><p class="m">Procurando os HDs…</p></div>';
+    const com = h.discos.filter(x => x.id), ligados = com.filter(x => x.onde), longe = com.filter(x => !x.onde), novos = h.discos.filter(x => !x.id), ocupado = (S.est.tarefas || []).some(x => !x.acabou && /^(Backup|Conferindo|Restaurando|Comparando)/.test(x.nome));
+    const situacao = x => (x.ultimo ? `Último backup: ${hora(x.ultimo)}. Tem ${x.quantos} ${x.quantos === 1 ? 'arquivo' : 'arquivos'}, ${tamanho(x.tam)}.${x.faltou ? ` <span class="erro">Faltaram ${x.faltou}.</span>` : ''}` : x.onde ? 'Este PC ainda não fez backup neste HD.' : '') + `<br>${x.modo === 'cifrado' ? 'Cifrado: só abre no Dr Cloud.' : 'Pastas comuns: abre em qualquer computador.'}`;
+    return `<div class="dentro">${avisos()}<h1>Backup em HD</h1>
+      <div class="cartao ${h.semCopia ? 'alerta' : ''}">${!h.arquivos ? 'A nuvem ainda não tem arquivos.' : h.semCopia ? `<b>${h.semCopia} de ${h.arquivos} ${h.arquivos === 1 ? 'arquivo não tem' : 'arquivos não têm'} cópia em nenhum HD.</b>` : '<b>Tudo o que está na nuvem tem cópia em um HD.</b>'}</div>
+      ${ligados.map(x => `<div class="cartao"><b>${E(x.nome)}</b> <small>${E(x.disco)} · ${tamanho(x.livre)} livres</small><p class="m">${x.desta ? situacao(x) : 'Este backup é de outra nuvem.'}</p>${x.desta ? `<div class="botoes">${b('fazBackup:' + x.id, 'Fazer backup', 'pri', ocupado ? 'disabled' : '')}${b('restaurar:' + x.id, 'Restaurar do HD', '', ocupado ? 'disabled' : '')}${b('confereHd:' + x.id, 'Conferir o HD', '', ocupado ? 'disabled' : '')}</div>` : ''}</div>`).join('')}
+      ${ligados.length ? '' : '<p>Ligue o HD externo na USB. Ele aparece aqui sozinho.</p>'}
+      ${novos.length ? `<h2>Discos ligados sem backup</h2>${novos.map(x => `<div class="cartao linha"><div class="cresce"><b>${E(x.disco)}</b><br><small>${tamanho(x.livre)} livres de ${tamanho(x.total)}</small></div>${b('usaHd:' + h.discos.indexOf(x), 'Usar para backup', ligados.length ? '' : 'pri')}</div>`).join('')}` : ''}
+      ${longe.length ? `<h2>Outros HDs</h2>${longe.map(x => `<div class="cartao linha"><div class="cresce"><b>${E(x.nome)}</b> <small>não está ligado</small><p class="m">${situacao(x)}</p></div>${b('esqueceHd:' + x.id, 'Tirar da lista')}</div>`).join('')}` : ''}
+      <p class="m">O Dr Cloud não apaga nada do HD: o que sai da nuvem continua nele, e o que muda vai para "Versões anteriores".</p></div>`;
+  })(),
+
+  restaurar: () => {
+    const r = S.rest, g = {}, q = r.mostra, l = r.itens.filter(x => x.estado === q), n = e => r.itens.filter(x => x.estado === e).length;
+    for (const x of l) { const i = x.c.lastIndexOf('/'); (g[x.c.slice(0, i + 1)] = g[x.c.slice(0, i + 1)] || []).push(x); }
+    const pastas = Object.keys(g).sort(), esc = r.itens.filter(x => S.sel.has(x.k)), caixa = (a, t, sim, meio, c) => b(a, `<span class="caixa">${sim ? '✓' : meio ? '–' : ''}</span><span class="texto">${t}</span>`, 'item ' + (c || ''), `role="checkbox" aria-checked="${sim ? 'true' : meio ? 'mixed' : 'false'}"`);
+    return `<div class="dentro"><div class="trilha">${b('fechaRestaurar', '‹ Voltar')}</div><h1>Restaurar de ${E(r.nome)}</h1>
+      <p>${n('igual')} ${n('igual') === 1 ? 'arquivo está igual' : 'arquivos estão iguais'} na nuvem e no HD. Escolha o que deve voltar:</p>
+      <div class="botoes">${[['falta', 'Faltam na nuvem'], ['diferente', 'Diferentes'], ['antiga', 'Versões antigas']].map(x => b('mostra:' + x[0], `${x[1]} (${n(x[0])})`, q === x[0] ? 'escolhido' : '', `aria-pressed="${q === x[0]}"`)).join('')}</div>
+      <p class="m">${{ falta: 'Estão no HD e não estão na nuvem, ou nenhum celular ligado à nuvem tem mais.', diferente: 'Existem nos dois, com conteúdo diferente. Nada é perdido: a mais nova fica valendo e a outra entra em Versões anteriores.', antiga: 'Conteúdo antigo que o HD guardou. Volta como versão anterior do arquivo.' }[q]}</p>
+      ${pastas.length ? pastas.map((p, i) => { const t = g[p], m = t.filter(x => S.sel.has(x.k)).length, ab = S.abertas.has(q + p); return `<div class="grupo">${caixa('restPasta:' + i, `${E(p.slice(0, -1).replace(/\//g, ' › ') || 'Meus arquivos')}<small>${t.length} ${t.length === 1 ? 'arquivo' : 'arquivos'}, ${tamanho(t.reduce((s, x) => s + x.tam, 0))}</small>`, m === t.length, m, 'forte')}${b('restAbre:' + i, ab ? 'Esconder' : 'Ver', '', `aria-expanded="${ab}"`)}</div>${ab ? t.slice(0, 300).map(x => caixa('restMarca:' + x.k, `${E(x.c.slice(p.length))}<small>${tamanho(x.tam)} · ${hora(x.mudou)}</small>`, S.sel.has(x.k), false, 'dentroDe')).join('') + (t.length > 300 ? `<p class="m">e mais ${t.length - 300}: marque a pasta para incluir todos.</p>` : '') : ''}`; }).join('') : '<div class="vazio"><p>Nenhum.</p></div>'}
+      <div class="botoes rodape">${b('restaura', esc.length ? `Restaurar ${esc.length} ${esc.length === 1 ? 'arquivo' : 'arquivos'} (${tamanho(esc.reduce((s, x) => s + x.tam, 0))})` : 'Escolha o que restaurar', 'pri', esc.length ? '' : 'disabled')}</div></div>`;
   },
 
   ajustes: () => {
@@ -220,17 +247,24 @@ function avisos() {
     + (e.servidores && !e.ligados && !e.sincronizando ? `<div class="cartao">Nenhum servidor ao alcance agora. Você ainda pode abrir o que está guardado neste aparelho. ${b('tentaDeNovo', 'Tentar de novo')}</div>` : '');
 }
 
+const daApp = () => !S.lixeira && !S.busca && S.itens.eu && S.itens.eu.app;
+
+/** O que está aberto em outros programas. */
+function edicoes(so) {
+  return (S.est.edicoes || []).filter(x => !so || x.id === so).map(x => `<div class="cartao"><b>${E(x.nome)}</b> <span class="selo">em edição</span><br><small class="${x.erro ? 'erro' : ''}">${x.erro ? 'A última mudança ainda não subiu: ' + E(x.erro) : x.falta ? 'Enviando a versão nova…' : x.salvo ? 'Salvo na nuvem às ' + new Date(x.salvo).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Aberto em outro programa. Cada vez que você salvar, a versão nova sobe.'}${x.outro ? `<br>Alguém mudou este arquivo em outro aparelho. A sua versão ficou como "${E(x.outro)}".` : ''}</small><div class="botoes" style="margin-top:10px">${b('termina:' + x.k, 'Terminei', 'pri')}${b('abreEdicao:' + x.k, 'Abrir de novo')}</div></div>`).join('');
+}
+
 const trilha = () => S.lixeira ? b('vai:', '‹ Meus arquivos') + '<span>/</span><button>Lixeira</button>' : S.busca ? '<button>Resultado da busca</button>' : [{ id: '', nome: 'Meus arquivos' }].concat(S.caminho || []).map(p => b('vai:' + p.id, E(p.nome))).join('<span>/</span>');
 
 function lista() {
   if (!S.itens.length) return `<div class="vazio"><p>${S.lixeira ? 'A lixeira está vazia.' : S.busca ? 'Nada com este nome.' : S.est.servidores ? 'Nada aqui ainda. Toque em <b>Enviar arquivos</b>.' : 'Primeiro, adicione um servidor.'}</p>${S.est.servidores || S.lixeira || S.busca ? '' : b('ir:aparelhos', 'Ir para Aparelhos', 'pri')}</div>`;
   return S.itens.map(f => {
     const ext = f.pasta ? '' : (f.nome.match(/\.([^.]{1,4})$/) || [0, '?'])[1].toUpperCase();
-    return b((S.lixeira ? 'volta:' : f.pasta ? 'vai:' : 'ver:') + f.id, `<span class="tipo ${f.pasta ? 'pasta' : ''}">${f.pasta ? '▤' : E(ext)}</span><span class="texto">${E(f.nome)}<small>${S.lixeira ? 'Toque para recuperar' : f.pasta ? 'Pasta' : tamanho(f.tam) + ' · ' + dia(f.mudou) + (f.em.length ? ' · ' + E(f.em.join(' e ')) : '')}</small></span>${f.aqui ? '<span class="selo">aqui</span>' : ''}`, 'item' + (f.pasta || f.abre ? '' : ' longe'));
+    return b((S.lixeira ? 'volta:' : f.pasta ? 'vai:' : 'ver:') + f.id, `<span class="tipo ${f.pasta ? 'pasta' : ''}">${f.pasta ? '▤' : E(ext)}</span><span class="texto">${E(f.nome)}<small>${S.lixeira ? 'Toque para recuperar' : f.pasta ? (f.app ? 'Dados dos seus apps' : f.espelha ? 'Pasta, nos dois celulares' : 'Pasta') : tamanho(f.tam) + ' · ' + dia(f.mudou) + (f.em.length ? ' · ' + E(f.em.join(' e ')) : '')}</small></span>${f.aqui ? '<span class="selo">aqui</span>' : ''}`, 'item' + (f.pasta || f.abre ? '' : ' longe'));
   }).join('');
 }
 
-const ABAS = [['arquivos', 'Arquivos'], ['aparelhos', 'Aparelhos'], ['seguranca', 'Segurança'], ['ajustes', 'Ajustes']];
+const ABAS = [['arquivos', 'Arquivos'], ['aparelhos', 'Aparelhos'], ['backup', 'Backup'], ['seguranca', 'Segurança'], ['ajustes', 'Ajustes']];
 
 /** Redesenha só se algo mudou, sem mexer no vídeo que está tocando nem no que está sendo digitado. */
 function desenha(forca) {
@@ -241,9 +275,9 @@ function desenha(forca) {
   else if (!e.naNuvem) h = T.entrada();
   else {
     const n = (e.alertas || []).length;
-    h = `<div class="moldura"><div class="meio">${T[S.tela]()}</div><nav aria-label="Partes do app"><img src="img/logo.jpg" alt="Dr Cloud">${ABAS.map(a => b('ir:' + a[0], a[1] + (a[0] === 'aparelhos' && n ? `<span class="bolinha">${n}</span>` : ''), '', S.tela === a[0] ? 'aria-current="page"' : '')).join('')}<div class="estado m"><i class="luz ${e.ligados ? 'sim' : ''}"></i>${e.ligados} de ${e.servidores} ${e.servidores === 1 ? 'servidor' : 'servidores'}</div></nav></div>`;
+    h = `<div class="moldura"><div class="meio">${T[S.tela]()}</div><nav aria-label="Partes do app"><img src="img/logo.jpg" alt="Dr Cloud">${ABAS.filter(a => a[0] !== 'backup' || e.sistema === 'PC').map(a => b('ir:' + a[0], a[1] + (a[0] === 'aparelhos' && n ? `<span class="bolinha">${n}</span>` : ''), '', S.tela === a[0] ? 'aria-current="page"' : '')).join('')}<div class="estado m"><i class="luz ${e.ligados ? 'sim' : ''}"></i>${e.ligados} de ${e.servidores} ${e.servidores === 1 ? 'servidor' : 'servidores'}</div></nav></div>`;
   }
-  const chave = [e.modo, e.naNuvem, S.tela, S.pasta, S.arq && S.arq.id, S.versao, S.lixeira].join();
+  const chave = [e.modo, e.naNuvem, S.tela, S.pasta, S.arq && S.arq.id, S.versao, S.lixeira, !!S.rest].join();
   if (h === S.html) return;
   const mesma = chave === S.chave, ativo = document.activeElement;
   S.html = h;
@@ -277,9 +311,9 @@ function prepara() {
 }
 
 function desenhaTarefas() {
-  const t = (S.est.tarefas || []).map(x => ({ nome: x.nome, feito: x.feito, total: x.total, acabou: x.acabou, erro: x.erro, fim: x.fim, a: x.acabou ? 'limpa:' + x.n : 'para:' + x.n }));
+  const t = (S.est.tarefas || []).map(x => ({ nome: x.nome, feito: x.feito, total: x.total, acabou: x.acabou, erro: x.erro, fim: x.fim, nota: x.nota, a: x.acabou ? 'limpa:' + x.n : 'para:' + x.n }));
   const l = S.envios.map(x => ({ nome: 'Enviando ' + x.nome, feito: x.feito, total: x.total, acabou: x.acabou, erro: x.erro, fim: 'Enviado e conferido.', a: x.acabou ? 'limpaEnvio:' + x.n : 'paraEnvio:' + x.n, espera: x.espera })).concat(t);
-  const h = l.slice(0, 4).map(x => `<div class="tarefa"><div class="linha"><div class="cresce"><b>${E(x.nome)}</b><br><small class="${x.erro ? 'erro' : ''}">${x.erro ? E(x.erro) : x.acabou ? E(x.fim) : x.espera ? 'Na fila' : x.total && x.feito >= x.total ? 'Conferindo a cópia…' : tamanho(x.feito) + ' de ' + tamanho(x.total)}</small></div>${b(x.a, x.acabou ? 'Ok' : 'Parar')}</div>${x.acabou ? '' : `<div class="barra"><i style="width:${x.total ? Math.min(100, 100 * x.feito / x.total) : 0}%"></i></div>`}</div>`).join('') + (l.length > 4 ? `<div class="tarefa"><small>e mais ${l.length - 4}</small></div>` : '');
+  const h = l.slice(0, 4).map(x => `<div class="tarefa"><div class="linha"><div class="cresce"><b>${E(x.nome)}</b><br><small class="${x.erro ? 'erro' : ''}">${x.erro ? E(x.erro) : x.acabou ? E(x.fim) : x.espera ? 'Na fila' : x.nota ? E(x.nota) : x.total && x.feito >= x.total ? 'Conferindo a cópia…' : tamanho(x.feito) + ' de ' + tamanho(x.total)}</small></div>${b(x.a, x.acabou ? 'Ok' : 'Parar')}</div>${x.acabou ? '' : `<div class="barra"><i style="width:${x.total ? Math.min(100, 100 * x.feito / x.total) : 0}%"></i></div>`}</div>`).join('') + (l.length > 4 ? `<div class="tarefa"><small>e mais ${l.length - 4}</small></div>` : '');
   if (h !== S.htmlT) $('tarefas').innerHTML = S.htmlT = h;
 }
 
@@ -289,6 +323,7 @@ async function relista() {
   const n = ++conta, r = await api('lista', { pasta: S.pasta, lixeira: S.lixeira, busca: S.busca });
   if (n !== conta) return;
   S.itens = r.itens;
+  S.itens.eu = S.pasta && !S.lixeira ? await api('ve', { id: S.pasta }).catch(() => null) : null;
   S.caminho = r.caminho;
   S.rev = r.revisao;
 }
@@ -301,10 +336,11 @@ async function atualizaTela(forca) {
     if (S.est.revisao !== S.rev || forca) await relista();
     if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
+    if (S.tela === 'backup' && !S.rest) S.hds = await api('hds');
     if (S.tela === 'seguranca' && (!S.reg || forca)) S.reg = await api('registro');
     for (const t of S.est.tarefas) if (t.acabou && !t.erro) { // deu certo: o aviso some sozinho
       if (!S.fins[t.n]) S.fins[t.n] = Date.now();
-      if (!t.fim || Date.now() - S.fins[t.n] > 8000) await api('limpaTarefa', { n: t.n });
+      if (!t.fim || Date.now() - S.fins[t.n] > (/^(Backup|Conferindo|Restaurando)/.test(t.nome) ? 6e5 : 8000)) await api('limpaTarefa', { n: t.n });
     }
   } else { S.itens = []; S.arq = null; S.rev = -1; }
   if (S.janela && (!S.est.servidor || !S.est.servidor.codigo)) S.janela = null;
@@ -403,7 +439,7 @@ const A = {
   async modo(m) { if (m === 'guarda') S.preparando = true; await api('modo', { modo: m }); },
   async ligaServidor() { await api('ligaServidor'); S.preparando = false; },
   permite: q => api('permite', { qual: q }),
-  ir(t) { S.tela = t; S.arq = null; if (t === 'arquivos') { S.pasta = ''; S.lixeira = false; S.busca = ''; } if (t === 'seguranca') S.reg = null; },
+  ir(t) { S.tela = t; S.arq = null; S.rest = null; if (t === 'backup') S.hds = null; if (t === 'arquivos') { S.pasta = ''; S.lixeira = false; S.busca = ''; } if (t === 'seguranca') S.reg = null; },
 
   async cria() {
     const c = await pergunta({ titulo: 'Criar a nuvem', html: '<p>Crie duas senhas. Elas não são enviadas a ninguém, nem aos servidores.</p>', campos: camposSenhas, sim: 'Criar', fazendo: 'Criando…', faz: v => { confereSenhas(v); return api('cria', { mestra: v.mestra, pareamento: v.pareamento }); } });
@@ -435,7 +471,12 @@ const A = {
   enviarPasta() { if (!S.est.servidores) throw new Error('Primeiro, adicione um servidor em Aparelhos.'); $('pasta').click(); },
   novaPasta: () => pergunta({ titulo: 'Nova pasta', campos: [{ n: 'nome', r: 'Nome da pasta' }], sim: 'Criar', faz: v => { if (!v.nome.trim()) throw new Error('Dê um nome para a pasta.'); return api('criaPasta', { pasta: S.pasta, nome: v.nome }); } }),
   async estaPasta() {
-    const f = await api('ve', { id: S.pasta }), o = await escolhe(E(f.nome), '', [['nome', 'Mudar o nome'], ['move', 'Mudar de lugar'], ['joga', 'Mandar para a lixeira', 'risco']]);
+    const f = await api('ve', { id: S.pasta }), o = await escolhe(E(f.nome), '', [['espelha', f.espelha ? 'Guardar em um celular só<small>Hoje esta pasta fica nos dois</small>' : 'Guardar nos dois celulares<small>Se um quebrar, o outro tem esta pasta. Ocupa o dobro</small>'], ['nome', 'Mudar o nome'], ['move', 'Mudar de lugar'], ['joga', 'Mandar para a lixeira', 'risco']]);
+    if (o === 'espelha') {
+      if (!f.espelha && S.est.servidores < 2) throw new Error('Para isso, a nuvem precisa de dois celulares servidores.');
+      await api('espelhaPasta', { id: f.id, sim: !f.espelha });
+      recado(f.espelha ? 'O que for novo fica em um celular só. As cópias que já existem continuam.' : 'Pronto. A cópia vai de um celular para o outro sozinha.');
+    }
     if (o === 'nome') await renomeia(f);
     if (o === 'move') await mudaDePasta(f);
     if (o === 'joga') { await api('lixeira', { id: f.id, poe: true }); S.pasta = f.pai || ''; recado('A pasta e o que está nela foram para a lixeira.'); }
@@ -453,6 +494,18 @@ const A = {
   salva: () => api('salva', { id: S.arq.id }),
   guarda: () => api('guarda', { id: S.arq.id }),
   async solta() { await api('solta', { id: S.arq.id }); S.html = ''; },
+  edita: () => api('edita', { id: S.arq.id }),
+  abreEdicao: k => api('abreEdicao', { k }),
+  async termina(k) {
+    try { await api('terminaEdicao', { k }); recado('Pronto. A última versão está na nuvem.'); } catch (e) {
+      if (/^Feche/.test(e.message)) throw e;
+      if (await pergunta({ titulo: 'A última mudança não subiu', html: `<p>${E(e.message)}</p><p>Se você esperar, ela sobe quando um servidor responder. Descartar apaga só o que ainda não subiu.</p>`, nao: 'Esperar', sim: 'Descartar a mudança', risco: true })) await api('terminaEdicao', { k, assim: true });
+    }
+  },
+  async apagaVelhas() {
+    if (!await pergunta({ titulo: 'Apagar versões anteriores?', html: '<p>A versão atual continua. As anteriores saem dos servidores. <b>Não dá para desfazer.</b></p>', sim: 'Apagar', risco: true })) return;
+    if (await comMestra('apagaVelhas', { id: S.arq.id }, 'Confirme com a senha mestra')) recado('Versões anteriores apagadas.');
+  },
   abreFora: () => api('abreFora', { id: S.arq.id }),
   async copiaLink() {
     const t = $('tocador'), r = await api('link', { id: S.arq.id, t: t ? Math.floor(t.currentTime) : 0 });
@@ -489,6 +542,54 @@ const A = {
     const o = await escolhe('Desligar sozinho', 'Aparelho que ficar este tempo sem usar a nuvem perde o acesso. Para voltar, é preciso adicionar de novo.', [['30', 'Depois de 30 dias'], ['90', 'Depois de 90 dias'], ['0', 'Nunca']]);
     if (o) await comMestra('parado', { dias: +o });
   },
+  async espelhaTudo() {
+    const e = S.apa.espelho, o = await escolhe('Como usar os dois celulares', 'Vale para a nuvem inteira.', [['0', 'Somar os espaços<small>Cada arquivo fica em um. Você escolhe as pastas que ficam nos dois</small>'], ['1', 'Guardar tudo nos dois<small>Se um quebrar, nada se perde. O espaço é o do menor</small>']]);
+    if (o && (o === '1') !== e.tudo) await comMestra('espelhaTudo', { sim: o === '1' });
+  },
+
+  // backup em HD
+  async usaHd(i) {
+    const x = S.hds.discos[+i], v = await pergunta({ titulo: 'Usar para backup', html: `<p>O Dr Cloud cria a pasta <b>Backup Dr Cloud</b> neste disco. O que já existe nele não é tocado.</p>`, sim: 'Usar este HD',
+      campos: [{ n: 'nome', r: 'Nome para reconhecer o HD', v: x.disco.replace(/ \(.:\)$/, '') }, { n: 'm', r: 'Como guardar', t: 'lista', op: [['comum', 'Pastas comuns: abre em qualquer computador'], ['cifrado', 'Cifrado: só abre no Dr Cloud']], dica: 'Em pastas comuns, quem pegar o HD lê os arquivos. Cifrado, ninguém lê, e com a chave de recuperação ele basta para recomeçar a nuvem.' }],
+      faz: async q => { await api('cadastraHd', { onde: x.onde, nome: q.nome, cifrado: q.m === 'cifrado' }); return q; } });
+    if (v) await api('fazBackup', { onde: x.onde, nome: v.nome });
+  },
+  fazBackup: id => { const x = S.hds.discos.find(y => y.id === id); return api('fazBackup', { onde: x.onde, nome: x.nome }); },
+  confereHd: id => { const x = S.hds.discos.find(y => y.id === id); return api('confereHd', { onde: x.onde, nome: x.nome }); },
+  esqueceHd: id => api('esqueceHd', { id }),
+  async restaurar(id) {
+    const x = S.hds.discos.find(y => y.id === id), t = await api('comparaHd', { onde: x.onde, nome: x.nome });
+    for (let r; ;) {
+      r = await api('comparado', { n: t.tarefa });
+      if (r.erro) throw new Error(r.erro);
+      if (r.acabou) { S.rest = { onde: x.onde, nome: x.nome, itens: r.dado.itens }; break; }
+      await atualizaTela();
+      await new Promise(ok => setTimeout(ok, 400));
+    }
+    S.sel = new Set(S.rest.itens.filter(y => y.estado === 'falta').map(y => y.k));
+    S.abertas = new Set();
+    S.rest.mostra = !S.sel.size && S.rest.itens.some(y => y.estado === 'diferente') ? 'diferente' : 'falta';
+  },
+  fechaRestaurar() { S.rest = null; },
+  mostra(q) { S.rest.mostra = q; },
+  restMarca(k) { if (!S.sel.delete(k)) S.sel.add(k); },
+  restPasta(i) { const l = pastaDoHd(i).itens, tudo = l.every(x => S.sel.has(x.k)); for (const x of l) if (tudo) S.sel.delete(x.k); else S.sel.add(x.k); },
+  restAbre(i) { const p = S.rest.mostra + pastaDoHd(i).nome; if (!S.abertas.delete(p)) S.abertas.add(p); },
+  async restaura() {
+    if (!S.est.ligados) throw new Error('Nenhum servidor ao alcance. Ligue um celular servidor e tente de novo.');
+    await api('restauraHd', { onde: S.rest.onde, nome: S.rest.nome, quais: [...S.sel] });
+    S.rest = null;
+  },
+  async recuperaDoHd() {
+    const d = (await api('hds')).discos.filter(x => x.modo === 'cifrado');
+    if (!d.length) throw new Error('Não achei um HD com backup cifrado. Ligue o HD na USB e tente de novo.');
+    const r = await pergunta({ titulo: 'Começar de novo pelo HD', sim: 'Abrir', fazendo: 'Conferindo…', campos: [{ n: 'onde', r: 'HD', t: 'lista', op: d.map(x => [x.onde, x.nome + ', ' + x.disco]), v: d[0].onde }, { n: 'r', r: 'Chave de recuperação', t: 'longo', dica: 'As 56 letras e números que você anotou.' }].concat(camposSenhas),
+      faz: v => { confereSenhas(v); return api('recuperaDoHd', { onde: v.onde, recuperacao: v.r, mestra: v.mestra, pareamento: v.pareamento }); } });
+    if (!r) return;
+    await mostraRecuperacao(r.recuperacao);
+    S.tela = 'aparelhos';
+    recado('Agora adicione um servidor. Depois, em Backup, toque em Restaurar do HD.');
+  },
   async sair() { S.apa = await api('aparelhos'); await desliga(S.apa.aparelhos.find(x => x.eu)); },
   tentaDeNovo: () => api('sincroniza'),
 
@@ -513,9 +614,16 @@ const A = {
   limpaEnvio(n) { S.envios = S.envios.filter(y => y.n !== +n); }
 };
 
+/** A pasta de número i na tela de restaurar, na ordem em que aparece. */
+function pastaDoHd(i) {
+  const de = x => x.c.slice(0, x.c.lastIndexOf('/') + 1), l = S.rest.itens.filter(x => x.estado === S.rest.mostra), nome = [...new Set(l.map(de))].sort()[+i];
+  return { nome, itens: l.filter(x => de(x) === nome) };
+}
+
 async function desliga(x) {
+  const so = x && x.servidor ? (await api('aparelhos')).espelho.soEm[x.id] || 0 : 0;
   if (!x || !await pergunta({ titulo: x.eu ? 'Sair neste aparelho?' : `Desligar ${E(x.nome)}?`, risco: true, sim: x.eu ? 'Sair' : 'Desligar',
-    html: x.servidor ? '<p>Este servidor sai da nuvem. <b>Os arquivos que só estão nele deixam de abrir.</b></p>' : `<p>${x.eu ? 'O app apaga o que guarda aqui.' : 'O acesso é cortado em todos os servidores.'} O que já foi salvo em Downloads continua no aparelho.</p>` })) return;
+    html: x.servidor ? '<p>Este servidor sai da nuvem. ' + (so ? `<b>${so} ${so === 1 ? 'arquivo só existe' : 'arquivos só existem'} nele e ${so === 1 ? 'deixa' : 'deixam'} de abrir.</b> Antes, faça o backup no HD pelo PC, ou guarde tudo nos dois celulares.` : 'Tudo o que está nele também está em outro.') + '</p>' : `<p>${x.eu ? 'O app apaga o que guarda aqui.' : 'O acesso é cortado em todos os servidores.'} O que já foi salvo em Downloads continua no aparelho.</p>` })) return;
   if (await comMestra('desliga', { id: x.id }, 'Confirme com a senha mestra')) recado(x.nome + ' foi desligado da nuvem.');
 }
 
@@ -545,7 +653,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && fecharDial
 window.voltar = () => {
   if (fecharDialogo) { fecharDialogo(); return true; }
   if (!S.est.naNuvem) return false;
-  if (S.arq) A.fechaArquivo();
+  if (S.rest) S.rest = null;
+  else if (S.arq) A.fechaArquivo();
   else if (S.lixeira || S.busca) { S.lixeira = false; S.busca = ''; }
   else if (S.pasta) S.pasta = (S.caminho.slice(-2, -1)[0] || { id: '' }).id;
   else if (S.tela !== 'arquivos') S.tela = 'arquivos';

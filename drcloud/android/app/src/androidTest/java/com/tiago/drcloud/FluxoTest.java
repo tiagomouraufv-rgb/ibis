@@ -213,10 +213,28 @@ public class FluxoTest {
         toca("Deixar disponível sem internet");
         ve("Tirar deste aparelho");
 
+        // editar em outro aplicativo: o que ele salva sobe sozinho
+        byte[] tex = "original".getBytes();
+        String nota = Central.de(c).cliente().envia(new ByteArrayInputStream(tex), "artigo.tex", "", tex.length, null);
+        toca("Voltar");
+        toca("artigo.tex");
+        toca("Editar");
+        ve("em edição");
+        ve("Salvo na nuvem às");
+        captura("edicao");
+        long novo = Central.de(c).cliente().ve(nota).getLong("tam");
+        try (InputStream i = Central.de(c).cliente().abre(nota, null, 0, novo)) {
+            assertEquals("original + linha do editor", new String(Util.tudo(i, 1000)));
+        }
+        assertTrue("fica vivo enquanto edita", sh("dumpsys activity services " + c.getPackageName()).contains("isForeground=true"));
+        toca("Terminei");
+        espera("terminou", "!S.est.edicoes.length");
+        js("A.vai('')");
+
         // aparelho novo: alerta e corte
         Cliente x = outro("Tablet estranho");
         x.entra("drcloud:c?" + Util.letras(Central.de(c).cliente().convida().segredo) + "&127.0.0.1", PAR);
-        assertEquals(1, x.lista("", false, "").size());
+        assertEquals(2, x.lista("", false, "").size());
         js("A.ir('aparelhos')||atualizaTela(true)");
         ve("Não fui eu, desligar");
         captura("alerta");

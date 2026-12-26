@@ -558,4 +558,326 @@ public class NuvemTest {
         novo.c.entra(c, PAR);
         assertTrue(novo.c.naNuvem());
     }
+
+    // ---------- 0.2 ----------
+
+    /** Espera até 15 s: a cópia entre servidores acontece por trás. */
+    void espera(String oque, java.util.concurrent.Callable<Boolean> c) throws Exception {
+        for (int i = 0; i < 75; i++) {
+            if (c.call()) return;
+            Thread.sleep(200);
+        }
+        fail(oque);
+    }
+
+    String manda(Cliente c, String pasta, String nome, String texto) throws IOException {
+        byte[] b = texto.getBytes(StandardCharsets.UTF_8);
+        return c.envia(new ByteArrayInputStream(b), nome, pasta, b.length, null);
+    }
+
+    static String texto(File f) throws IOException {
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    }
+
+    static String texto(Cliente c, String id) throws IOException {
+        return new String(le(c, id, 0, c.ve(id).getLong("tam")), StandardCharsets.UTF_8);
+    }
+
+    @Test public void espelhaPorPasta() throws Exception {
+        monta();
+        String p = cel.c.criaPasta("", "Pesquisa"), sub = cel.c.criaPasta(p, "2026");
+        int n = 9_000_000;
+        String dentro = cel.c.envia(new ByteArrayInputStream(bytes(n)), "medidas.bin", sub, n, null), fora = manda(cel.c, "", "fora.txt", "só em um");
+        cel.c.espelhaPasta(p, true);
+        espera("a pasta devia estar nos dois", () -> {
+            tab.c.sincroniza();
+            return tab.c.ve(dentro).getJSONArray("em").length() == 2;
+        });
+        assertEquals(1, tab.c.ve(fora).getJSONArray("em").length());
+        assertTrue(tab.c.ve(sub).optBoolean("espelhado"));
+        assertEquals(0, tab.c.espelho().getLong("faltam"));
+        // qualquer um dos dois sozinho basta
+        for (Srv s : new Srv[]{s1, s2}) {
+            int porta = s.s.porta();
+            s.s.close();
+            tab.c.sincroniza();
+            assertArrayEquals(bytes(n), le(tab.c, dentro, 0, n));
+            liga(s, s == s1 ? "Fold 4" : "Note 10", porta);
+            tab.c.sincroniza();
+        }
+        // a nuvem inteira, com a senha mestra
+        cel.c.esqueceMestra();
+        recusa("Digite", () -> cel.c.ajusta("espelho", "1", ""));
+        cel.c.ajusta("espelho", "1", MESTRA);
+        espera("tudo devia estar nos dois", () -> {
+            cel.c.sincroniza();
+            return cel.c.ve(fora).getJSONArray("em").length() == 2;
+        });
+        // um servidor não pode fingir ser aparelho: ler sim, escrever não
+        Ligacao l = new Ligacao(s1.id, "127.0.0.1:" + s2.s.porta(), s2.id.digital);
+        recusa("não", () -> l.manda("/copia", new JSONObject().put("de", s1.id.digital).put("ids", new JSONArray())));
+        recusa("Só os aparelhos", () -> l.pedaco("0123456789abcdef0123456789abcdef", 0, new byte[4], 4, Util.shaHex(new byte[4])));
+    }
+
+    @Test public void edicaoSobeSozinha() throws Exception {
+        monta();
+        String id = manda(cel.c, "", "artigo.tex", "versão 1");
+        Edicao e = new Edicao(cel.pasta, cel.c);
+        File a = e.comeca(id, new ByteArrayInputStream("versão 1".getBytes(StandardCharsets.UTF_8)), cel.c.ve(id));
+        assertEquals("artigo.tex", a.getName());
+        assertEquals("abrir de novo dá o mesmo arquivo", a, e.comeca(id, new ByteArrayInputStream(new byte[0]), cel.c.ve(id)));
+        // salva como os editores fazem: grava ao lado e troca
+        File lado = new File(a.getParentFile(), "~tmp");
+        Files.write(lado.toPath(), "versão 2".getBytes(StandardCharsets.UTF_8));
+        Files.move(lado.toPath(), a.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        espera("a versão 2 devia subir", () -> {
+            tab.c.sincroniza();
+            return texto(tab.c, id).equals("versão 2");
+        });
+        assertEquals(1, tab.c.ve(id).getJSONArray("velhas").length());
+        // sem servidor: fica esperando, e sobe quando o app abre de novo
+        int p1 = s1.s.porta(), p2 = s2.s.porta();
+        s1.s.close();
+        s2.s.close();
+        cel.c.sincroniza();
+        Files.write(a.toPath(), "versão 3, sem rede".getBytes(StandardCharsets.UTF_8));
+        String k = e.lista().get(0).getString("k");
+        recusa("ainda não subiu", () -> e.termina(k, false));
+        assertTrue(a.isFile());
+        assertTrue(e.lista().get(0).optBoolean("falta"));
+        liga(s1, "Fold 4", p1);
+        liga(s2, "Note 10", p2);
+        cel.c.sincroniza();
+        Edicao outra = new Edicao(cel.pasta, cel.c);
+        espera("a versão 3 devia subir", () -> {
+            tab.c.sincroniza();
+            return texto(tab.c, id).equals("versão 3, sem rede");
+        });
+        // o tablet mudou o mesmo arquivo no meio: ninguém perde nada
+        manda(tab.c, "", "artigo.tex", "do tablet");
+        Files.write(a.toPath(), "do celular!!".getBytes(StandardCharsets.UTF_8));
+        espera("as duas versões devem existir", () -> {
+            tab.c.sincroniza();
+            return tab.c.lista("", false, "").size() == 2;
+        });
+        assertEquals("do tablet", texto(tab.c, id));
+        JSONObject nova = tab.c.lista("", false, "editado no Celular").get(0);
+        assertEquals("do celular!!", texto(tab.c, nova.getString("id")));
+        assertTrue(nova.getString("nome").endsWith(").tex"));
+        espera("terminou de anotar", () -> !outra.lista().get(0).optBoolean("falta"));
+        outra.termina(k, false);
+        assertFalse(a.getParentFile().exists());
+        assertTrue(outra.vazia());
+        // versões antigas só saem com a senha mestra
+        cel.c.sincroniza();
+        cel.c.esqueceMestra();
+        recusa("Digite", () -> cel.c.apagaVelhas(id, ""));
+        cel.c.apagaVelhas(id, MESTRA);
+        tab.c.sincroniza();
+        assertNull(tab.c.ve(id).optJSONArray("velhas"));
+        assertEquals(2, s1.s.deposito().blobs().size() + s2.s.deposito().blobs().size());
+    }
+
+    @Test public void edicaoSomeQuandoOAparelhoEDesligado() throws Exception {
+        monta();
+        String id = manda(cel.c, "", "a.txt", "dado");
+        tab.c.sincroniza();
+        Edicao e = new Edicao(tab.pasta, tab.c);
+        File a = e.comeca(id, new ByteArrayInputStream("dado".getBytes()), tab.c.ve(id));
+        cel.c.sincroniza();
+        cel.c.desliga(tab.id.digital, MESTRA);
+        tab.c.sincroniza();
+        espera("a cópia aberta devia sumir", () -> !a.exists() && e.vazia());
+    }
+
+    static final Copia.Passo VAI = (n, o) -> true;
+
+    static Copia copia(Apa a) throws IOException {
+        return new Copia(a.c, a.pasta, f -> new java.io.FileInputStream(f));
+    }
+
+    static java.util.Map<String, String> estados(Copia c, File hd) throws IOException {
+        java.util.Map<String, String> m = new java.util.TreeMap<>();
+        for (JSONObject o : c.compara(hd, VAI).getJSONArray("itens").objetos()) m.put(o.getString("c") + (o.getString("estado").equals("antiga") ? "*" : ""), o.getString("estado"));
+        return m;
+    }
+
+    static java.util.Set<String> chaves(Copia c, File hd, String estado) throws IOException {
+        return c.compara(hd, VAI).getJSONArray("itens").objetos().stream().filter(o -> o.getString("estado").equals(estado)).map(o -> o.getString("k")).collect(Collectors.toSet());
+    }
+
+    static JSONObject umHd(Copia c, File hd) throws IOException {
+        return c.tela(Collections.singletonMap(hd.getPath(), "HD")).getJSONArray("discos").getJSONObject(0);
+    }
+
+    @Test public void backupComum() throws Exception {
+        monta();
+        String p = cel.c.criaPasta("", "Pesquisa"), a = manda(cel.c, p, "dados.csv", "1;2;3"), b = manda(cel.c, "", "b.txt", "bê"), d = manda(cel.c, "", "c.txt", "cê");
+        cel.c.gravaDoApp("Glaux", "leitor-1.json", new ByteArrayInputStream("{}".getBytes()), 2);
+        File hd = t.newFolder();
+        Copia c = copia(cel);
+        assertEquals(4, c.tela(Collections.emptyMap()).getLong("semCopia"));
+        c.cadastra(hd, "HD azul", false);
+        recusa("já tem", () -> c.cadastra(hd, "x", true));
+        assertTrue(c.faz(hd, VAI, x -> { }).startsWith("4 arquivos copiados e conferidos"));
+        File r = new File(hd, "Backup Dr Cloud/Arquivos");
+        assertEquals("1;2;3", texto(new File(r, "Pesquisa/dados.csv")));
+        assertEquals("{}", texto(new File(r, "Apps/Glaux/leitor-1.json")));
+        assertTrue(c.faz(hd, VAI, x -> { }).startsWith("Nada novo"));
+        assertEquals(0, c.tela(Collections.singletonMap(hd.getPath(), "HD")).getLong("semCopia"));
+        assertEquals("HD azul", umHd(c, hd).getString("nome"));
+
+        // um mudou de conteúdo, dois trocaram de nome, um foi para a lixeira
+        manda(tab.c, "", "nada", "x");
+        cel.c.sincroniza();
+        manda(cel.c, p, "dados.csv", "1;2;3;4");
+        cel.c.muda(b, "tmp.txt", null);
+        cel.c.muda(d, "b.txt", null);
+        cel.c.muda(b, "c.txt", null);
+        assertEquals("só o novo e o mudado", 2, c.tela(Collections.emptyMap()).getLong("semCopia"));
+        assertEquals("4 arquivos copiados e conferidos.", c.faz(hd, VAI, x -> { }));
+        assertEquals("1;2;3;4", texto(new File(r, "Pesquisa/dados.csv")));
+        assertEquals("cê", texto(new File(r, "b.txt")));
+        assertEquals("bê", texto(new File(r, "c.txt")));
+        File antigos = new File(hd, "Backup Dr Cloud/Versões anteriores");
+        assertEquals("1;2;3", texto(new File(antigos.listFiles()[0], "Pesquisa/dados.csv")));
+        assertEquals("nenhuma sobra no HD", 5, new File(hd, "Backup Dr Cloud").list().length + 1);
+        cel.c.lixeira(a, true);
+        c.faz(hd, VAI, x -> { });
+        assertTrue("o que sai da nuvem fica no HD", new File(r, "Pesquisa/dados.csv").isFile());
+
+        // o que há para restaurar
+        Files.write(new File(r, "b.txt").toPath(), "mudado no HD em outro PC".getBytes(StandardCharsets.UTF_8));
+        java.util.Map<String, String> e = estados(c, hd);
+        assertEquals("{Apps/Glaux/leitor-1.json=igual, Pesquisa/dados.csv=falta, b.txt=diferente, c.txt=igual, nada=igual}", e.toString());
+        assertEquals("2 arquivos voltaram para a nuvem.", c.restaura(hd, c.compara(hd, VAI).getJSONArray("itens").objetos().stream().map(o -> o.getString("k")).collect(Collectors.toSet()), VAI, x -> { }));
+        tab.c.sincroniza();
+        String volta = tab.c.lista(p, false, "").get(0).getString("id");
+        assertEquals("estava na lixeira: volta o mesmo, e os links para ele continuam valendo", a, volta);
+        assertEquals("1;2;3;4", texto(tab.c, volta));
+        assertEquals("mudado no HD em outro PC", texto(tab.c, d));
+        assertEquals("cê", new String(Util.tudo(tab.c.abre(d, tab.c.ve(d).getJSONArray("velhas").getJSONObject(0).getString("arq"), 0, 3), 10), StandardCharsets.UTF_8));
+
+        // um arquivo estragado no HD aparece na conferência e é copiado de novo
+        c.faz(hd, VAI, x -> { });
+        File ruim = new File(r, "c.txt");
+        long m = ruim.lastModified();
+        Files.write(ruim.toPath(), "xx!".getBytes());
+        ruim.setLastModified(m);
+        assertTrue(c.confere(hd, VAI, x -> { }).startsWith("1 arquivo está diferente ou sumiu"));
+        c.faz(hd, VAI, x -> { });
+        assertEquals("bê", texto(ruim));
+        assertTrue(c.confere(hd, VAI, x -> { }).contains("perfeitos"));
+        // parar no meio não estraga
+        manda(cel.c, "", "novo.bin", "zzz");
+        recusa("Cancelado", () -> c.faz(hd, (x, o) -> false, x -> { }));
+        assertFalse(new File(r, "novo.bin").exists());
+        assertTrue(c.faz(hd, VAI, x -> { }).startsWith("1 arquivo copiado"));
+    }
+
+    @Test public void backupCifradoERecomecoDoZero() throws Exception {
+        String rec = monta();
+        String p = cel.c.criaPasta("", "PASTASECRETA"), id = manda(cel.c, p, "NOMESECRETO.txt", "CONTEUDOSECRETO um");
+        int n = 3 * Cifra.BLOCO + 7;
+        cel.c.envia(new ByteArrayInputStream(bytes(n)), "grande.bin", "", n, null);
+        cel.c.gravaDoApp("Paperleaf", "dados.json", new ByteArrayInputStream("[1]".getBytes()), 3);
+        File hd = t.newFolder();
+        Copia c = copia(cel);
+        c.cadastra(hd, "Cofre", true);
+        assertTrue(c.faz(hd, VAI, x -> { }).startsWith("3 arquivos"));
+        manda(cel.c, p, "NOMESECRETO.txt", "CONTEUDOSECRETO dois");
+        c.faz(hd, VAI, x -> { });
+        assertTrue(c.confere(hd, VAI, x -> { }).contains("perfeitos"));
+        try (Stream<Path> l = Files.walk(hd.toPath())) {
+            for (Path f : l.collect(Collectors.toList())) {
+                assertFalse(f.toString().contains("SECRET"));
+                if (Files.isRegularFile(f)) assertFalse(f + " mostra", new String(Files.readAllBytes(f), StandardCharsets.ISO_8859_1).contains("SECRET"));
+            }
+        }
+        assertTrue(estados(c, hd).containsKey("PASTASECRETA/NOMESECRETO.txt*"));
+
+        // os dois celulares servidores quebraram e o PC foi trocado: só restam o HD e a chave de papel
+        s1.s.close();
+        s2.s.close();
+        Apa novo = aparelho("PC novo");
+        recusa("alguma letra", () -> novo.c.recuperaDoHd(Copia.nuvemDe(hd), "AAAA", "mestra-nova-1", "par-novo-1"));
+        novo.c.recuperaDoHd(Copia.nuvemDe(hd), rec, "mestra-nova-1", "par-novo-1");
+        Srv s3 = servidor("Celular comprado");
+        novo.c.incluiServidor(codigo(s3), "mestra-nova-1");
+        Copia c2 = copia(novo);
+        java.util.Map<String, String> e = estados(c2, hd);
+        assertEquals("falta", e.get("PASTASECRETA/NOMESECRETO.txt"));
+        assertEquals("falta", e.get("Apps/Paperleaf/dados.json"));
+        assertEquals("3 arquivos voltaram para a nuvem.", c2.restaura(hd, chaves(c2, hd, "falta"), VAI, x -> { }));
+        assertEquals("CONTEUDOSECRETO dois", texto(novo.c, novo.c.lista("", false, "nomesecreto").get(0).getString("id")));
+        assertArrayEquals(bytes(n), le(novo.c, novo.c.lista("", false, "grande").get(0).getString("id"), 0, n));
+        assertEquals(1, novo.c.listaDoApp("Paperleaf").length());
+        // a versão anterior também volta, como versão do mesmo arquivo
+        c2.restaura(hd, chaves(c2, hd, "antiga"), VAI, x -> { });
+        assertEquals(1, novo.c.lista("", false, "nomesecreto").get(0).getJSONArray("velhas").length());
+        assertEquals("CONTEUDOSECRETO dois", texto(novo.c, novo.c.lista("", false, "nomesecreto").get(0).getString("id")));
+        // outra nuvem não abre este HD
+        Apa estranho = aparelho("Estranho");
+        estranho.c.cria("mestra-estranha", "par-estranho");
+        recusa("outra nuvem", () -> copia(estranho).compara(hd, VAI));
+    }
+
+    @Test public void servidorQuebradoVoltaDoHd() throws Exception {
+        monta();
+        String a = manda(cel.c, "", "a.txt", "aaa");
+        File hd = t.newFolder();
+        Copia c = copia(cel);
+        c.cadastra(hd, "HD", false);
+        c.faz(hd, VAI, x -> { });
+        Srv tinha = s1.s.deposito().blobs().isEmpty() ? s2 : s1;
+        cel.c.desliga(tinha.id.digital, MESTRA);
+        assertEquals(0, cel.c.ve(a).getJSONArray("em").length());
+        assertEquals("{a.txt=falta}", estados(c, hd).toString());
+        c.restaura(hd, chaves(c, hd, "falta"), VAI, x -> { });
+        tab.c.sincroniza();
+        assertEquals("o mesmo arquivo, com o mesmo link", "aaa", texto(tab.c, a));
+    }
+
+    @Test public void dadosDeAppsFicamSeparados() throws Exception {
+        monta();
+        cel.c.gravaDoApp("Glaux", "a.json", new ByteArrayInputStream("1".getBytes()), 1);
+        tab.c.sincroniza();
+        tab.c.gravaDoApp("Glaux", "b.json", new ByteArrayInputStream("22".getBytes()), 2);
+        cel.c.sincroniza();
+        cel.c.gravaDoApp("Glaux", "a.json", new ByteArrayInputStream("333".getBytes()), 3);
+        tab.c.sincroniza();
+        assertEquals(2, tab.c.listaDoApp("Glaux").length());
+        assertEquals(0, tab.c.listaDoApp("Paperleaf").length());
+        assertEquals("333", texto(tab.c, tab.c.fichaDoApp("Glaux", "a.json").getString("id")));
+        String id = tab.c.fichaDoApp("Glaux", "a.json").getString("id");
+        recusa("Só o próprio app", () -> tab.c.lixeira(id, true));
+        recusa("Só o próprio app", () -> tab.c.muda(id, "x", null));
+        for (String ruim : new String[]{"../x", "a/b", ".x", ""}) recusa("não é aceito", () -> tab.c.gravaDoApp("Glaux", ruim, new ByteArrayInputStream(new byte[0]), 0));
+        tab.c.apagaDoApp("Glaux", "a.json");
+        cel.c.sincroniza();
+        assertEquals(1, cel.c.listaDoApp("Glaux").length());
+        assertEquals("não aparece na busca", 0, cel.c.lista("", false, "json").size());
+        espera("dado de app fica nos dois servidores", () -> {
+            cel.c.sincroniza();
+            return cel.c.ve(cel.c.fichaDoApp("Glaux", "b.json").getString("id")).getJSONArray("em").length() == 2;
+        });
+        // o que foi trocado ou apagado sai dos servidores só depois de 14 dias
+        tab.c.sincroniza();
+        long hoje = System.currentTimeMillis();
+        int antes = s1.s.deposito().blobs().size();
+        s1.s.deposito().cumpreDescartes(hoje + 13 * 86400000L);
+        assertEquals(antes, s1.s.deposito().blobs().size());
+        s1.s.deposito().cumpreDescartes(hoje + 15 * 86400000L);
+        s2.s.deposito().cumpreDescartes(hoje + 15 * 86400000L);
+        assertEquals(1, s1.s.deposito().blobs().size());
+        assertEquals("22", texto(cel.c, cel.c.fichaDoApp("Glaux", "b.json").getString("id")));
+        // arquivo comum não pode ser descartado por esse caminho
+        String comum = manda(cel.c, "", "tese.txt", "tese");
+        String arq = cel.c.ve(comum).getString("arq");
+        for (Srv s : new Srv[]{s1, s2}) {
+            new Ligacao(cel.id, "127.0.0.1:" + s.s.porta(), s.id.digital).manda("/descarta", new JSONObject().put("ids", new JSONArray().put(arq)));
+            s.s.deposito().cumpreDescartes(hoje + 99 * 86400000L);
+        }
+        assertEquals("tese", texto(cel.c, comum));
+    }
 }
