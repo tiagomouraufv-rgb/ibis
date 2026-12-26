@@ -362,7 +362,13 @@ public final class Cliente {
             String dele = Tls.digital(l.outro);
             byte[] xP = juncao(Cifra.deriva(Cifra.daSenha(senha, Util.deB64(s.getString("salP"))), "convite"), c), xM = juncao(Cifra.deriva(Cifra.daSenha(senha, Util.deB64(s.getString("salM"))), "convite"), c);
             JSONObject provas = new JSONObject().put("p", Convite.prova(Cifra.deriva(xP, "prova"), "entra", eu.digital, dele)).put("m", Convite.prova(Cifra.deriva(xM, "prova"), "entra", eu.digital, dele));
-            JSONObject r = l.manda("/entra", new JSONObject().put("id", c.id()).put("provas", provas).put("cert", Util.b64(eu.certificado.getEncoded())).put("nome", nome).put("sistema", sistema));
+            JSONObject r;
+            try {
+                r = l.manda("/entra", new JSONObject().put("id", c.id()).put("provas", provas).put("cert", Util.b64(eu.certificado.getEncoded())).put("nome", nome).put("sistema", sistema));
+            } catch (Ligacao.Recusado senhaErrada) {
+                // para aqui: o mesmo servidor pode aparecer em vários endereços, e um erro só gastaria várias tentativas
+                throw new Aviso(senhaErrada.getMessage());
+            }
             JSONObject caixa = null;
             for (byte[] x : new byte[][]{xP, xM}) try {
                 caixa = new JSONObject(new String(Cifra.abre(Cifra.deriva(x, "caixa"), Util.deB64(r.getString("caixa")), "caixa"), StandardCharsets.UTF_8));
@@ -373,7 +379,9 @@ public final class Cliente {
             if (!e.nuvem.equals(caixa.getString("nuvem")) || !e.ativo(dele) || !e.ativo(eu.digital)) throw new Aviso("O servidor não provou ser desta nuvem.");
             comeca(Util.deB64(caixa.getString("chave")), e, r.optJSONObject("enderecos"));
             return;
-        } catch (Ligacao.Recusado | Aviso e) {
+        } catch (Aviso e) {
+            throw e;
+        } catch (Ligacao.Recusado e) {
             falha = e;
         } catch (IOException naoRespondeu) { }
         throw falha;

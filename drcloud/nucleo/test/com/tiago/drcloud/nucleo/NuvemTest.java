@@ -547,4 +547,15 @@ public class NuvemTest {
         assertEquals("2026-12-21", Cliente.semana("2026-12-27"));
         assertEquals("2026-12-28", Cliente.semana("2026-12-28"));
     }
+
+    @Test public void umErroDeSenhaGastaUmaTentativaSo() throws Exception {
+        monta();
+        Apa novo = aparelho("Novo");
+        // o mesmo servidor em dois endereços, como acontece com Wi-Fi e Tailscale
+        String c = codigo(cel.c.convida(), s1) + ",127.0.0.2:" + s1.s.porta() + ",127.0.0.1:" + s2.s.porta();
+        recusa("Restam 4", () -> novo.c.entra(c, "errada"));
+        recusa("Restam 3", () -> novo.c.entra(c, "errada"));
+        novo.c.entra(c, PAR);
+        assertTrue(novo.c.naNuvem());
+    }
 }

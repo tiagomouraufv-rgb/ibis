@@ -10,8 +10,8 @@ falhou() { fim; tail -5 ../telas/log.txt; echo "::error::$1 $(echo "$2" | sed 's
 adb install -r n0.apk > /dev/null; adb install -r teste.apk > /dev/null
 for t in usaANuvem guardaOsArquivos; do
   adb shell pm clear $P > /dev/null
-  adb shell am instrument -w -e prefixo $t -e class "$P.FluxoTest#$t" $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1
-  grep -q '^OK (1 test)' r.txt || falhou "$t falhou." "$(cat r.txt)"
+  timeout 420 adb shell am instrument -w -e prefixo $t -e class "$P.FluxoTest#$t" $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1
+  grep -q '^OK (1 test)' r.txt || { adb exec-out screencap -p > ../telas/$t-fim.png; falhou "$t falhou." "$(cat r.txt; adb logcat -d -s DrCloud:V AndroidRuntime:E chromium:I | tail -25)"; }
   echo "$t: certo"
 done
 # atualização: a primeira pede confirmação, a segunda vai sozinha (Android 12 ou mais novo); o servidor tem de voltar sozinho

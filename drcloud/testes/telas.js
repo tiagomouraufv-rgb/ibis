@@ -51,7 +51,7 @@ const AULA = path.join(__dirname, 'aula.webm'), M = 'exemplo-de-mestra', P = 'ex
   // adicionar aparelho
   await bt(A, 'Adicionar aparelho'); await A.waitForSelector('.qr'); await foto(A, 'convite'); const cod = await A.textContent('.dialogo .codigo');
   await bt(B, 'Entrar na minha nuvem'); await campo(B, 'c', cod.toLowerCase()); await Dl(B).locator('.pri').click();
-  await B.waitForSelector('[name=s]'); await campo(B, 's', 'errada'); await Dl(B).locator('.pri').click(); await B.waitForSelector('text=Restam 4'); await foto(B, 'senha-errada');
+  await B.waitForSelector('[name=s]'); await campo(B, 's', 'errada'); await Dl(B).locator('.pri').click(); await B.waitForSelector('.dialogo .erro:not([hidden])'); { const t = await B.textContent('.dialogo .erro'); ok(/Restam 4/.test(t), 'senha errada: ' + t); } await foto(B, 'senha-errada');
   await campo(B, 's', P); await Dl(B).locator('.pri').click(); await B.waitForSelector('nav');
   marca('entrou'); await A.waitForSelector('.dialogo', { state: 'detached' }); await A.waitForSelector('text=Não fui eu, desligar'); await foto(A, 'alerta');
   await bt(A, /^Fui eu/); await A.waitForSelector('text=Não fui eu, desligar', { state: 'detached' });

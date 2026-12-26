@@ -61,7 +61,7 @@ public class FluxoTest {
     private String js(String s) throws Exception {
         ArrayBlockingQueue<String> r = new ArrayBlockingQueue<>(1);
         in.runOnMainSync(() -> tela.web.evaluateJavascript("String(" + s + ")", r::offer));
-        String v = r.poll(20, TimeUnit.SECONDS);
+        String v = r.poll(10, TimeUnit.SECONDS);
         return v == null ? "" : String.valueOf(new org.json.JSONTokener(v).nextValue());
     }
 
@@ -70,7 +70,7 @@ public class FluxoTest {
     }
 
     private void espera(String oque, String condicao) throws Exception {
-        for (int i = 0; i < 200; i++) {
+        for (long fim = System.currentTimeMillis() + 60000; System.currentTimeMillis() < fim; ) {
             if (js(condicao).equals("true")) return;
             Thread.sleep(300);
         }
@@ -83,7 +83,7 @@ public class FluxoTest {
     }
 
     private void toca(String texto) throws Exception {
-        for (int i = 0; i < 100; i++) {
+        for (long fim = System.currentTimeMillis() + 30000; System.currentTimeMillis() < fim; ) {
             if (js("(()=>{const b=[...document.querySelectorAll('button:not([disabled])')].filter(x=>x.innerText.includes(" + q(texto) + ")).pop();if(!b)return 'nao';b.click();return 'sim'})()").equals("sim")) {
                 Thread.sleep(400);
                 return;
