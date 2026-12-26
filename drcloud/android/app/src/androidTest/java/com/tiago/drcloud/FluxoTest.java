@@ -70,6 +70,7 @@ public class FluxoTest {
     }
 
     private void espera(String oque, String condicao) throws Exception {
+        android.util.Log.i("FluxoTest", oque);
         for (long fim = System.currentTimeMillis() + 60000; System.currentTimeMillis() < fim; ) {
             if (js(condicao).equals("true")) return;
             Thread.sleep(300);
