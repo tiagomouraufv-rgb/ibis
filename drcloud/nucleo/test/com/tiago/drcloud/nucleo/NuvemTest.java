@@ -1,0 +1,550 @@
+package com.tiago.drcloud.nucleo;
+
+import static org.junit.Assert.*;
+
+import com.tiago.drcloud.json.JSONArray;
+import com.tiago.drcloud.json.JSONException;
+import com.tiago.drcloud.json.JSONObject;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import javax.net.ssl.SSLSocket;
+
+/** Dois servidores e vários aparelhos de verdade, na mesma máquina, com a rede e a cifra reais. */
+public class NuvemTest {
+    static final String MESTRA = "exemplo-de-mestra", PAR = "exemplo-par";
+    @Rule public TemporaryFolder t = new TemporaryFolder();
+    private final List<AutoCloseable> fim = new ArrayList<>();
+    private int farol;
+
+    @Before public void porta() throws IOException {
+        try (java.net.DatagramSocket s = new java.net.DatagramSocket()) {
+            farol = s.getLocalPort();
+        }
+    }
+
+    @After public void fecha() throws Exception {
+        for (AutoCloseable c : fim) c.close();
+    }
+
+    static class Avisos implements Cliente.Dono, Servico.Dono {
+        final List<String> l = Collections.synchronizedList(new ArrayList<>());
+
+        @Override public void avisa(String a, String b) {
+            l.add(a + ": " + b);
+        }
+
+        @Override public void mudou() { }
+
+        boolean tem(String s) {
+            return l.toString().contains(s);
+        }
+    }
+
+    static final class Srv {
+        Servico s;
+        File pasta;
+        Identidade id;
+        Avisos avisos = new Avisos();
+    }
+
+    static final class Apa {
+        Cliente c;
+        File pasta;
+        Identidade id;
+        Avisos avisos = new Avisos();
+    }
+
+    /** Selo de teste: um XOR, só para garantir que tudo passa por ele. */
+    static final Cliente.Selo SELO = new Cliente.Selo() {
+        @Override public byte[] fecha(byte[] b) {
+            byte[] r = b.clone();
+            for (int i = 0; i < r.length; i++) r[i] ^= 0x5a;
+            return r;
+        }
+
+        @Override public byte[] abre(byte[] b) {
+            return fecha(b);
+        }
+    };
+
+    Srv servidor(String nome) throws Exception {
+        Srv s = new Srv();
+        s.pasta = t.newFolder();
+        s.id = Identidade.nova();
+        liga(s, nome, 0);
+        return s;
+    }
+
+    void liga(Srv s, String nome, int porta) throws Exception {
+        s.s = new Servico(s.pasta, s.id, nome, porta, farol, s.avisos);
+        fim.add(s.s);
+    }
+
+    Apa aparelho(String nome) throws Exception {
+        Apa a = new Apa();
+        a.pasta = t.newFolder();
+        a.id = Identidade.nova();
+        a.c = new Cliente(a.pasta, a.id, SELO, nome, "Teste", farol, a.avisos);
+        return a;
+    }
+
+    static String codigo(Srv s) {
+        return "drcloud:c?" + Util.letras(s.s.abreJanela().segredo) + "&127.0.0.1:" + s.s.porta();
+    }
+
+    static String codigo(Convite c, Srv s) {
+        return "drcloud:c?" + Util.letras(c.segredo) + "&127.0.0.1:" + s.s.porta();
+    }
+
+    static byte[] bytes(int n) {
+        byte[] b = new byte[n];
+        new java.util.Random(n).nextBytes(b);
+        return b;
+    }
+
+    static byte[] le(Cliente c, String id, long de, long ate) throws IOException {
+        try (InputStream in = c.abre(id, null, de, ate)) {
+            return Util.tudo(in, 100 << 20);
+        }
+    }
+
+    static void recusa(String trecho, Coisa c) throws Exception {
+        try {
+            c.faz();
+        } catch (IOException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains(trecho));
+            return;
+        }
+        fail("devia recusar: " + trecho);
+    }
+
+    interface Coisa {
+        void faz() throws Exception;
+    }
+
+    Srv s1, s2;
+    Apa cel, tab;
+
+    /** Celular cria a nuvem com dois servidores e adiciona o tablet com a senha de pareamento. */
+    String monta() throws Exception {
+        s1 = servidor("Fold 4");
+        s2 = servidor("Note 10");
+        cel = aparelho("Celular");
+        String rec = cel.c.cria(MESTRA, PAR);
+        cel.c.incluiServidor(codigo(s1), "");
+        cel.c.incluiServidor(codigo(s2), "");
+        tab = aparelho("Tablet");
+        tab.c.entra(codigo(cel.c.convida(), s1), PAR);
+        return rec;
+    }
+
+    @Test public void usoCompleto() throws Exception {
+        monta();
+        assertEquals(2, tab.c.sincroniza());
+        // aceito no Fold 4, vale no Note 10 sem fazer mais nada
+        assertTrue(s2.s.elenco().ativo(tab.id.digital));
+        assertTrue(s1.avisos.tem("Tablet foi adicionado"));
+        assertTrue(s2.avisos.tem("Tablet foi adicionado"));
+        cel.c.sincroniza();
+        assertTrue(cel.avisos.tem("Tablet foi adicionado"));
+        assertEquals(1, cel.c.alertas().size());
+        cel.c.leu(cel.c.alertas().get(0).getString("id"));
+        assertEquals(0, cel.c.alertas().size());
+        assertEquals("quem entrou não recebe alerta dele mesmo", 0, tab.c.alertas().size());
+
+        String curso = cel.c.criaPasta("", "Curso"), aula = cel.c.criaPasta(curso, "Eletromagnetismo");
+        for (int n : new int[]{0, 1, Cifra.BLOCO - 1, Cifra.BLOCO, Cifra.BLOCO + 1, 64 * Cifra.BLOCO, 64 * Cifra.BLOCO + 1, 9_000_000}) {
+            byte[] b = bytes(n);
+            String id = cel.c.envia(new ByteArrayInputStream(b), "Aula ção " + n + ".mp4", aula, n, null);
+            tab.c.sincroniza();
+            JSONObject f = tab.c.ve(id);
+            assertEquals(n, f.getLong("tam"));
+            assertEquals("Aula ção " + n + ".mp4", f.getString("nome"));
+            assertArrayEquals(b, le(tab.c, id, 0, n));
+            // pular para o meio, como em um vídeo
+            for (int[] r : new int[][]{{n / 3, n / 2}, {Math.max(0, n - 10), n}, {n / 2, n / 2}, {Math.min(n, Cifra.BLOCO), n}})
+                assertArrayEquals(Arrays.copyOfRange(b, r[0], Math.max(r[0], r[1])), le(tab.c, id, r[0], Math.max(r[0], r[1])));
+        }
+        assertEquals(8, tab.c.lista(aula, false, "").size());
+        assertEquals("[Curso, Eletromagnetismo]", tab.c.caminho(aula).stream().map(o -> o.getString("nome")).collect(Collectors.toList()).toString());
+        assertEquals(8, tab.c.lista("", false, "CAO").size());
+
+        // registro da semana: os dois aparecem, sem nome de arquivo
+        JSONObject reg = cel.c.registro();
+        assertEquals(2, reg.getJSONArray("servidores").length());
+        JSONObject sem = reg.getJSONObject("semanas").getJSONObject(reg.getJSONObject("semanas").keys().next());
+        assertTrue(sem.getJSONObject(cel.id.digital).getLong("enviou") > 9_000_000);
+        assertTrue(sem.getJSONObject(tab.id.digital).getLong("recebeu") > 9_000_000);
+        assertFalse(reg.toString().contains("Aula"));
+    }
+
+    @Test public void servidorNaoLeNada() throws Exception {
+        String rec = monta();
+        String pasta = cel.c.criaPasta("", "PASTASECRETA");
+        String id = cel.c.envia(new ByteArrayInputStream("CONTEUDOSECRETO".getBytes()), "NOMESECRETO.txt", pasta, 15, null);
+        cel.c.guarda(id, null);
+        byte[] k = new JSONObject(new String(SELO.abre(Files.readAllBytes(new File(cel.pasta, "cofre.bin").toPath())), StandardCharsets.UTF_8)).getString("chave").getBytes();
+        for (File d : new File[]{s1.pasta, s2.pasta, cel.pasta}) try (Stream<Path> l = Files.walk(d.toPath())) {
+            for (Path p : l.filter(Files::isRegularFile).collect(Collectors.toList())) {
+                String s = new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1);
+                for (String x : new String[]{"SECRET", MESTRA, PAR, rec.replace("-", ""), rec, new String(k)}) assertFalse(p + " mostra " + x, s.contains(x));
+            }
+        }
+    }
+
+    @Test public void arquivoAdulteradoNoServidorEPercebido() throws Exception {
+        monta();
+        int n = 5 * Cifra.BLOCO + 100;
+        String id = cel.c.envia(new ByteArrayInputStream(bytes(n)), "medidas.csv", "", n, null);
+        Srv s = s1.s.deposito().blobs().isEmpty() ? s2 : s1;
+        String b = s.s.deposito().blobs().keySet().iterator().next();
+        File f = new File(s.pasta, "arquivos/" + b.substring(0, 2) + "/" + b);
+        byte[] bom = Files.readAllBytes(f.toPath());
+        // um bit trocado
+        try (RandomAccessFile o = new RandomAccessFile(f, "rw")) {
+            o.seek(2L * Cifra.CHEIO + 500);
+            o.write(bom[2 * Cifra.CHEIO + 500] ^ 1);
+        }
+        assertEquals(Cifra.BLOCO, le(cel.c, id, 0, Cifra.BLOCO).length);
+        recusa("alterado", () -> le(cel.c, id, 0, n));
+        // dois blocos trocados de lugar
+        byte[] x = bom.clone();
+        System.arraycopy(bom, 0, x, Cifra.CHEIO, Cifra.CHEIO);
+        System.arraycopy(bom, Cifra.CHEIO, x, 0, Cifra.CHEIO);
+        Files.write(f.toPath(), x);
+        recusa("alterado", () -> le(cel.c, id, 0, n));
+        recusa("alterado", () -> cel.c.guarda(id, null));
+        Files.write(f.toPath(), bom);
+        assertArrayEquals(bytes(n), le(cel.c, id, 0, n));
+    }
+
+    @Test public void senhaErradaCincoVezesCancela() throws Exception {
+        monta();
+        Convite v = cel.c.convida();
+        Apa x = aparelho("Intruso");
+        String c = codigo(v, s1);
+        recusa("Restam 4", () -> x.c.entra(c, "errada-1"));
+        recusa("Restam 3", () -> x.c.entra(c, "errada-2"));
+        recusa("Restam 2", () -> x.c.entra(c, "errada-3"));
+        recusa("Resta 1", () -> x.c.entra(c, "errada-4"));
+        recusa("cancelado", () -> x.c.entra(c, "errada-5"));
+        recusa("não vale mais", () -> x.c.entra(c, PAR));
+        assertFalse(s1.s.elenco().ativo(x.id.digital));
+        assertTrue(s1.avisos.tem("Erraram a senha"));
+        tab.c.sincroniza();
+        assertTrue(tab.avisos.tem("Erraram a senha"));
+        // sem código não há o que tentar, mesmo com a senha certa
+        recusa("não vale mais", () -> x.c.entra("drcloud:c?AAAABBBBCCCCDDDD&127.0.0.1:" + s1.s.porta(), PAR));
+        // a senha mestra também adiciona, e o código só serve uma vez
+        Convite v2 = cel.c.convida();
+        x.c.entra(codigo(v2, s2), MESTRA);
+        Apa y = aparelho("Outro");
+        recusa("não vale mais", () -> y.c.entra(codigo(v2, s2), PAR));
+    }
+
+    @Test public void desligarValeEmTodosELimpaOAparelho() throws Exception {
+        monta();
+        String id = cel.c.envia(new ByteArrayInputStream(bytes(300000)), "a.bin", "", 300000, null);
+        tab.c.sincroniza();
+        tab.c.guarda(id, null);
+        cel.c.sincroniza();
+        cel.c.esqueceMestra();
+        recusa("Digite a senha mestra", () -> cel.c.desliga(tab.id.digital, ""));
+        recusa("Senha mestra errada", () -> cel.c.desliga(tab.id.digital, PAR));
+        // o Note 10 está fora do ar na hora do desligamento
+        int p2 = s2.s.porta();
+        s2.s.close();
+        cel.c.desliga(tab.id.digital, MESTRA);
+        assertFalse(s1.s.elenco().ativo(tab.id.digital));
+        liga(s2, "Note 10", p2);
+        assertTrue("ainda não soube", s2.s.elenco().ativo(tab.id.digital));
+        s2.s.fala(); // conversa entre servidores, sem nenhum aparelho por perto
+        assertFalse(s2.s.elenco().ativo(tab.id.digital));
+
+        for (Srv s : new Srv[]{s1, s2}) {
+            Ligacao l = new Ligacao(tab.id, "127.0.0.1:" + s.s.porta(), s.id.digital);
+            for (String c : new String[]{"/estado", "/fichas", "/arquivos", "/registro"}) recusa("desligado", () -> l.pega(c));
+            String b = "0123456789abcdef0123456789abcdef";
+            recusa("desligado", () -> l.trecho(b, 0, 10));
+            recusa("desligado", () -> l.pedaco(b, 0, new byte[4], 4, Util.shaHex(new byte[4])));
+        }
+        tab.c.sincroniza();
+        assertFalse(tab.c.naNuvem());
+        assertTrue(tab.c.expulso().contains("desligado"));
+        assertEquals(0, new File(tab.pasta, "guardados").list().length);
+        assertFalse(new File(tab.pasta, "cofre.bin").exists());
+        // com a mesma identidade não volta, nem com código e senha certos
+        recusa("Não foi possível", () -> tab.c.entra(codigo(cel.c.convida(), s1), PAR));
+    }
+
+    @Test public void listaDeAparelhosNaoAceitaFalsificacao() throws Exception {
+        monta();
+        Identidade ladrao = Identidade.nova();
+        Elenco e = s1.s.elenco();
+        JSONObject corpo = new JSONObject().put("tipo", "aparelho").put("nuvem", e.nuvem).put("t", System.currentTimeMillis()).put("cert", Util.b64(ladrao.certificado.getEncoded())).put("nome", "x");
+        // assinado por ele mesmo, por um aparelho comum dizendo ser a mestra, e por um servidor sem convite
+        assertFalse(e.junta(Elenco.assina(corpo, ladrao.chave, ladrao.digital)));
+        assertFalse(e.junta(Elenco.assina(corpo, tab.id.chave, "mestra")));
+        assertFalse(e.junta(Elenco.assina(corpo, tab.id.chave, tab.id.digital)));
+        assertFalse(e.junta(Elenco.assina(corpo, s2.id.chave, s2.id.digital)));
+        // servidor reaproveitando o convite de outro aparelho
+        for (JSONObject o : e.eventos()) {
+            JSONObject c = new JSONObject(o.getString("c"));
+            if (c.has("convite")) assertFalse(e.junta(Elenco.assina(new JSONObject(corpo.toString()).put("convite", c.getJSONObject("convite")), s2.id.chave, s2.id.digital)));
+        }
+        // aparelho comum tentando desligar outro ou mudar ajuste sem a senha mestra
+        assertFalse(e.junta(Elenco.assina(new JSONObject().put("tipo", "desliga").put("nuvem", e.nuvem).put("t", 1).put("alvo", cel.id.digital), tab.id.chave, tab.id.digital)));
+        assertFalse(e.junta(Elenco.assina(new JSONObject().put("tipo", "desliga").put("nuvem", e.nuvem).put("t", 1).put("alvo", s1.id.digital), s2.id.chave, s2.id.digital)));
+        // texto mudado depois de assinado
+        for (JSONObject o : e.eventos()) assertFalse(e.junta(new JSONObject(o.toString()).put("c", o.getString("c").replace("Tablet", "Tablex").replace("Celular", "Celulax").replace("Fold", "Folx").replace("Note", "Nota") + " ")));
+        assertEquals(2, e.membros().stream().filter(m -> !m.servidor).count());
+        // e pela rede, desconhecido não lê nem a lista
+        Ligacao l = new Ligacao(ladrao, "127.0.0.1:" + s1.s.porta(), s1.id.digital);
+        for (String c : new String[]{"/estado", "/fichas", "/arquivos", "/registro"}) recusa("não é desta nuvem", () -> l.pega(c));
+        recusa("não é desta nuvem", () -> l.manda("/eventos", new JSONObject().put("tenho", new JSONArray())));
+        recusa("não vale mais", () -> l.manda("/apresenta", new JSONObject().put("id", "x").put("prova", "x")));
+        recusa("código novo", () -> l.manda("/adota", new JSONObject().put("eventos", e.eventos())));
+        // aparelho da nuvem, mas sem a mestra, não apaga arquivos de vez
+        Ligacao lt = new Ligacao(tab.id, "127.0.0.1:" + s1.s.porta(), s1.id.digital);
+        JSONObject ordem = new JSONObject().put("tipo", "apagar").put("nuvem", e.nuvem).put("t", 1).put("arquivos", new JSONArray());
+        recusa("senha mestra", () -> lt.manda("/apagar", new JSONObject().put("ordem", Elenco.assina(ordem, tab.id.chave, "mestra"))));
+    }
+
+    /** Um intruso na rede repassa tudo entre o aparelho novo e o servidor, com o certificado dele no meio. */
+    @Test public void intrusoNoMeioNaoConsegueEntrar() throws Exception {
+        monta();
+        Identidade meio = Identidade.nova();
+        Ligacao real = new Ligacao(meio, "127.0.0.1:" + s1.s.porta(), null);
+        List<String> viu = Collections.synchronizedList(new ArrayList<>());
+        Http h = new Http(Tls.servidor(meio), 0, p -> {
+            JSONObject j = p.metodo.equals("POST") ? p.json() : null;
+            viu.add(String.valueOf(j));
+            try {
+                return Http.Resposta.json(200, j == null ? real.pega(p.caminho) : real.manda(p.caminho, j));
+            } catch (Ligacao.Recusado r) {
+                return Http.Resposta.json(r.codigo, r.resposta);
+            }
+        });
+        fim.add(h::fecha);
+        Convite v = cel.c.convida();
+        Apa novo = aparelho("Novo");
+        recusa("Senha errada", () -> novo.c.entra("drcloud:c?" + Util.letras(v.segredo) + "&127.0.0.1:" + h.numero(), PAR));
+        assertFalse(s1.s.elenco().ativo(meio.digital));
+        assertFalse(viu.toString().contains(Util.letras(v.segredo)));
+        assertFalse(viu.toString().contains(PAR));
+        // o mesmo golpe na hora de incluir um servidor
+        Srv s3 = servidor("Terceiro");
+        Ligacao real3 = new Ligacao(meio, "127.0.0.1:" + s3.s.porta(), null);
+        Http h3 = new Http(Tls.servidor(meio), 0, p -> {
+            try {
+                return Http.Resposta.json(200, p.metodo.equals("POST") ? real3.manda(p.caminho, p.json()) : real3.pega(p.caminho));
+            } catch (Ligacao.Recusado r) {
+                return Http.Resposta.json(r.codigo, r.resposta);
+            }
+        });
+        fim.add(h3::fecha);
+        recusa("não confere", () -> cel.c.incluiServidor("drcloud:c?" + Util.letras(s3.s.abreJanela().segredo) + "&127.0.0.1:" + h3.numero(), MESTRA));
+        assertNull(s3.s.elenco());
+        // servidor falso no endereço conhecido: o aparelho nem conversa
+        assertNull(Ligacao.acha(cel.id, s1.id.digital, new JSONObject().put("ips", Collections.singletonList("127.0.0.1")).put("p", h.numero()), 9));
+    }
+
+    @Test public void soTls13ComCertificado() throws Exception {
+        monta();
+        InetAddress aqui = InetAddress.getByName("127.0.0.1");
+        for (String versao : new String[]{"TLSv1.2", "TLSv1.3"}) {
+            javax.net.ssl.SSLContext c = javax.net.ssl.SSLContext.getInstance("TLS");
+            // 1.2 com certificado, 1.3 sem certificado: nenhum dos dois pode funcionar
+            c.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                @Override public void checkClientTrusted(java.security.cert.X509Certificate[] x, String a) { }
+                @Override public void checkServerTrusted(java.security.cert.X509Certificate[] x, String a) { }
+                @Override public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+            }}, null);
+            try (SSLSocket s = (SSLSocket) c.getSocketFactory().createSocket(aqui, s1.s.porta())) {
+                s.setEnabledProtocols(new String[]{versao});
+                s.setSoTimeout(4000);
+                s.getOutputStream().write("GET /estado HTTP/1.1\r\n\r\n".getBytes());
+                assertTrue(versao, s.getInputStream().read() < 0);
+            } catch (IOException esperado) { }
+        }
+        try (Socket s = new Socket(aqui, s1.s.porta())) {
+            s.setSoTimeout(4000);
+            s.getOutputStream().write("GET /estado HTTP/1.1\r\n\r\n".getBytes());
+            byte[] b = new byte[200];
+            int n = Math.max(0, s.getInputStream().read(b));
+            assertFalse(new String(b, 0, n, StandardCharsets.ISO_8859_1).contains("HTTP"));
+        } catch (IOException esperado) { }
+    }
+
+    @Test public void chaveDeRecuperacao() throws Exception {
+        String rec = monta();
+        String id = cel.c.envia(new ByteArrayInputStream(bytes(200000)), "tese.pdf", "", 200000, null);
+        // perdeu tudo: aparelho novo, código na tela do servidor e a chave de papel
+        Apa novo = aparelho("Celular novo");
+        recusa("alguma letra", () -> novo.c.recupera(codigo(s1), rec.substring(0, rec.length() - 1) + (rec.endsWith("A") ? "B" : "A"), "outra-mestra-boa", "outra-par"));
+        recusa("não é a desta nuvem", () -> novo.c.recupera(codigo(s1), aparelho("z").c.cria(MESTRA, PAR), "outra-mestra-boa", "outra-par"));
+        String rec2 = novo.c.recupera(codigo(s1), rec.toLowerCase(), "outra-mestra-boa", "outra-par");
+        assertEquals(2, novo.c.sincroniza());
+        assertArrayEquals(bytes(200000), le(novo.c, id, 0, 200000));
+        novo.c.desliga(cel.id.digital, "outra-mestra-boa");
+        assertFalse(s1.s.elenco().ativo(cel.id.digital));
+        // a chave e as senhas antigas deixam de valer
+        Apa outro = aparelho("Outro");
+        recusa("trocada depois", () -> outro.c.recupera(codigo(s1), rec, "mais-uma-mestra", "mais-uma"));
+        recusa("Senha errada", () -> outro.c.entra(codigo(novo.c.convida(), s1), PAR));
+        outro.c.entra(codigo(novo.c.convida(), s1), "outra-par");
+        assertNotEquals(rec, rec2);
+    }
+
+    @Test public void trocaDeSenhas() throws Exception {
+        monta();
+        cel.c.esqueceMestra();
+        recusa("errada", () -> cel.c.trocaPareamento(PAR, "novo-par"));
+        cel.c.trocaPareamento(MESTRA, "novo-par");
+        recusa("diferentes", () -> cel.c.trocaPareamento("", MESTRA));
+        tab.c.sincroniza(); // o convite pode sair de qualquer aparelho
+        Apa x = aparelho("X");
+        recusa("Senha errada", () -> x.c.entra(codigo(tab.c.convida(), s1), PAR));
+        x.c.entra(codigo(tab.c.convida(), s1), "novo-par");
+        cel.c.sincroniza();
+        cel.c.trocaSenhas(MESTRA, "mestra-numero-2", "par-numero-2");
+        tab.c.sincroniza();
+        recusa("errada", () -> tab.c.mestra(MESTRA));
+        assertNotNull(tab.c.mestra("mestra-numero-2"));
+        recusa("pelo menos 10", () -> cel.c.trocaSenhas("mestra-numero-2", "curta", "par-numero-2"));
+    }
+
+    @Test public void versoesLixeiraEReligar() throws Exception {
+        monta();
+        String id = cel.c.envia(new ByteArrayInputStream("um".getBytes()), "nota.txt", "", 2, null);
+        assertEquals(id, cel.c.envia(new ByteArrayInputStream("dois".getBytes()), "NOTA.txt", "", 4, null));
+        tab.c.sincroniza();
+        assertEquals("dois", new String(le(tab.c, id, 0, 4)));
+        String velha = tab.c.ve(id).getJSONArray("velhas").getJSONObject(0).getString("arq");
+        try (InputStream in = tab.c.abre(id, velha, 0, 2)) {
+            assertEquals("um", new String(Util.tudo(in, 10)));
+        }
+        String p = tab.c.criaPasta("", "P");
+        tab.c.muda(id, "Nota nova.txt", p);
+        tab.c.lixeira(p, true);
+        cel.c.sincroniza();
+        assertEquals(0, cel.c.lista("", false, "").size());
+        assertEquals("dentro de pasta apagada não aparece na busca", 0, cel.c.lista("", false, "nota").size());
+        cel.c.lixeira(p, false);
+        assertEquals(1, cel.c.lista(p, false, "").size());
+        cel.c.lixeira(id, true);
+        cel.c.esqueceMestra();
+        recusa("Digite", () -> cel.c.esvazia(""));
+        assertEquals(2, s1.s.deposito().blobs().size() + s2.s.deposito().blobs().size());
+        assertEquals(1, cel.c.esvazia(MESTRA));
+        assertEquals(0, s1.s.deposito().blobs().size() + s2.s.deposito().blobs().size());
+
+        // tudo continua lá depois de fechar e abrir o servidor e o app
+        String id2 = cel.c.envia(new ByteArrayInputStream(bytes(70000)), "fica.bin", "", 70000, null);
+        int porta1 = s1.s.porta(), porta2 = s2.s.porta();
+        s1.s.close();
+        s2.s.close();
+        assertEquals(0, tab.c.sincroniza());
+        Cliente de_novo = new Cliente(cel.pasta, cel.id, SELO, "Celular", "Teste", farol, cel.avisos);
+        assertFalse(de_novo.ve(id2).optBoolean("abre"));
+        assertEquals("mostra onde está mesmo com tudo desligado", 1, de_novo.ve(id2).getJSONArray("em").length());
+        String offline = de_novo.criaPasta("", "Feita sem rede");
+        liga(s1, "Fold 4", porta1);
+        liga(s2, "Note 10", porta2);
+        assertEquals(2, de_novo.sincroniza());
+        tab.c.sincroniza();
+        assertEquals("Feita sem rede", tab.c.ve(offline).getString("nome"));
+        assertArrayEquals(bytes(70000), le(tab.c, id2, 0, 70000));
+        de_novo.guarda(id2, null);
+        s1.s.close();
+        s2.s.close();
+        assertArrayEquals("sem servidor nenhum", bytes(70000), le(de_novo, id2, 0, 70000));
+        recusa("desligado ou fora da rede", () -> le(tab.c, id2, 0, 70000));
+    }
+
+    @Test public void envioContinuaQuandoOServidorCai() throws Exception {
+        monta();
+        int porta1 = s1.s.porta(), porta2 = s2.s.porta(), n = 20_000_000;
+        byte[] b = bytes(n);
+        Thread[] quem = new Thread[1];
+        String id = cel.c.envia(new ByteArrayInputStream(b), "grande.mp4", "", n, feito -> {
+            if (quem[0] == null) {
+                s1.s.close();
+                s2.s.close();
+                (quem[0] = new Thread(() -> {
+                    try {
+                        Thread.sleep(1500);
+                        liga(s1, "Fold 4", porta1);
+                        liga(s2, "Note 10", porta2);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                })).start();
+            }
+            return true;
+        });
+        tab.c.sincroniza();
+        assertArrayEquals(b, le(tab.c, id, 0, n));
+        recusa("cancelado", () -> cel.c.envia(new ByteArrayInputStream(b), "c.bin", "", n, x -> false));
+        recusa("não foi lido até o fim", () -> cel.c.envia(new ByteArrayInputStream(b), "d.bin", "", n + 1, null));
+        tab.c.sincroniza();
+        assertEquals(1, tab.c.lista("", false, "").size());
+    }
+
+    @Test public void desligaSozinhoQuemFicaParado() throws Exception {
+        monta();
+        long daqui40 = System.currentTimeMillis() + 40 * 86400000L;
+        s1.s.fala();
+        s1.s.desligaParados(daqui40);
+        assertTrue("vem desativado", s1.s.elenco().ativo(tab.id.digital));
+        cel.c.ajusta("parado", "30", MESTRA);
+        s1.s.desligaParados(System.currentTimeMillis());
+        assertTrue(s1.s.elenco().ativo(tab.id.digital));
+        s1.s.desligaParados(daqui40);
+        assertTrue("sem falar com o outro servidor há mais de um dia, não arrisca", s1.s.elenco().ativo(tab.id.digital));
+        long limite = System.currentTimeMillis() + 30 * 86400000L + 3600000L;
+        s2.s.close();
+        // só um servidor na lista ativa: pode decidir
+        cel.c.desliga(s2.id.digital, MESTRA);
+        s1.s.desligaParados(limite);
+        assertFalse(s1.s.elenco().ativo(tab.id.digital));
+    }
+
+    @Test public void jsonEstranhoNaoDerruba() {
+        for (String s : new String[]{"", "{", "[1,", "{\"a\":}", "{\"a\" 1}", "{} x", "\"\\u12\"", "{\"a\":1e}", "nul", new String(new char[90]).replace('\0', '[')})
+            try {
+                new JSONObject(s);
+                fail(s);
+            } catch (JSONException certo) { }
+        JSONObject o = new JSONObject().put("ção \"\\\n\u2028", "x\t\u0001😀").put("n", -5L).put("l", Arrays.asList("a", true)).put("d", 0.5);
+        assertEquals(o.toString(), new JSONObject(o.toString()).toString());
+        assertEquals("letras", "AZ29", Util.letras(Util.deLetras("az29az29az29az29", 10)).substring(0, 4));
+        assertNull(Convite.le("ABCD"));
+        assertEquals("2026-12-21", Cliente.semana("2026-12-26"));
+        assertEquals("2026-12-21", Cliente.semana("2026-12-27"));
+        assertEquals("2026-12-28", Cliente.semana("2026-12-28"));
+    }
+}
