@@ -28,6 +28,7 @@ public final class Edicao {
     private final Cliente c;
     private final List<JSONObject> l = new ArrayList<>();
     private Thread vigia;
+    private boolean fechada;
 
     /** Cada item: {k, id, base (versão aberta), nome, t, s (hora e tamanho já enviados), sha, salvo, erro, outro}. */
     public Edicao(File pasta, Cliente c) throws IOException {
@@ -105,7 +106,7 @@ public final class Edicao {
 
     private synchronized void vigia() {
         synchronized (l) {
-            if (l.isEmpty() || vigia != null) return;
+            if (l.isEmpty() || vigia != null || fechada) return;
         }
         vigia = new Thread(() -> {
             try {
@@ -125,6 +126,12 @@ public final class Edicao {
         }, "edicao");
         vigia.setDaemon(true);
         vigia.start();
+    }
+
+    /** Para de vigiar, como quando o programa fecha. As cópias ficam e sobem na próxima vez. */
+    public synchronized void fecha() {
+        fechada = true;
+        if (vigia != null) vigia.interrupt();
     }
 
     /** Sobe o que foi salvo desde a última vez. */

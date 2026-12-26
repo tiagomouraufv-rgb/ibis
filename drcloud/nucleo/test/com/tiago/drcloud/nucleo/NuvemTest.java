@@ -645,6 +645,7 @@ public class NuvemTest {
         recusa("ainda não subiu", () -> e.termina(k, false));
         assertTrue(a.isFile());
         assertTrue(e.lista().get(0).optBoolean("falta"));
+        e.fecha(); // o app foi fechado: daqui em diante quem vigia é a outra
         liga(s1, "Fold 4", p1);
         liga(s2, "Note 10", p2);
         cel.c.sincroniza();
@@ -675,7 +676,10 @@ public class NuvemTest {
         cel.c.apagaVelhas(id, MESTRA);
         tab.c.sincroniza();
         assertNull(tab.c.ve(id).optJSONArray("velhas"));
-        assertEquals(2, s1.s.deposito().blobs().size() + s2.s.deposito().blobs().size());
+        espera("os servidores deviam ficar só com as duas versões atuais", () -> {
+            cel.c.sincroniza();
+            return s1.s.deposito().blobs().size() + s2.s.deposito().blobs().size() == 2;
+        });
     }
 
     @Test public void edicaoSomeQuandoOAparelhoEDesligado() throws Exception {
