@@ -1,7 +1,7 @@
 'use strict';
 const $ = i => document.getElementById(i);
 const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-const S = { est: {}, tela: 'arquivos', pasta: '', lixeira: false, busca: '', arq: null, itens: [], envios: [], tela_: '' };
+const S = { est: {}, tela: 'arquivos', pasta: '', lixeira: false, busca: '', arq: null, itens: [], envios: [], fins: {} };
 let conta = 0;
 
 async function api(acao, dados) {
@@ -302,7 +302,10 @@ async function atualizaTela(forca) {
     if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
     if (S.tela === 'seguranca' && (!S.reg || forca)) S.reg = await api('registro');
-    for (const t of S.est.tarefas) if (t.acabou && !t.erro && !t.fim) await api('limpaTarefa', { n: t.n });
+    for (const t of S.est.tarefas) if (t.acabou && !t.erro) { // deu certo: o aviso some sozinho
+      if (!S.fins[t.n]) S.fins[t.n] = Date.now();
+      if (!t.fim || Date.now() - S.fins[t.n] > 8000) await api('limpaTarefa', { n: t.n });
+    }
   } else { S.itens = []; S.arq = null; S.rev = -1; }
   if (S.janela && (!S.est.servidor || !S.est.servidor.codigo)) S.janela = null;
   desenha(forca);

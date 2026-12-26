@@ -1,0 +1,1 @@
+Primeira versão do Dr Cloud: celulares servidores, app de Android e programa para Windows. Enviar, ver, baixar e tocar vídeos; lista de aparelhos, alerta de aparelho novo, registro da semana e links de arquivos.

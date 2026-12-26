@@ -1,0 +1,79 @@
+plugins {
+    id 'com.android.application'
+}
+
+// A chave de assinatura NÃO fica no código: o GitHub Actions a abre com a senha do Secret LEITOR_KEYSTORE_PASS.
+def ksPath = System.getenv('LEITOR_KEYSTORE')
+def ksPass = System.getenv('LEITOR_KEYSTORE_PASS')
+def hasKey = ksPath && ksPass && new File(ksPath).exists()
+
+// uma versão só para o celular e o PC
+def versao = new Properties()
+file('../../pc/recursos/versao.properties').withInputStream { versao.load(it) }
+
+android {
+    namespace 'com.tiago.drcloud'
+    compileSdk 36
+
+    defaultConfig {
+        // nome interno: nunca mudar, senão a atualização vira outro aplicativo
+        applicationId 'com.tiago.drcloud'
+        minSdk 30
+        targetSdk 36
+        versionCode((System.getenv('DRCLOUD_CODIGO') ?: versao.codigo) as int)
+        versionName versao.nome
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    // o núcleo e as telas são os mesmos do programa do PC
+    sourceSets {
+        main {
+            java.srcDirs += '../../nucleo/src'
+            assets.srcDirs += '../../web'
+        }
+        androidTest {
+            assets.srcDirs += '../../testes'
+        }
+    }
+
+    signingConfigs {
+        if (hasKey) {
+            release {
+                storeFile file(ksPath)
+                storeType 'pkcs12'
+                storePassword ksPass
+                keyAlias 'leitor'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasKey) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // deixa todas as partes do Kotlin que as bibliotecas trazem na mesma versão
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+
+    androidTestImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+}

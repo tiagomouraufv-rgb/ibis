@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dr Cloud</string>
+    <color name="fundo">#132532</color>
+    <style name="Tema" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fundo</item>
+        <item name="android:colorPrimary">#132532</item>
+        <item name="android:colorAccent">#8FD6EA</item>
+    </style>
+</resources>

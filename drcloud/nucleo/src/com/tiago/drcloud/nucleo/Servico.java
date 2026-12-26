@@ -133,7 +133,7 @@ public final class Servico implements AutoCloseable {
         Janela j = janela;
         JSONObject r = new JSONObject().put("nome", nome).put("livre", dep.livre()).put("total", dep.total()).put("usado", dep.usado()).put("arquivos", dep.blobs().size())
                 .put("enderecos", Farol.meus()).put("naNuvem", e != null && e.ativo(eu.digital));
-        if (e != null) r.put("aparelhos", aparelhos(e, vistos(), eu.digital)).put("desligado", !e.ativo(eu.digital)).put("avisos", e.avisos());
+        if (e != null) r.put("aparelhos", aparelhos(e, vistos(), eu.digital)).put("desligado", e.membro(eu.digital) != null && !e.ativo(eu.digital)).put("avisos", e.avisos());
         if (j != null && j.vence > System.currentTimeMillis()) r.put("codigo", j.convite.codigo()).put("vence", j.vence);
         return r;
     }

@@ -1,0 +1,199 @@
+# Dr Cloud: testa o núcleo, o app Android e o programa do Windows; publica os dois quando a versão é nova.
+# A versão fica em drcloud/pc/recursos/versao.properties (vale para o celular e o PC).
+# O APK usa a mesma chave do Leitor: cifrada em android/leitor-release.p12.enc, com a senha só no Secret LEITOR_KEYSTORE_PASS.
+name: Dr Cloud
+
+on:
+  push:
+    branches: [main, claude/project-thread-560nlc]
+    paths:
+      - 'drcloud/**'
+      - '.github/workflows/drcloud.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drcloud-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: drcloud
+
+jobs:
+  nucleo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - run: bash pc/gera.sh "$RUNNER_TEMP/s"
+      - name: Testar a segurança e a conversa entre aparelhos
+        run: bash testes/nucleo.sh "$RUNNER_TEMP/s"
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Compilar
+        working-directory: drcloud/android
+        run: |
+          chmod +x gradlew
+          N=$(grep -oP 'codigo=\K\d+' ../pc/recursos/versao.properties)
+          set +e
+          ./gradlew --no-daemon lintDebug assembleDebug assembleDebugAndroidTest assembleRelease > log.txt 2>&1
+          rc=$?
+          tail -n 60 log.txt
+          if [ $rc -ne 0 ]; then
+            msg=$( { grep -E "error:|Error:|symbol: |location: |FAILED" log.txt | head -n 30; sed -n '/What went wrong/,+14p' log.txt; } | head -n 50 | sed 's/%/%25/g' | tr '\n' '|')
+            echo "::error::Falhou: $msg"
+            exit $rc
+          fi
+          set -e
+          cp app/build/outputs/apk/debug/app-debug.apk n0.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk teste.apk
+          for i in 1 2; do DRCLOUD_CODIGO=$((N + i)) ./gradlew --no-daemon -q assembleDebug; cp app/build/outputs/apk/debug/app-debug.apk n$i.apk; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks-de-teste
+          path: drcloud/android/*.apk
+
+  simulado:
+    needs: apk
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 36]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: apks-de-teste, path: drcloud/android }
+      - name: Permitir a aceleração do simulador
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Usar o app em um Android simulado
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash drcloud/testes/simulado.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telas-${{ matrix.api }}
+          path: drcloud/telas
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - name: Gerar o instalador
+        run: |
+          [ -z "${WIX:-}" ] || export PATH="$PATH:$(cygpath "$WIX")/bin"
+          S="$(cygpath -m "$RUNNER_TEMP")/s"
+          bash pc/gera.sh "$S" msi
+          mkdir -p "$S/nova/libs" "$S/nova/testlibs"; cp "$S"/libs/* "$S/nova/libs/"; cp "$S"/testlibs/* "$S/nova/testlibs/"
+          DRCLOUD_VERSAO=9.9.9 DRCLOUD_CODIGO=999 bash pc/gera.sh "$S/nova" msi
+          ls -la "$S"/msi "$S"/nova/msi
+      - name: Instalar e usar
+        shell: pwsh
+        run: |
+          Push-Location $env:RUNNER_TEMP; npm init -y | Out-Null; npm i playwright | Out-Null; npx playwright install chromium | Out-Null; Pop-Location
+          $env:NODE_PATH = "$env:RUNNER_TEMP\node_modules"
+          ./testes/windows.ps1 "$env:RUNNER_TEMP\s"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: ${{ runner.temp }}/s/msi/*.msi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telas-windows
+          path: ${{ runner.temp }}/s/fotos
+
+  # um arquivo só com as fotos das telas, para conferir sem baixar o simulador
+  telas:
+    needs: [simulado, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { pattern: 'telas-*', path: drcloud }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tar czf telas.tgz telas-*
+          gh release view drcloud-telas-de-teste >/dev/null 2>&1 || gh release create drcloud-telas-de-teste --prerelease --target "$GITHUB_SHA" --title "Dr Cloud: telas do teste automático" --notes "Não é o aplicativo."
+          gh release upload drcloud-telas-de-teste telas.tgz --clobber
+
+  publica:
+    needs: [nucleo, simulado, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Versão
+        id: v
+        run: |
+          V=$(grep -oP 'nome=\K[\d.]+' pc/recursos/versao.properties)
+          echo "ver=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$(grep -oP 'codigo=\K\d+' pc/recursos/versao.properties)" >> "$GITHUB_OUTPUT"
+          if gh release view "drcloud-v$V" >/dev/null 2>&1; then echo "$V já publicada; nada a fazer"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-java@v5
+        if: steps.v.outputs.skip != '1'
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/download-artifact@v5
+        if: steps.v.outputs.skip != '1'
+        with: { name: instalador, path: drcloud/msi }
+      - name: Gerar o APK assinado
+        if: steps.v.outputs.skip != '1'
+        working-directory: drcloud/android
+        env:
+          LEITOR_KEYSTORE_PASS: ${{ secrets.LEITOR_KEYSTORE_PASS }}
+        run: |
+          [ -n "$LEITOR_KEYSTORE_PASS" ] || { echo "::error::Falta o Secret LEITOR_KEYSTORE_PASS para assinar o APK."; exit 1; }
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in ../../android/leitor-release.p12.enc -out "$RUNNER_TEMP/k.p12" -pass env:LEITOR_KEYSTORE_PASS
+          export LEITOR_KEYSTORE="$RUNNER_TEMP/k.p12"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          rm -f "$LEITOR_KEYSTORE"
+          cp app/build/outputs/apk/release/app-release.apk "../DrCloud-${{ steps.v.outputs.ver }}.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs "../DrCloud-${{ steps.v.outputs.ver }}.apk" | grep SHA-256
+      - name: Publicar (aba Releases)
+        if: steps.v.outputs.skip != '1'
+        env:
+          VER: ${{ steps.v.outputs.ver }}
+          CODE: ${{ steps.v.outputs.code }}
+        run: |
+          APK="DrCloud-$VER.apk"; MSI="DrCloud-$VER.msi"; mv msi/*.msi "$MSI"
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/drcloud-v$VER"
+          um() { jq -n --arg u "$BASE/$1" --arg s "$(sha256sum "$1" | cut -d' ' -f1)" --argjson t "$(stat -c %s "$1")" '{url:$u, sha256:$s, tam:$t}'; }
+          jq -n --argjson c "$CODE" --arg v "$VER" --rawfile n novidades.txt --argjson a "$(um "$APK")" --argjson p "$(um "$MSI")" '{versionCode:$c, versionName:$v, notas:$n, apk:$a, pc:$p}' > versao.json
+          cat versao.json
+          gh release create "drcloud-v$VER" "$APK" "$MSI" --latest=false --target "$GITHUB_SHA" --title "Dr Cloud $VER" --notes-file novidades.txt
+          # os apps instalados procuram a versão nova sempre neste endereço
+          gh release view drcloud-atual >/dev/null 2>&1 || gh release create drcloud-atual --latest=false --target "$GITHUB_SHA" --title "Dr Cloud: versão atual" --notes "Usado pelos apps para procurar atualização. Para instalar, abra a versão mais nova do Dr Cloud nesta página."
+          gh release upload drcloud-atual versao.json --clobber

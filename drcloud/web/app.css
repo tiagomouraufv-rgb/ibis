@@ -15,7 +15,8 @@ button,.botao{font:600 16px/1.25 inherit;font-family:inherit;font-weight:600;fon
 button:hover{border-color:var(--mut)}
 button:disabled{opacity:.45;cursor:default}
 button:focus{outline:none}
-button:focus-visible,input:focus,select:focus{outline:3px solid var(--acc);outline-offset:2px}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input:focus,select:focus,textarea:focus{outline:3px solid var(--acc);outline-offset:2px}
 .pri{background:var(--pri);border-color:var(--pri);color:var(--onpri)}
 .risco{border-color:var(--bad);color:var(--bad)}
 .botoes{display:flex;flex-wrap:wrap;margin:-4px}

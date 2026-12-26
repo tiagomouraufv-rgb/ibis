@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Roda dentro do simulador (GitHub Actions): usa o app nos dois modos, atualiza por cima e traz as fotos das telas.
+P=com.tiago.drcloud
+cd "$(dirname "$0")/../android"
+A=app/build/outputs/apk
+mkdir -p ../telas
+N=$(grep -oP 'codigo=\K\d+' ../pc/recursos/versao.properties)
+fim() { adb pull /sdcard/Download/telas-drcloud ../telas > /dev/null; adb logcat -d -s DrCloud:V AndroidRuntime:E TestRunner:V chromium:I > ../telas/log.txt; }
+falhou() { fim; tail -5 ../telas/log.txt; echo "::error::$1 $(echo "$2" | sed 's/%/%25/g' | tr '\n' '|' | cut -c1-1500)"; exit 1; }
+adb install -r n0.apk > /dev/null; adb install -r teste.apk > /dev/null
+for t in usaANuvem guardaOsArquivos; do
+  adb shell pm clear $P > /dev/null
+  adb shell am instrument -w -e prefixo $t -e class "$P.FluxoTest#$t" $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1
+  grep -q '^OK (1 test)' r.txt || falhou "$t falhou." "$(cat r.txt)"
+  echo "$t: certo"
+done
+# atualização: a primeira pede confirmação, a segunda vai sozinha (Android 12 ou mais novo); o servidor tem de voltar sozinho
+adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+versao() { adb shell dumpsys package $P | grep -oP -m1 'versionCode=\K\d+'; }
+for i in 1 2; do
+  adb push n$i.apk /data/local/tmp/n.apk > /dev/null
+  adb shell "cat /data/local/tmp/n.apk | run-as $P sh -c 'mkdir -p files; cat > files/n$i.apk'"
+  adb shell am instrument -w -e class $P.AtualizaTest -e apk n$i.apk $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1 &
+  perguntou=nao
+  for t in $(seq 1 40); do
+    [ "$(versao)" = "$((N + i))" ] && break
+    adb shell uiautomator dump /sdcard/t.xml > /dev/null 2>&1
+    b=$(adb shell cat /sdcard/t.xml 2> /dev/null | grep -oP 'text="(Update|UPDATE|Install|INSTALL)"[^>]*bounds="\K[^"]+' | head -1)
+    if [ -n "$b" ]; then perguntou=sim; adb shell input tap $(echo "$b" | tr '][,' '   ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'); fi
+    sleep 1
+  done
+  [ "$(versao)" = "$((N + i))" ] || falhou "A atualização $i não entrou." "$(cat r.txt)"
+  voltou=nao
+  for t in $(seq 1 30); do adb shell dumpsys activity services $P | grep -q 'isForeground=true' && adb shell "ss -ltn 2>/dev/null || netstat -ltn" | grep -q ':8775' && voltou=sim && break; sleep 1; done
+  [ $voltou = sim ] || falhou "Depois da atualização $i, o servidor não voltou sozinho." "$(adb shell dumpsys activity services $P | head -20)"
+  echo "atualização $i: versão $(versao), perguntou: $perguntou, servidor voltou sozinho"
+done
+fim
+echo "::notice::Modos usar e servidor, atualização por cima e volta do servidor: certos."

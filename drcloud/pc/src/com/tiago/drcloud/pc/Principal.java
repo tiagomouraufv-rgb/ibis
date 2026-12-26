@@ -1,5 +1,7 @@
 package com.tiago.drcloud.pc;
 
+import com.sun.jna.platform.win32.Advapi32Util;
+import com.sun.jna.platform.win32.WinReg;
 import com.tiago.drcloud.json.JSONException;
 import com.tiago.drcloud.json.JSONObject;
 import com.tiago.drcloud.nucleo.Atualizacao;
@@ -65,7 +67,7 @@ public final class Principal implements Local.Casca, Cliente.Dono {
             System.setErr(s);
             System.setOut(s);
         }
-        String link = a.length > 0 && a[0].startsWith("drcloud:a?") ? a[0] : "";
+        String link = a.length > 0 && a[0].matches("drcloud:a\\?[0-9a-f]{32}(&t=\\d{1,6})?") ? a[0] : "";
         String outro = jaAberto(new File(pasta, "aberto.txt"));
         if (outro != null) {
             janela(pasta, outro, link);
@@ -124,6 +126,7 @@ public final class Principal implements Local.Casca, Cliente.Dono {
     }
 
     private void roda(String link) throws Exception {
+        registraLinks();
         ScheduledExecutorService r = Executors.newSingleThreadScheduledExecutor();
         // com a janela fechada, continua perto do relógio e avisa de aparelho novo
         r.scheduleWithFixedDelay(() -> {
@@ -192,11 +195,34 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         return null;
     }
 
+    /** O "Dr Cloud.exe" instalado, ou null quando o programa roda de outro jeito (testes). */
+    private static File executavel() {
+        File f = new File(new File(System.getProperty("java.home")).getParentFile(), "Dr Cloud.exe");
+        return f.isFile() ? f : null;
+    }
+
+    /** Faz o Windows abrir aqui os links drcloud: clicados em outros programas. Só para este usuário. */
+    private static void registraLinks() {
+        File exe = executavel();
+        if (!WINDOWS || exe == null) return;
+        try {
+            String k = "Software\\Classes\\drcloud";
+            Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, k);
+            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, k, "", "URL:Dr Cloud");
+            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, k, "URL Protocol", "");
+            Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, k + "\\shell\\open\\command");
+            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, k + "\\shell\\open\\command", "", "\"" + exe.getPath() + "\" \"%1\"");
+        } catch (RuntimeException semRegistro) {
+            System.err.println(semRegistro);
+        }
+    }
+
     private void instala(File msi) throws IOException {
         // instala por cima (as chaves e os arquivos ficam em outra pasta) e abre de novo
-        String exe = new File(System.getProperty("java.home")).getParentFile().getPath() + "\\Dr Cloud.exe";
+        File exe = executavel();
+        if (exe == null) throw new IOException("não é o programa instalado");
         File bat = new File(pasta, "atualiza.cmd");
-        Files.write(bat.toPath(), ("@echo off\r\nchcp 65001 >nul\r\ntimeout /t 2 /nobreak >nul\r\nmsiexec /i \"" + msi.getPath() + "\" /passive /norestart\r\nstart \"\" \"" + exe + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(bat.toPath(), ("@echo off\r\nchcp 65001 >nul\r\ntimeout /t 2 /nobreak >nul\r\nmsiexec /i \"" + msi.getPath() + "\" /passive /norestart\r\nstart \"\" \"" + exe.getPath() + "\"\r\n").getBytes(StandardCharsets.UTF_8));
         new ProcessBuilder("cmd", "/c", "start", "/min", "", bat.getPath()).start();
         sai();
     }
