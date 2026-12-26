@@ -14,10 +14,12 @@ VOLTA=/home/root/timarkable-sync/para-celular
 LOG=$BASE/sync.log
 # Leitor de Pesquisa: mesma pasta do Syncthing das notas; um "pacote" de texto por caderno
 #   app-nb-<id>.json (Leitor -> reMarkable) e leitor-nb-<id>.json (reMarkable -> Leitor)
-#   vão para o Leitor os cadernos com a etiqueta "Leitor" e os que vieram de lá
+#   vão para o Glaux (antigo Leitor) os cadernos com a etiqueta "Leitor" (Biblioteca), "Curso" ou "Pessoal"
+#   e os que vieram de lá. A etiqueta pode ter # na frente e ser escrita com maiúsculas ou minúsculas.
+#   estado/   = versão do Glaux que está aqui     enviado/ = última versão mandada     etiquetas/ = etiquetas mandadas
 LS=/home/root/leitor-sync
 LB=$BASE/leitor
-mkdir -p "$LB/estado" "$LB/enviado"
+mkdir -p "$LB/estado" "$LB/enviado" "$LB/etiquetas"
 mkdir -p "$BASE/compartilhados" "$BASE/enviado" "$BASE/estado" "$BASE/copias" "$VOLTA"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 lm_of() { sed -n 's/.*"lastModified": *"\([0-9]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
@@ -71,11 +73,19 @@ recibos() {
 # ---------- Leitor ----------
 temb64() { command -v base64 >/dev/null 2>&1; }
 
+# etiquetas do caderno inteiro (não as das páginas) que mandam para o Glaux
+etiquetas_de() {
+  sed -n '/"tags": *\[/,/\]/p' "$1" 2>/dev/null | grep -oiE '"name": *"#?(leitor|curso|pessoal)"' | sed 's/.*"#\{0,1\}\([^"#]*\)"$/\1/' | tr 'A-Z\n' 'a-z '
+}
+
 exportar_leitor() {
   [ -d "$LS" ] || return 0
   temb64 || { log "Leitor: falta o comando base64"; return 0; }
   lista=$( { ls "$LB/estado" 2>/dev/null
-             grep -il '"name": *"leitor"' "$X"/*.content 2>/dev/null | sed 's:.*/::; s:\.content$::'
+             grep -ilE '"name": *"#?leitor"' "$X"/*.content 2>/dev/null | sed 's:.*/::; s:\.content$::'
+             grep -ilE '"name": *"#?(curso|pessoal)"' "$X"/*.content 2>/dev/null | while read -r c; do
+               [ -n "$(etiquetas_de "$c")" ] && echo "$c" | sed 's:.*/::; s:\.content$::'
+             done
            } | sort -u)
   for id in $lista; do
     [ -f "$X/$id.metadata" ] && [ -f "$X/$id.content" ] || continue
@@ -84,10 +94,15 @@ exportar_leitor() {
     grep -q '"deleted": *true' "$X/$id.metadata" && continue
     lm=$(lm_of "$X/$id.metadata")
     [ -n "$lm" ] || continue
-    [ "$lm" = "$(cat "$LB/enviado/$id" 2>/dev/null)" ] && continue
+    et=$(etiquetas_de "$X/$id.content")
+    if [ "$lm" = "$(cat "$LB/enviado/$id" 2>/dev/null)" ]; then
+      # mesma versão: só manda de novo se a etiqueta mudou
+      [ -f "$LB/etiquetas/$id" ] && [ "$et" = "$(cat "$LB/etiquetas/$id")" ] && continue
+    fi
+    base=$(cat "$LB/estado/$id" 2>/dev/null); [ -n "$base" ] || base=0
     tmp="$LS/.syncthing.leitor-nb-$id.json.tmp"
     {
-      printf '{"app":"rm2","kind":"rm-notebook","v":1,"id":"%s","modified":%s,"origem":"remarkable","files":[\n' "$id" "$lm"
+      printf '{"app":"rm2","kind":"rm-notebook","v":1,"id":"%s","modified":%s,"base":%s,"origem":"remarkable","files":[\n' "$id" "$lm" "$base"
       sep=''
       for f in "$X/$id.content" "$X/$id.metadata" "$X/$id"/*.rm "$X/$id"/*/*.png; do
         [ -f "$f" ] || continue
@@ -99,6 +114,7 @@ exportar_leitor() {
       printf ']}\n'
     } > "$tmp" && mv "$tmp" "$LS/leitor-nb-$id.json"
     echo "$lm" > "$LB/enviado/$id"
+    echo "$et" > "$LB/etiquetas/$id"
     log "enviado ao Leitor: $id"
   done
 }
@@ -113,6 +129,10 @@ pendentes_leitor() {
     [ -n "$mod" ] || continue
     [ "$mod" = "$(cat "$LB/estado/$id" 2>/dev/null)" ] && continue
     grep -q '^\]}' "$f" || continue          # ainda chegando pelo Syncthing
+    # escrito aqui depois da última troca e o Glaux ainda não juntou: espera a versão que já traz as duas partes
+    recv=$(sed -n '1s/.*"recv": *\([0-9]*\).*/\1/p' "$f")
+    env=$(cat "$LB/enviado/$id" 2>/dev/null); est=$(cat "$LB/estado/$id" 2>/dev/null)
+    if [ -n "$recv" ] && [ -n "$env" ] && [ "$env" != "$est" ] && [ "$env" != "$recv" ]; then log "esperando o Glaux juntar: $id"; continue; fi
     echo "$id"
   done
 }
@@ -127,6 +147,9 @@ importar_leitor() {
       cp -a "$X/$id".* "$d/" 2>/dev/null
       [ -d "$X/$id" ] && cp -a "$X/$id" "$d/"
     fi
+    # o caderno continua na pasta e nos favoritos em que estava no reMarkable
+    pasta=$(sed -n 's/.*"parent": *"\([0-9a-z-]*\)".*/\1/p' "$X/$id.metadata" 2>/dev/null | head -n 1)
+    fav=$(sed -n 's/.*"pinned": *\(true\).*/\1/p' "$X/$id.metadata" 2>/dev/null | head -n 1)
     rm -rf "$X/$id" "$X/$id.thumbnails" "$X/$id.pagedata" "$X/$id.highlights" "$X/$id.textconversion"
     mkdir -p "$X/$id"
     sed -n 's/^,\{0,1\}\["\([^"]*\)","\([^"]*\)"\]$/\1 \2/p' "$f" | while read -r path b64; do
@@ -135,7 +158,10 @@ importar_leitor() {
       case "$path" in */*) mkdir -p "$X/${path%/*}" ;; esac
       echo "$b64" | base64 -d > "$X/$path"
     done
+    [ -n "$pasta" ] && sed -i "s/\"parent\": *\"\"/\"parent\": \"$pasta\"/" "$X/$id.metadata"
+    [ -n "$fav" ] && sed -i 's/"pinned": *false/"pinned": true/' "$X/$id.metadata"
     sed -n '1s/.*"modified": *\([0-9]*\).*/\1/p' "$f" > "$LB/estado/$id"
+    etiquetas_de "$X/$id.content" > "$LB/etiquetas/$id"
     lm_of "$X/$id.metadata" > "$LB/enviado/$id"
     log "recebido do Leitor: $id"
   done

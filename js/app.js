@@ -24,7 +24,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 window.leitorVersion = VERSION;
 
 class App {

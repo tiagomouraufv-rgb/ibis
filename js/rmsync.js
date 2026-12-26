@@ -409,7 +409,7 @@ export async function receiveFromRm(opts = {}) {
       // cadernos: chave com versão (a 1.13.2 relê os que a 1.13.0 trouxe errado)
       const seenKey = /^leitor-nb-/.test(f.name) ? 'v2:' + f.name : f.name;
       if (!opts.force && seenMap[seenKey] === hsh) continue;
-      // caderno do reMarkable (etiqueta "Leitor" ou caderno que saiu daqui): junta ao caderno do app
+      // caderno do reMarkable (etiqueta Leitor, Curso ou Pessoal, ou caderno que saiu daqui): junta ao caderno do app
       if (/^leitor-nb-/.test(f.name)) {
         try {
           const RN = await import('./rmnb.js');

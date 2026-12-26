@@ -490,6 +490,7 @@ function rmPane() {
       h('li', 'o Digest vai e volta (só o texto: figuras e áudios ficam aqui);'),
       h('li', 'o documento abre na página em que você parou do outro lado;'),
       h('li', 'para não esperar: botão ⟳ na barra de cima do documento, ou Alt+S.')),
+    h('p.muted', 'Cadernos feitos no reMarkable: a etiqueta diz para onde vão. ', h('b', 'Leitor'), ' vai para a Biblioteca, ', h('b', 'Curso'), ' para o Curso e ', h('b', 'Pessoal'), ' para o Pessoal. O caderno que sai daqui já chega lá com a etiqueta da parte onde está. Trocar a etiqueta lá, ou a parte aqui, muda dos dois lados.'),
     info, btns, out, panel,
     h('p.muted', 'Escolha aqui a pasta onde o Syncthing deste aparelho guarda esses arquivos (ex.: no Windows, Documentos\\leitor_remarkable_sync). O app precisa poder ler e gravar nela (para as notas irem ao reMarkable). Depois disso ele lê a pasta ao abrir, ao voltar para ele e a cada minuto, e grava alguns segundos depois de cada mudança. No navegador do computador, se ele pedir de novo a permissão, toque em “Receber agora” e permita.'),
     h('p.muted', 'Nota adesiva vira nota no mesmo ponto; nota com citação vira destaque no trecho (se o texto for achado na página) com a nota; nota que saiu daqui e foi editada lá atualiza a original. Se a mesma nota foi editada aqui e lá, os dois textos ficam. Apagada lá some daqui (se você não mexeu nela aqui); apagada aqui não volta.'));
