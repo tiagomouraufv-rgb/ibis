@@ -244,8 +244,10 @@ function permissoes(todas) {
 
 function avisos() {
   const e = S.est;
+  // o cartão fica na tela durante cada nova tentativa: se sumisse e voltasse, a lista pularia debaixo do dedo
+  if (e.ligados || !e.servidores) S.sozinho = false; else if (!e.sincronizando) S.sozinho = true;
   return (e.alertas || []).map(a => `<div class="cartao alerta" role="alert"><b>${E(a.titulo)}</b><p>${E(a.texto)}<br><small>${hora(a.t)}</small></p><div class="botoes">${a.tipo === 'aparelho' ? b('leu:' + a.id, 'Fui eu') + b('naoFuiEu:' + a.alvo, 'Não fui eu, desligar', 'risco') : b('leu:' + a.id, 'Entendi')}</div></div>`).join('')
-    + (e.servidores && !e.ligados && !e.sincronizando ? `<div class="cartao">Nenhum servidor ao alcance agora. Você ainda pode abrir o que está guardado neste aparelho. ${b('tentaDeNovo', 'Tentar de novo')}</div>` : '');
+    + (S.sozinho ? `<div class="cartao">Nenhum servidor ao alcance agora. Você ainda pode abrir o que está guardado neste aparelho. ${b('tentaDeNovo', 'Tentar de novo')}</div>` : '');
 }
 
 const daApp = () => !S.lixeira && !S.busca && S.itens.eu && S.itens.eu.app;

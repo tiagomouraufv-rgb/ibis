@@ -123,6 +123,8 @@ const AULA = path.join(__dirname, 'aula.webm'), M = 'exemplo-de-mestra', P = 'ex
   await bt(A, 'Trocar a senha de pareamento'); await campo(A, 'p', 'par-novo-1'); await campo(A, 'p2', 'par-novo-1'); await Dl(A).locator('.pri').click(); await A.waitForSelector('text=pareamento trocada');
   await bt(B, 'Segurança'); await B.waitForSelector('table'); await B.waitForTimeout(500); await foto(B, 'seguranca'); await bt(B, 'Ajustes'); await foto(B, 'ajustes');
   // servidor cai: continua abrindo o guardado
+  // antes, espera o B saber da aula que o A acabou de restaurar do HD: ele só conversa com os servidores de tempos em tempos
+  await bt(B, 'Arquivos'); await B.click('.item:has-text("Curso")'); await B.waitForSelector('.item:has-text("aula.webm")', { timeout: 60000 }); marca('B em dia');
   s1.p.kill(); s2.p.kill(); await bt(B, 'Arquivos'); await B.waitForSelector('text=Nenhum servidor ao alcance', { timeout: 40000 }); await foto(B, 'sem-servidor');
   await B.click('.item:has-text("Curso")'); await B.click('.item:has-text("aula.webm")'); await B.waitForFunction(() => document.querySelector('video') && document.querySelector('video').readyState >= 1); marca('sem servidor');
   // proteções da porta local
