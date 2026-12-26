@@ -146,8 +146,12 @@ public class FluxoTest {
         return new Cliente(pasta(nome), Identidade.nova(), SELO, nome, "Teste", Farol.PORTA, (a, b) -> { });
     }
 
+    /**
+     * No simulador do Android 16, o decodificador de VP8 do próprio simulador derruba o simulador inteiro (não o app).
+     * Lá o vídeo vai em AV1, que é decodificado dentro do Android; o caminho pela nuvem é o mesmo.
+     */
     private byte[] video() throws Exception {
-        try (InputStream i = in.getContext().getAssets().open("aula.webm")) {
+        try (InputStream i = in.getContext().getAssets().open(android.os.Build.VERSION.SDK_INT >= 34 ? "aula-av1.webm" : "aula.webm")) {
             return Util.tudo(i, 10 << 20);
         }
     }

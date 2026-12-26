@@ -7,10 +7,10 @@ mkdir -p ../telas
 N=$(grep -oP 'codigo=\K\d+' ../pc/recursos/versao.properties)
 fim() { kill $VIGIA 2> /dev/null; adb pull /sdcard/Download/telas-drcloud ../telas > /dev/null; adb logcat -d -s DrCloud:V AndroidRuntime:E TestRunner:V chromium:I > ../telas/log.txt; }
 falhou() { fim; tail -5 ../telas/log.txt; echo "::error::$1 $(echo "$2" | sed 's/%/%25/g' | tr '\n' '|' | cut -c1-1500)"; exit 1; }
-adb logcat -v time DrCloud:V FluxoTest:V AndroidRuntime:E chromium:I MediaCodec:I *:F > ../telas/ao-vivo.txt 2>&1 &
+adb logcat -v time DrCloud:V FluxoTest:V AndroidRuntime:E chromium:I *:F > ../telas/ao-vivo.txt 2>&1 &
 # se o simulador cair, para logo e mostra o que acontecia, em vez de esperar por ele para sempre
 QUEM=$$
-( while sleep 5; do adb get-state 2>&1 | grep -q '^device$' && continue; sleep 10; adb get-state 2>&1 | grep -q '^device$' && continue
+( while sleep 5; do timeout 5 adb get-state 2>&1 | grep -q '^device$' && continue; sleep 10; timeout 5 adb get-state 2>&1 | grep -q '^device$' && continue
   echo "::error::O simulador caiu. $(tail -30 ../telas/ao-vivo.txt | cut -c1-220 | sed 's/%/%25/g' | tr '\n' '|')"; pkill -x emulator; pkill -f qemu-system; kill -9 $QUEM; done ) &
 VIGIA=$!
 adb install -r n0.apk > /dev/null; adb install -r teste.apk > /dev/null
