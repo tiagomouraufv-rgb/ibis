@@ -19,8 +19,9 @@ export const isDjvu = doc => !!doc && (doc.format === 'djvu' || /\.(djvu|djv)$/i
 export async function loadPdfBytes(doc) {
   let f = await db.get('files', doc.fileId);
   if (!f) {
-    // modo "baixar só quando abrir": busca o PDF no Google Drive agora
-    try { const SY = await import('./sync.js'); if (await SY.fetchFile(doc.fileId)) f = await db.get('files', doc.fileId); } catch (e) { console.warn(e); }
+    // modo "baixar só quando abrir": busca o PDF agora, na pasta do Syncthing ou no Google Drive
+    try { if (await (await import('./pasta.js')).buscarNaPasta(doc.fileId)) f = await db.get('files', doc.fileId); } catch (e) { console.warn(e); }
+    if (!f)    try { const SY = await import('./sync.js'); if (await SY.fetchFile(doc.fileId)) f = await db.get('files', doc.fileId); } catch (e) { console.warn(e); }
   }
   if (!f) throw new Error('Arquivo do ' + (isDjvu(doc) ? 'DjVu' : 'PDF') + ' não encontrado no aparelho (sem internet para baixar da sincronização?).');
   return new Uint8Array(await f.blob.arrayBuffer());

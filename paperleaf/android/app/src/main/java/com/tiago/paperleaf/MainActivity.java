@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     private WebViewAssetLoader assetLoader;
+    private final Pasta pasta = new Pasta(this, this::jsCallback);
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private String pendingDriveId;
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
                 .setDomain(HOST)
                 .addPathHandler("/assets/", new AssetHandler())
                 .addPathHandler("/chave/", p -> chave())
+                .addPathHandler("/pasta/", p -> pasta.ler(p))
                 .build();
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
@@ -520,6 +522,8 @@ public class MainActivity extends Activity {
             }
             if (fileCallback != null) fileCallback.onReceiveValue(out);
             fileCallback = null;
+        } else if (requestCode == Pasta.REQ) {
+            pasta.resultado(resultCode, data);
         } else if (requestCode == REQ_CONTA) {
             final String id = pendingContaId;
             pendingContaId = null;
@@ -640,6 +644,17 @@ public class MainActivity extends Activity {
     // Por isso cada chamada traz a chave, que só os arquivos do próprio app conseguem ler (https://HOST/chave/, mesma origem).
     private class Bridge {
         private boolean minha(String k) { return CHAVE.equals(k); }
+
+        // ---------- pasta do Syncthing (Pasta.java) ----------
+        @JavascriptInterface public String pastaNome(String k) { return minha(k) ? pasta.nome() : ""; }
+        @JavascriptInterface public void pastaEscolher(String id, String k) { if (minha(k)) pasta.escolher(id); }
+        @JavascriptInterface public void pastaAceitar(String k) { if (minha(k)) pasta.aceitar(); }
+        @JavascriptInterface public void pastaCancelar(String k) { if (minha(k)) pasta.cancelar(); }
+        @JavascriptInterface public void pastaEsquecer(String k) { if (minha(k)) pasta.esquecer(); }
+        @JavascriptInterface public void pastaLista(String id, String sub, String k) { if (minha(k)) pasta.lista(id, sub); }
+        @JavascriptInterface public boolean pastaParte(String ref, String b64, boolean inicio, String k) { return minha(k) && pasta.parte(ref, b64, inicio); }
+        @JavascriptInterface public void pastaGravar(String id, String ref, String sub, String nome, String k) { if (minha(k)) pasta.gravar(id, ref, sub, nome); }
+        @JavascriptInterface public void pastaApagar(String id, String sub, String nome, String k) { if (minha(k)) pasta.apagar(id, sub, nome); }
 
         // Login do Google para o Drive (sincronização). interactive=false: só renova sem mostrar nada.
         @JavascriptInterface
@@ -964,6 +979,7 @@ public class MainActivity extends Activity {
         for (WeakReference<MainActivity> w : JANELAS) if (w.get() == null || w.get() == this) JANELAS.remove(w);
         if (aberta.get() == this) aberta = JANELAS.isEmpty() ? new WeakReference<>(null) : JANELAS.get(0);
         io.shutdown();
+        pasta.fim();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

@@ -9,6 +9,8 @@ import { renderMarkdown } from './md.js';
 import * as AI from './ai.js';
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../vendor/fflate.js';
 import * as SY from './sync.js';
+import * as PA from './pasta.js';
+import { SEM_PASTA } from './pastafs.js';
 import { isAndroidApp } from './platform.js';
 
 function check(label, on, hint) {
@@ -519,12 +521,55 @@ function syncPane(inp, f) {
   };
   render();
   SY.preloadLogin();
-  return h('div',
+  return h('div', h('h3', 'Google Drive'),
     h('p.muted', 'Mantém PDFs, cadernos, anotações, áudios, imagens, Digest e projetos iguais em todos os aparelhos onde você entrar com a mesma conta Google. Os dados ficam numa pasta “Leitor de Pesquisa (sincronização)” no seu Google Drive. As configurações e a chave do Gemini não são sincronizadas.'),
     info, btns, out,
     isAndroidApp ? h('p.muted', 'No app Android o login usa a conta Google do tablet. O ID do cliente abaixo é usado só na versão web.') : null,
     inp('syncClientId', 'ID do cliente OAuth do Google (versão web) — veja o Guia, “Sincronização”', 'text', '1234…apps.googleusercontent.com'),
-    h('p.muted', 'A sincronização é automática: ao abrir o app, ao voltar para ele, ao sair e alguns segundos depois de cada mudança. Na versão web, o Google pede um toque em “Sincronizar” a cada hora, mais ou menos (o login expira).'));
+    h('p.muted', 'A sincronização é automática: ao abrir o app, ao voltar para ele, ao sair e alguns segundos depois de cada mudança. Na versão web, o Google pede um toque em “Sincronizar” a cada hora, mais ou menos (o login expira).'),
+    pastaPane());
+}
+
+// Pasta do Syncthing: reserva para quando o Google Drive não estiver disponível
+function pastaPane() {
+  const info = h('div.syncinfo'), out = h('p.muted', { role: 'status' }), btns = h('div.btnrow'), auto = h('div');
+  const fmt = t => t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+  let ocupado = false;
+  const faz = async (f) => { if (ocupado) return; ocupado = true; pinta(); try { await f(); } catch (e) { out.textContent = e.message; } ocupado = false; pinta(); };
+  const enviar = () => faz(async () => {
+    out.textContent = 'Preparando…';
+    const r = await PA.sincronizarPasta({ interativo: true, tudo: true, diz: m => { out.textContent = m; } });
+    out.textContent = 'Pronto: ' + r.docs + (r.docs === 1 ? ' documento está' : ' documentos estão') + ' na pasta, com as anotações, o Digest e os projetos.' + (r.faltam ? ' Atenção: ' + r.faltam + (r.faltam === 1 ? ' arquivo não foi, porque não está neste aparelho.' : ' arquivos não foram, porque não estão neste aparelho.') + ' Repita o envio no aparelho que os tem.' : '') + ' Agora espere o Syncthing copiar.';
+  });
+  const escolher = () => faz(async () => {
+    const r = await PA.escolherPasta(); if (!r) return; if (r.msg) { out.textContent = r.msg; return; }
+    out.textContent = 'Pasta escolhida: ' + r.nome + '.' + (r.marca ? '' : ' Não vi a marca do Syncthing nela. Confira no Syncthing se esta pasta está compartilhada.') + ' Toque em “Enviar tudo para a pasta”.';
+  });
+  const pinta = () => {
+    const p = PA.statusPasta(), on = p.state !== 'off', B = (cls, txt, f) => h('button.' + cls, { type: 'button', disabled: ocupado, onclick: f }, txt);
+    clear(info); clear(btns); clear(auto);
+    info.append(h('p', h('b', on ? 'Pasta: ' + p.nome : 'Nenhuma pasta escolhida'), on ? ' · última sincronização: ' + fmt(p.last) : ''), ['error', 'login'].includes(p.state) && p.msg ? h('p.muted', p.msg) : '');
+    if (!PA.P.existe) { btns.append(h('p.muted', isAndroidApp ? 'Atualize o app para usar a pasta.' : SEM_PASTA)); return; }
+    if (!on) { btns.append(B('pbtn', 'Escolher a pasta do Syncthing', escolher)); return; }
+    btns.append(B('pbtn', 'Enviar tudo para a pasta', enviar),
+      B('sbtn', 'Sincronizar pela pasta agora', () => faz(async () => { const r = await PA.sincronizarPasta({ interativo: true, diz: m => { out.textContent = m; } }); out.textContent = 'Pronto: ' + r.down + ' recebimento(s), ' + r.up + ' gravação(ões), ' + r.files + ' arquivo(s).'; })),
+      B('sbtn', 'Trocar de pasta', escolher),
+      B('dbtn', 'Parar de usar', () => faz(async () => { if (await confirmBox('Parar de usar a pasta', 'Nada é apagado: os dados continuam neste aparelho e os arquivos continuam na pasta.', 'Parar', true)) { await PA.pararPasta(); out.textContent = ''; } })));
+    const c = h('input', { type: 'checkbox', checked: p.auto, onchange: () => PA.automaticoPasta(c.checked) });
+    auto.append(h('label.check', c, h('span', 'Sincronizar pela pasta sozinho, sem eu tocar')));
+  };
+  let visto = false;
+  const solta = S.on('pasta', () => { if (info.isConnected) { visto = true; if (!ocupado) pinta(); } else if (visto) solta(); });
+  pinta();
+  return h('section.pastasync', h('h3', 'Pasta do Syncthing (sem o Google)'),
+    h('p.muted', 'Reserva para quando o Google Drive falhar. O app grava tudo numa pasta deste aparelho, e o Syncthing copia a pasta para os outros. Pode ficar ligada junto com o Drive.'),
+    info, btns, auto, out,
+    h('details', h('summary', 'Como preparar'), h('ol',
+      h('li', 'No Syncthing, crie uma pasta nova, por exemplo “Glaux-Paperleaf”, e compartilhe com os seus aparelhos. Não use a pasta do reMarkable: a biblioteca inteira iria para ele.'),
+      h('li', 'Em cada aparelho, toque aqui em “Escolher a pasta do Syncthing” e escolha essa pasta. O app cria dentro dela a subpasta “Glaux”. No Paperleaf, escolha a mesma pasta.'),
+      h('li', 'No aparelho mais completo, toque em “Enviar tudo para a pasta” e espere o Syncthing terminar.'),
+      h('li', 'Nos outros aparelhos, toque em “Sincronizar pela pasta agora”.'))),
+    h('p.muted', 'A pasta fica no próprio aparelho e ocupa um espaço parecido com o da sua biblioteca. Senhas, login do Google e chaves de IA nunca vão para ela.'));
 }
 
 // Manual curto do app

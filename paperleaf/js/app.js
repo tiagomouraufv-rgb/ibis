@@ -10,6 +10,7 @@ import * as Vis from './visor.js';
 import * as Sup from './supl.js';
 import * as B from './backup.js';
 import * as Drive from './drive.js';
+import * as Pasta from './pasta.js';
 import * as J from './janelas.js';
 import * as LK from './links.js';
 import * as Sim from './simu.js';
@@ -202,13 +203,22 @@ const T = {
   baixarBib: id => baixar(async () => ({ name: S.path(S.get(id)).replace(/ \/ /g, ' - ') + '.bib', blob: new Blob([B.bib(S.artsDoTema(S.get(id)))], { type: 'application/x-bibtex' }) })),
   copiarBib: async id => say(await copyText(B.bib([id])) ? 'Referência copiada.' : 'Não consegui copiar.'),
   restaurarZip: () => escolher('.zip,application/zip', false, async ([f]) => { say('Lendo a cópia…', 60000); try { const n = await B.restaurarZip(f); render(); say(n ? pl(n, 'item voltou', 'itens voltaram') + ' da cópia.' : 'Tudo o que está na cópia já está aqui.', 6000); } catch (e) { say('Não consegui restaurar: ' + e.message, 7000); } }),
-  sync: async () => { if (!Drive.ligado()) { ir('config'); return; } await assumir(); await sincronizar(); }, ligarDrive: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
+  sync: async () => {
+    const d = Drive.ligado(), p = Pasta.status.state !== 'off'; if (!d && !p) { ir('config'); return; }
+    // o navegador só pergunta uma coisa por toque: a permissão da pasta vem antes do login do Google
+    if (p) { await Pasta.P.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true }); if (!d) { avisar(r); return; } const g = await Drive.sincronizar(true); if (g.ok && r.ok) avisar({ ok: true, recebidos: r.recebidos + g.recebidos }); else { if (V.view === 'config') render(); say(r.ok ? 'A pasta do Syncthing está em dia. Google Drive: ' + g.msg : g.ok ? 'O Google Drive está em dia. Pasta: ' + r.msg : 'Não sincronizou. Pasta: ' + r.msg + ' Google Drive: ' + g.msg, 8000); } return; }
+    await assumir(); await sincronizar();
+  },
+  pastaEscolher: async () => { const r = await Pasta.escolher(); if (!r) return; if (r.msg) { say(r.msg, 9000); return; } await assumir(); render(); say('Pasta escolhida: ' + r.nome + '.', 5000); },
+  pastaTudo: async () => { await Pasta.P.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true, tudo: true }); if (V.view === 'config') render(); say(r.ok ? 'Pronto: ' + pl(r.artigos, 'artigo está', 'artigos estão') + ' na pasta, com notas, figuras e áudios.' + (r.faltam ? ' ' + pl(r.faltam, 'arquivo não foi, porque não está', 'arquivos não foram, porque não estão') + ' neste aparelho.' : '') + ' Agora espere o Syncthing copiar.' : 'Não enviou: ' + r.msg, 9000); },
+  pastaAgora: async () => { await Pasta.P.permissao(true); await assumir(); avisar(await Pasta.sincronizar({ interativo: true })); },
+  pastaParar: () => D.confirmar('Parar de usar a pasta?', 'Nada é apagado: os dados continuam neste aparelho e os arquivos continuam na pasta.', 'Parar', async () => { await assumir(); await Pasta.parar(); render(); }), ligarDrive: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
   // o vídeo começa a tocar no lugar da miniatura
   yt: (v, b) => { if (navigator.onLine === false) { say('O vídeo precisa de internet.'); return; } const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + v + '?autoplay=1&rel=0&playsinline=1' + (+b.dataset.t ? '&start=' + b.dataset.t : ''); f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.title = 'Vídeo do YouTube'; b.replaceWith(f); },
   atualizarApp: () => procurar(VERSAO),
 };
 async function sincronizar() { avisar(await Drive.sincronizar(true)); }
-function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está em Google Drive.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
+function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está aqui em Configurações.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
 const fecharMenus = () => document.querySelectorAll('.menu>div:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
   const l = e.target.closest('a[href]'); if (l) { e.preventDefault(); abrirLink(l.getAttribute('href'), l); }
@@ -226,6 +236,7 @@ M.addEventListener('change', async e => {
   const v = e.target.value.trim();
   if (e.target.id === 'oak') { await S.setCfg({ oaKey: v }); say(v ? 'Chave guardada neste aparelho.' : 'Chave apagada.'); }
   else if (e.target.id === 'cid') await S.setCfg({ clientId: v });
+  else if (e.target.id === 'pauto') { const v = e.target.checked; await assumir(); await Pasta.automatica(v); say(v ? 'A pasta sincroniza sozinha.' : 'A pasta só sincroniza quando você tocar.'); }
   else if (e.target.id === 'nome') { await S.setNome(v); say('Nome guardado.'); }
   else if (e.target.id === 'tm') { if (v) localStorage.setItem('paperleaf-tema', v); else localStorage.removeItem('paperleaf-tema'); aplicarTema(); }
 });
@@ -287,19 +298,28 @@ window.__envio = entrada; window.addEventListener('pl-envio', entrada);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) entrada(); });
 // só uma janela sincroniza; as outras mostram o estado dela, e quem toca em sincronizar assume
 let assumir = () => Promise.resolve();
-let sou = null; Drive.onStatus(s => { sou = s; if (s.state === 'idle') completar(); pintar(s); J.mandar({ t: 'st', s: { state: s.state, msg: s.msg, last: s.last } }); });
-J.ouvir('st', m => { pintar(m.s); if (m.s.state === 'idle') window.dispatchEvent(new Event('pl-blobs')); }); J.ouvir('oi', () => { if (sou) J.mandar({ t: 'st', s: { state: sou.state, msg: sou.msg, last: sou.last } }); });
+let sou = null;
+// o botão do alto mostra o Drive; se só a pasta está ligada, ou se o Drive parou e a pasta está em dia, mostra a pasta
+function resumo() {
+  const d = Drive.status, p = Pasta.status, f = s => ({ state: s.state, msg: s.msg, last: s.last });
+  if (d.state === 'off' && p.state !== 'off') return { ...f(p), pasta: 1 };
+  return ['error', 'login'].includes(d.state) && p.state === 'idle' && p.last && p.auto ? { ...f(d), salvo: 1 } : f(d);
+}
+const mostrar = s => { sou = resumo(); if (s.state === 'idle') completar(); pintar(sou); J.mandar({ t: 'st', s: sou }); };
+Drive.onStatus(mostrar);
+Pasta.onStatus(s => { mostrar(s); const m = $('#pastam'); if (m && s.state === 'busy') { m.textContent = s.msg; document.querySelectorAll('#pasta .bar button').forEach(b => { b.disabled = true; }); } else if (m && V.view === 'config') mudou(); });
+J.ouvir('st', m => { pintar(m.s); if (m.s.state === 'idle') window.dispatchEvent(new Event('pl-blobs')); }); J.ouvir('oi', () => { if (sou) J.mandar({ t: 'st', s: sou }); });
 function pintar(s) {
   const b = $('#sync'), h = s.last ? new Date(s.last).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
-  b.dataset.s = s.state; const t = { off: 'Só neste aparelho', idle: h ? 'Sincronizado às ' + h : 'Drive ligado', busy: 'Sincronizando…', login: 'Entrar no Google', error: 'Não sincronizou' }[s.state];
+  b.dataset.s = s.salvo ? 'login' : s.state; const t = s.salvo ? 'Drive parou; pasta em dia' : s.pasta && s.state === 'idle' ? (h ? 'Pasta em dia às ' + h : 'Pasta ligada') : s.pasta && s.state === 'login' ? 'Liberar a pasta' : { off: 'Só neste aparelho', idle: h ? 'Sincronizado às ' + h : 'Drive ligado', busy: 'Sincronizando…', login: 'Entrar no Google', error: 'Não sincronizou' }[s.state];
   b.querySelector('span').textContent = t; b.title = s.msg || t; b.setAttribute('aria-label', t);
 }
 
 // ---------- começar ----------
 (async () => {
   try {
-    await S.load(); await Drive.iniciar(); assumir = J.lider(() => Drive.mandar(true), () => Drive.mandar(false)); J.mandar({ t: 'oi' }); lerRota(); await desenhar(true);
-    await entrada(); await publicar(); rota(); Drive.automatico(); if (!D.aberto()) await J.orfaos(E.recuperar);
+    await S.load(); await Drive.iniciar(); await Pasta.iniciar(); assumir = J.lider(async () => { await Pasta.mandar(true); await Drive.mandar(true); }, () => { Pasta.mandar(false); Drive.mandar(false); }); J.mandar({ t: 'oi' }); lerRota(); await desenhar(true);
+    await entrada(); await publicar(); rota(); Drive.automatico(); Pasta.automatico(); if (!D.aberto()) await J.orfaos(E.recuperar);
   } catch (e) { console.error(e); M.innerHTML = `<div class="w sec"><div class="vazio"><h2>Não consegui abrir a biblioteca</h2><p>${esc(e.message || e)}</p><p>Seus dados não foram apagados. Feche outras janelas do Paperleaf e abra de novo.</p></div></div>`; }
 })();
 if (!isAndroidApp && 'serviceWorker' in navigator && location.protocol === 'https:') {

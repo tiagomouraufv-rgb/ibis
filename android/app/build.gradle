@@ -28,8 +28,8 @@ android {
         applicationId 'com.tiago.leitorpesquisa'
         minSdk 26
         targetSdk 36
-        versionCode 44
-        versionName '2.0.0'
+        versionCode 46
+        versionName '2.1.0'
     }
 
     signingConfigs {

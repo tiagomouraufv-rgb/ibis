@@ -3,6 +3,7 @@
 import * as S from './store.js';
 import * as D from './dialogs.js';
 import * as Drive from './drive.js';
+import * as Pasta from './pasta.js';
 import { V } from './pages.js';
 import { $, esc, pl, say, tamanho } from './util.js';
 import { isAndroidApp, abrirArquivo, openLeitor, saveFile } from './platform.js';
@@ -61,6 +62,7 @@ export const idFig = (art, sup, num) => 'f_' + art + '_' + sup + '_' + S.nkey(nu
 // o arquivo pode ainda estar só no Drive (vídeos grandes só descem quando você pede)
 async function trazer(s) {
   let b = await S.getBlob(s.b); if (b) return b;
+  if (Pasta.ligada()) try { b = await Pasta.buscarBlob(s.b); if (b) return b; } catch (e) { console.warn(e); }
   if (Drive.ligado()) { say('Baixando do Google Drive (' + tamanho(s.size) + ')…', 600000); try { b = await Drive.baixarBlob(s.b, s.type); } catch (e) { say('Não consegui baixar: ' + e.message, 7000); return null; } }
   if (!b) say('Este arquivo ainda não chegou a este aparelho. Sincronize nos dois e tente de novo.', 7000); else say('Pronto.');
   return b;

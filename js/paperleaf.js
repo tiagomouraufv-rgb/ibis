@@ -136,9 +136,13 @@ async function canal(id, pkg) {
       if (r.msg !== 'ausente') throw new Error(r.msg);
     }
   } else if (await temPaperleaf()) { await entrada(id, pkg); return 'local'; }
-  if (!(await temDrive())) return 'fila';
-  await (await import('./sync.js')).uploadToPaperleaf('pl-envio-' + id + '.json', new Blob([txt], { type: 'application/json' }));
-  return 'drive';
+  const nome = 'pl-envio-' + id + '.json', blob = new Blob([txt], { type: 'application/json' });
+  let falha = null;
+  if (await temDrive()) try { await (await import('./sync.js')).uploadToPaperleaf(nome, blob); return 'drive'; } catch (e) { falha = e; }
+  // sem o Drive, ou com ele fora do ar: vai pela pasta do Syncthing, se houver uma
+  if (await (await import('./pasta.js')).mandarPaperleaf(nome, blob).catch(() => false)) return 'pasta';
+  if (falha) throw falha;
+  return 'fila';
 }
 // No navegador, o login do Google vence em uma hora e só pode ser renovado num toque.
 // Chamada no começo de cada envio pedido por você, antes de qualquer espera longa.
@@ -164,7 +168,7 @@ function entrada(id, pkg) {
     };
   });
 }
-const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.' };
+const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.', pasta: 'Enviado ao Paperleaf pela pasta do Syncthing.' };
 function porque() {
   const c = motivo && motivo.code;
   if (c === 'login' || c === 'noclient' || c === 'auth') return 'Guardado, mas ainda não foi: falta entrar no Google. Toque em Sincronizar no Glaux e o envio segue sozinho.';
@@ -267,7 +271,7 @@ export async function startPaperleaf() {
       if (r && !r.art.t0) await enviar(d, []);
     }
   };
-  S.on('sync', st => { if (st.state === 'idle') tentar().catch(() => {}); });
+  for (const e of ['sync', 'pasta']) S.on(e, st => { if (st.state === 'idle') tentar().catch(() => {}); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) IX.lerIndice(), tentar().catch(() => {}); });
   // dados-chave que chegaram enquanto o app estava fechado
   for (const a of await S.allAnnots()) if ((ehDado(a) && !a.pl && Math.max(a.created || 0, a.catAt || 0) >= c.since) || (a.plNota && !a.plN) || mudouTipo(a)) filaDocs.add(a.docId);

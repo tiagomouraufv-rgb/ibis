@@ -10,6 +10,7 @@ import * as NB from './notebook.js';
 import { plainText, headings } from './md.js';
 import { openNotebookExport } from './dialogs.js';
 import * as SY from './sync.js';
+import * as PA from './pasta.js';
 import * as TX from './textdoc.js';
 import { openExternal } from './platform.js';
 import * as PL from './paperleaf.js';
@@ -21,18 +22,26 @@ import { soBiblioteca } from './form.js';
 
 // botão Sincronizar (biblioteca e tela inicial)
 export function pintaSync(b) {
-  const st = SY.syncStatus();
-  const label = { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
+  const dr = SY.syncStatus(), pa = PA.statusPasta();
+  // só a pasta ligada: o botão mostra a pasta. As duas: mostra o Drive, a não ser que ele falhe e a pasta esteja em dia
+  const falhou = ['error', 'login'].includes(dr.state), so = dr.state === 'off' && pa.state !== 'off', salvo = falhou && pa.state === 'idle' && pa.last && pa.auto;
+  const st = so ? pa : dr;
+  const label = salvo ? 'Drive parou; pasta em dia' : so && st.state === 'idle' ? (st.last ? 'Sincronizado pela pasta' : 'Sincronizar pela pasta') : { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
   clear(b);
-  b.dataset.state = st.state;
+  b.dataset.state = salvo ? 'login' : st.state;
   b.title = st.msg || (st.last ? 'Última: ' + new Date(st.last).toLocaleString('pt-BR') : '');
   b.append(icon('sync', 20), h('span.grow', label));
 }
 export async function clicaSync() {
-  const st = SY.syncStatus();
-  if (st.state === 'off') return openSettings('sync');
-  try { const r = await SY.syncNow({ interactive: true }); if (r && !r.skipped) toast('Sincronizado.'); }
-  catch (e) { toast(e.message, 6000); if (e.code === 'noclient') openSettings('sync'); }
+  const drive = SY.syncStatus().state !== 'off', pasta = PA.statusPasta().state !== 'off';
+  if (!drive && !pasta) return openSettings('sync');
+  let feito = false; const erros = [];
+  // o navegador só pergunta uma coisa por toque: primeiro a permissão da pasta, que não abre janela quando já foi dada
+  if (pasta) try { await PA.sincronizarPasta({ interativo: true }); feito = true; } catch (e) { erros.push([e, 'Pasta: ']); }
+  if (drive) try { const r = await SY.syncNow({ interactive: true }); if (r && !r.skipped) feito = true; } catch (e) { erros.push([e, pasta ? 'Google Drive: ' : '']); }
+  if (!erros.length) { if (feito) toast('Sincronizado.'); return; }
+  toast((feito ? (drive && pasta && erros[0][1] === 'Google Drive: ' ? 'A pasta do Syncthing está em dia. ' : 'O Drive está em dia. ') : '') + erros.map(([e, t]) => t + e.message).join(' '), 7000);
+  if (erros.some(([e]) => e.code === 'noclient')) openSettings('sync');
 }
 
 const VISTA = () => ({ view: 'todos', folder: null, folderOf: null, ptab: 'docs' });
@@ -52,7 +61,7 @@ export class Library {
     S.on('projects', () => { if (this.root.isConnected) this.render(); });
     S.on('readLater', () => { if (this.root.isConnected && (this.view === 'lerdepois' || this.ptab === 'ler')) this.renderMain(); });
     aoMudarIndice(() => { if (this.root.isConnected && !guardandoCapa) this.renderMain(); });
-    S.on('sync', () => this.paintSync());
+    for (const e of ['sync', 'pasta']) S.on(e, () => this.paintSync());
   }
 
   paintSync() { if (this.syncBtn) pintaSync(this.syncBtn); }

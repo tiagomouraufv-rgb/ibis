@@ -166,17 +166,17 @@ async function accountEmail() {
 }
 
 // ---------------- serialização estável ----------------
-function stable(v) {
+export function stable(v) {
   if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
   if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
   return JSON.stringify(v === undefined ? null : v);
 }
-function hash(s) { let a = 0x811c9dc5, b = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 31) + c) | 0; } return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36) + '.' + s.length; }
+export function hash(s) { let a = 0x811c9dc5, b = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 31) + c) | 0; } return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36) + '.' + s.length; }
 const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 const tsOf = v => typeof v === 'number' ? v : (Date.parse(v) || 0);
 
 // ---------------- pacotes locais ----------------
-async function localCommon() {
+export async function localCommon() {
   const dg = await S.digest();
   return {
     v: 1,
@@ -186,14 +186,14 @@ async function localCommon() {
     readLater: (await S.readLater()).slice().sort(byId),
   };
 }
-async function localDocBundle(doc) {
+export async function localDocBundle(doc) {
   return {
     v: 1, doc,
     annots: (await db.byIndex('annots', 'docId', doc.id)).sort(byId),
     recordings: (await db.byIndex('recordings', 'docId', doc.id)).sort(byId),
   };
 }
-async function neededFiles() {
+export async function neededFiles() {
   const ids = new Set();
   for (const d of await db.all('docs')) { if (d.fileId) ids.add(d.fileId); for (const k in d.htmlFiles || {}) if (d.htmlFiles[k].f) ids.add(d.htmlFiles[k].f); if (d.md) String(d.md).replace(/\]\((?:img|audio):([\w-]+)\)/g, (m, id) => { ids.add(id); return m; }); }
   for (const a of await db.all('annots')) { if (a.audioId) ids.add(a.audioId); if (a.fileId) ids.add(a.fileId); }
@@ -230,7 +230,7 @@ export function mergeFields(local, remote) {
 
 const dead = (tombs, id, updated) => tombs[id] !== undefined && tombs[id] >= tsOf(updated);
 
-async function mergeCommon(data, changed) {
+export async function mergeCommon(data, changed) {
   const tombs = await S.tombs();
   let tch = false;
   for (const [id, t] of Object.entries(data.tombs || {})) if (!(tombs[id] >= t)) { tombs[id] = t; tch = true; }
@@ -281,7 +281,7 @@ async function mergeCommon(data, changed) {
   }
 }
 
-async function mergeDocBundle(data, changed) {
+export async function mergeDocBundle(data, changed) {
   const tombs = await S.tombs();
   const d = data.doc;
   if (!d || !d.id) return;
@@ -304,7 +304,7 @@ async function mergeDocBundle(data, changed) {
 }
 
 // apaga aqui o que foi apagado no outro aparelho
-async function applyTombs(changed) {
+export async function applyTombs(changed) {
   const tombs = await S.tombs();
   for (const [id, t] of Object.entries(tombs)) {
     const d = await db.get('docs', id);
@@ -339,12 +339,23 @@ async function applyTombs(changed) {
 
 // ---------------- sincronizar ----------------
 let running = null;
+// uma sincronização por vez: Drive e pasta não se cruzam, nem com outra janela do app
+let fila = Promise.resolve();
+export function exclusivo(go) {
+  const p = fila.then(() => navigator.locks && navigator.locks.request ? navigator.locks.request('leitor-sync', go) : go());
+  fila = p.catch(() => {}); return p;
+}
+// avisa as telas abertas do que chegou
+export async function avisarMudancas(changed) {
+  if (changed.docs) S.emit('docs', null);
+  if (changed.projects) S.emit('projects', null);
+  if (changed.digest) S.emit('digest', await S.digest());
+  if (changed.recordings) S.emit('recordings', null);
+  if (changed.annots) for (const id of changed.annots) S.emit('annots', { docId: id, remote: true });
+}
 export function syncNow(opts = {}) {
   if (running) return running;
-  const go = () => doSync(opts);
-  // várias janelas do app: só uma sincroniza por vez
-  const locked = navigator.locks && navigator.locks.request ? () => navigator.locks.request('leitor-sync', go) : go;
-  running = locked().finally(() => { running = null; interactiveAllowed = false; });
+  running = exclusivo(() => doSync(opts)).finally(() => { running = null; interactiveAllowed = false; });
   return running;
 }
 
@@ -439,12 +450,7 @@ async function doSync({ interactive = false, progress } = {}) {
     setStatus(e.code === 'login' || e.code === 'noclient' ? 'login' : 'error', e.message);
     throw e;
   } finally {
-    // avisa as telas abertas
-    if (changed.docs) S.emit('docs', null);
-    if (changed.projects) S.emit('projects', null);
-    if (changed.digest) S.emit('digest', await S.digest());
-    if (changed.recordings) S.emit('recordings', null);
-    if (changed.annots) for (const id of changed.annots) S.emit('annots', { docId: id, remote: true });
+    await avisarMudancas(changed);
   }
   return Object.assign({ changed }, stats);
 }

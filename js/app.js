@@ -14,6 +14,7 @@ import { vaultZip } from './obsidian.js';
 import { downloadBlob } from './util.js';
 import { isAndroidApp, b64ToBytes } from './platform.js';
 import { startAutoSync } from './sync.js';
+import { iniciarPasta } from './pasta.js';
 import { TextScreen } from './textdoc.js';
 import { watchForm, form, soBiblioteca } from './form.js';
 import { headings } from './md.js';
@@ -23,7 +24,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -74,6 +75,7 @@ class App {
     this.indexAll();
     document.getElementById('ver').textContent = 'v' + VERSION + (isAndroidApp ? ' · Android' : '');
     startAutoSync().catch(e => console.warn(e));
+    iniciarPasta().catch(e => console.warn(e));
     import('./rmsync.js').then(m => m.startRmAutoReceive()).catch(e => console.warn(e));
     import('./rmnb.js').then(m => m.startAutoExport()).catch(e => console.warn(e));
     this.initWindows();

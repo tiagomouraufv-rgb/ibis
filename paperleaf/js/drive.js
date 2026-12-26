@@ -217,14 +217,14 @@ async function rodar(comLogin) {
   }
 }
 // um arquivo suplementar grande, pedido na hora
-const GRANDE = 20e6, baixando = new Set();
+export const GRANDE = 20e6; const baixando = new Set();
 export async function baixarBlob(id, type) {
   if (!ligado()) return null;
   const f = (await listar(`name='blob-${id}' and '${E.pasta}' in parents and trashed=false`))[0]; if (!f) return null;
   baixando.add(id); try { await S.putBlob(new Blob([await baixar(f.id)], { type: type || tipoDe(id) }), id); } finally { baixando.delete(id); }
   return S.getBlob(id);
 }
-const tipoDe = id => { for (const r of S.R.values()) { if (r.k === 'sup' && r.b === id) return r.type; if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; if (r.md?.includes('(audio:' + id + ')')) return 'audio/webm'; if (r.md?.includes('(html:' + id + ')')) return 'text/html'; } return 'application/octet-stream'; };
+export const tipoDe = id => { for (const r of S.R.values()) { if (r.k === 'sup' && r.b === id) return r.type; if (r.voz?.b === id) return r.voz.type || 'audio/webm'; if (r.b === id || r.b0 === id || r.md?.includes('(img:' + id + ')')) return 'image/png'; if (r.md?.includes('(audio:' + id + ')')) return 'audio/webm'; if (r.md?.includes('(html:' + id + ')')) return 'text/html'; } return 'application/octet-stream'; };
 export async function desligar() { await estado(); E.on = false; await guardar(); tok = null; await db.setKv('token', null); st('off'); }
 
 let tm = 0;

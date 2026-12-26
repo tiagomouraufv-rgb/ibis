@@ -9,7 +9,7 @@ export class Inicio {
   constructor(app) {
     this.app = app;
     this.root = h('div.screen.inicio');
-    S.on('sync', () => this.syncBtn && pintaSync(this.syncBtn));
+    for (const e of ['sync', 'pasta']) S.on(e, () => this.syncBtn && pintaSync(this.syncBtn));
   }
   render() {
     this.syncBtn = h('button.inibtn.syncitem', { type: 'button', onclick: () => clicaSync() });

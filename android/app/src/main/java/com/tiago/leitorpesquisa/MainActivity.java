@@ -122,6 +122,8 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     private WebViewAssetLoader assetLoader;
+    private static final String CHAVE = java.util.UUID.randomUUID().toString();   // só as páginas do app conseguem ler (/chave/)
+    private final Pasta pasta = new Pasta(this, this::jsCallback);
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private byte[] pendingSaveBytes;
@@ -211,6 +213,8 @@ public class MainActivity extends Activity {
         assetLoader = new WebViewAssetLoader.Builder()
                 .setDomain(HOST)
                 .addPathHandler("/assets/", new AssetHandler())
+                .addPathHandler("/pasta/", p -> pasta.ler(p))
+                .addPathHandler("/chave/", p -> new WebResourceResponse("application/json", "utf-8", new java.io.ByteArrayInputStream(("{\"chave\":\"" + CHAVE + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8))))
                 .build();
         web.setWebViewClient(new Client());
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);   // vídeo do OneDrive dentro da nota: usa a conta em que você entrou
@@ -649,6 +653,8 @@ public class MainActivity extends Activity {
             } catch (ApiException e) {
                 jsCallback(id, false, "Login recusado pelo Google (código " + e.getStatusCode() + "). Confira o cliente Android no Google Cloud (Guia > Sincronização).");
             }
+        } else if (requestCode == Pasta.REQ) {
+            pasta.resultado(resultCode, data);
         } else if (requestCode == REQ_SYNC_DIR) {
             final String id = pendingSyncId;
             pendingSyncId = null;
@@ -1009,6 +1015,17 @@ public class MainActivity extends Activity {
 
     // ---------- pontes chamadas pelo app (JavaScript) ----------
     private class Bridge {
+        // ---------- pasta do Syncthing (Pasta.java) ----------
+        @JavascriptInterface public String pastaNome(String k) { return CHAVE.equals(k) ? pasta.nome() : ""; }
+        @JavascriptInterface public void pastaEscolher(String id, String k) { if (CHAVE.equals(k)) pasta.escolher(id); }
+        @JavascriptInterface public void pastaAceitar(String k) { if (CHAVE.equals(k)) pasta.aceitar(); }
+        @JavascriptInterface public void pastaCancelar(String k) { if (CHAVE.equals(k)) pasta.cancelar(); }
+        @JavascriptInterface public void pastaEsquecer(String k) { if (CHAVE.equals(k)) pasta.esquecer(); }
+        @JavascriptInterface public void pastaLista(String id, String sub, String k) { if (CHAVE.equals(k)) pasta.lista(id, sub); }
+        @JavascriptInterface public boolean pastaParte(String ref, String b64, boolean inicio, String k) { return CHAVE.equals(k) && pasta.parte(ref, b64, inicio); }
+        @JavascriptInterface public void pastaGravar(String id, String ref, String sub, String nome, String k) { if (CHAVE.equals(k)) pasta.gravar(id, ref, sub, nome); }
+        @JavascriptInterface public void pastaApagar(String id, String sub, String nome, String k) { if (CHAVE.equals(k)) pasta.apagar(id, sub, nome); }
+
         // o app avisa quando o foco entra ou sai de um campo de digitação (lá o menu do sistema continua)
         @JavascriptInterface
         public void setEditing(boolean on) { editingField = on; }
@@ -1507,6 +1524,7 @@ public class MainActivity extends Activity {
         if (tts != null) tts.shutdown();
         io.shutdown();
         closePage();
+        pasta.fim();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

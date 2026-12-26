@@ -219,3 +219,4 @@ dialog.visor{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;i
 #ladx,[data-lado] #divb{display:none}[data-lado] #ladx{display:inline-flex}[data-lado] header .home{font-size:0;gap:0}
 [data-solta] body{outline:4px dashed var(--acc);outline-offset:-4px}[data-solta] dialog.folha{outline:4px dashed var(--acc);outline-offset:-4px}
 @media(max-width:760px){.jan{padding:4px 14px 16px}.lks{height:30dvh}.hd .bar button{padding-inline:10px}}
+#pasta label.ck{display:flex;align-items:center;gap:10px;margin-top:12px}#pasta label.ck input{width:20px;height:20px;min-height:0;flex:none;margin:0}
