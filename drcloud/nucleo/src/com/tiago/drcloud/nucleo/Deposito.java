@@ -28,6 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Deposito {
     private static final int ANTIGAS = 20;
+    /** Versão antiga de dados de app só some depois deste prazo: um aparelho roubado não destrói nada na hora. */
+    static final long ESPERA = 14 * 86400000L;
     public static final int PEDACO = 64 * Cifra.CHEIO;
 
     public final File pasta;
@@ -39,12 +41,16 @@ public final class Deposito {
     private int linhas;
     private final Map<String, List<JSONObject>> fichas = new LinkedHashMap<>();
     private final Map<String, Long> temBlob = new ConcurrentHashMap<>();
+    /** Arquivos gravados por apps (Glaux, Paperleaf), que se regravam sozinhos: {quem, t} de quem pediu para descartar, ou vazio. */
+    private final Map<String, JSONObject> deApps = new LinkedHashMap<>();
+    private final File fApps;
 
     public Deposito(File pasta) throws IOException, GeneralSecurityException {
         this.pasta = pasta;
         blobs = new File(pasta, "arquivos");
         fEventos = new File(pasta, "aparelhos.jsonl");
         fFichas = new File(pasta, "fichas.jsonl");
+        fApps = new File(pasta, "apps.jsonl");
         if (!blobs.isDirectory() && !blobs.mkdirs()) throw new IOException("Não consegui criar a pasta da nuvem.");
         List<JSONObject> ev = linhas(fEventos);
         if (!ev.isEmpty()) elenco = Elenco.de(ev);
@@ -57,6 +63,7 @@ public final class Deposito {
             File[] l = d.listFiles();
             if (l != null) for (File b : l) if (Util.ehId(b.getName())) temBlob.put(b.getName(), b.length());
         }
+        for (JSONObject o : linhas(fApps)) if (temBlob.containsKey(o.optString("id"))) deApps.put(o.getString("id"), o);
     }
 
     /** Uma linha cortada pela falta de energia é ignorada: o aparelho que a mandou não recebeu o "guardei" e manda de novo. */
@@ -199,7 +206,7 @@ public final class Deposito {
     }
 
     /** Relê do armazenamento o que foi gravado e devolve o resumo, para o aparelho comparar com o que mandou. */
-    public String termina(String id, long tam) throws IOException {
+    public String termina(String id, long tam, boolean deApp) throws IOException {
         File f = parte(id), pronto = blob(id);
         if (!temBlob.containsKey(id)) {
             if (f.length() != tam) throw new IOException("O arquivo não chegou inteiro.");
@@ -208,8 +215,47 @@ public final class Deposito {
         if (f != pronto) {
             if (!f.renameTo(pronto)) throw new IOException("Não consegui guardar o arquivo.");
             temBlob.put(id, tam);
+            // a marca só entra na chegada: ninguém transforma depois um arquivo comum em descartável
+            if (deApp) marca(new JSONObject().put("id", id));
         }
         return r;
+    }
+
+    private void marca(JSONObject o) throws IOException {
+        synchronized (deApps) {
+            deApps.put(o.getString("id"), o);
+            acrescenta(fApps, java.util.Collections.singletonList(o));
+        }
+    }
+
+    public boolean deApp(String id) {
+        synchronized (deApps) {
+            return deApps.containsKey(id);
+        }
+    }
+
+    /** Um aparelho avisa que o app dele não usa mais esta versão. Só vale para arquivos de app, e só depois do prazo. */
+    public void descarta(Collection<String> ids, String quem) throws IOException {
+        synchronized (deApps) {
+            for (String id : ids) if (deApps.containsKey(id) && !deApps.get(id).has("t")) marca(new JSONObject().put("id", id).put("quem", quem).put("t", System.currentTimeMillis()));
+        }
+    }
+
+    /** Apaga o que passou do prazo. Pedido de aparelho que foi desligado nesse meio-tempo não vale. */
+    void cumpreDescartes(long agora) throws IOException {
+        synchronized (deApps) {
+            StringBuilder s = new StringBuilder();
+            for (JSONObject o : new ArrayList<>(deApps.values())) {
+                String id = o.getString("id");
+                if (o.has("t") && !elenco().ativo(o.getString("quem"))) deApps.put(id, o = new JSONObject().put("id", id));
+                if (o.has("t") && agora - o.getLong("t") > ESPERA) {
+                    apaga(id);
+                    deApps.remove(id);
+                } else if (!temBlob.containsKey(id)) deApps.remove(id);
+                else s.append(o).append('\n');
+            }
+            Util.gravaArquivo(fApps, Util.utf(s.toString()));
+        }
     }
 
     /** SHA-256 dos SHA-256 de cada pedaço. */

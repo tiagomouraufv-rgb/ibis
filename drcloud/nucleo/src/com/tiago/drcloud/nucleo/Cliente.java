@@ -410,12 +410,7 @@ public final class Cliente {
         JSONObject r = (JSONObject) a[1];
         if (!r.has("eventos")) throw new Aviso("Este celular ainda não guarda nenhuma nuvem.");
         Elenco e = Elenco.de(r.getJSONArray("eventos").objetos());
-        JSONObject x;
-        try {
-            x = new JSONObject(new String(Cifra.abre(Cifra.deriva(rec, "recupera"), Util.deB64(e.cofre().getString("rec")), "recupera"), StandardCharsets.UTF_8));
-        } catch (GeneralSecurityException outra) {
-            throw new Aviso("Esta chave de recuperação não é a desta nuvem, ou foi trocada depois.");
-        }
+        JSONObject x = abreRecuperacao(e, rec);
         PrivateKey m = Identidade.privada(Util.deB64(x.getString("m")));
         elenco = e;
         try {
@@ -506,7 +501,7 @@ public final class Cliente {
         precisaNuvem();
         List<JSONObject> l = Servico.aparelhos(elenco, vistos, eu.digital);
         for (JSONObject o : l) if (o.optBoolean("servidor")) o.put("ligado", ligados.containsKey(o.getString("id"))).put("estado", estados.get(o.getString("id")));
-        return new JSONObject().put("aparelhos", l).put("parado", elenco.ajuste("parado", "0")).put("mestraAberta", mestraAberta());
+        return new JSONObject().put("espelho", espelho()).put("aparelhos", l).put("parado", elenco.ajuste("parado", "0")).put("mestraAberta", mestraAberta());
     }
 
     /** Quem trocou dados com a nuvem, somando os servidores: {semana (segunda-feira): {digital: {dias, pedidos, enviou, recebeu}}}. */
@@ -624,6 +619,7 @@ public final class Cliente {
                 sai("Este aparelho foi desligado da nuvem.");
                 return 0;
             }
+            espelha(vivos);
             for (JSONObject a : alertas()) if (!avisados.contains(a.getString("id"))) dono.avisa(a.getString("titulo"), a.getString("texto"));
             avisaSemana(vivos.size());
             return vivos.size();
@@ -680,7 +676,90 @@ public final class Cliente {
             ordens.remove(s);
             onde.put(s, nomes(l.pega("/arquivos").getJSONObject("arquivos")));
         }
+        JSONArray descartes = parte("descartar").optJSONArray(s);
+        if (descartes != null) {
+            List<String> ids = descartes.textos();
+            try {
+                l.manda("/descarta", new JSONObject().put("ids", ids));
+            } catch (Ligacao.Recusado servidorAntigo) { }
+            synchronized (this) {
+                Set<String> resta = new HashSet<>(parte("descartar").getJSONArray(s).textos());
+                resta.removeAll(ids);
+                if (resta.isEmpty()) parte("descartar").remove(s);
+                else parte("descartar").put(s, resta);
+            }
+        }
         estados.put(s, l.pega("/estado"));
+    }
+
+    // ---------- espelho ----------
+
+    private volatile int semEspelho;
+
+    /** Está em uma pasta espelhada (ou a nuvem inteira é), ou é dado de app. */
+    private boolean espelhado(JSONObject f) {
+        if (f.optBoolean("app") || elenco.ajuste("espelho", "0").equals("1")) return true;
+        for (int i = 0; f != null && i < 100; i++) {
+            if (f.optBoolean("espelha")) return true;
+            f = abertas.get(f.optString("pai"));
+        }
+        return false;
+    }
+
+    /** Servidores ativos que têm este arquivo, ligados ou não. */
+    private List<String> donos(String arq) {
+        List<String> l = new ArrayList<>();
+        for (Elenco.Membro m : elenco.servidores()) if (onde.getOrDefault(m.digital, Collections.emptySet()).contains(arq)) l.add(m.digital);
+        return l;
+    }
+
+    /** Pede ao servidor que não tem o arquivo que o busque no que tem. A cópia vai direto de um para o outro. */
+    private void espelha(Map<String, Ligacao> vivos) {
+        Map<String, Map<String, List<String>>> pedidos = new HashMap<>();
+        int faltam = 0;
+        synchronized (this) {
+            for (JSONObject f : abertas.values()) {
+                if (f.optBoolean("fim") || f.optBoolean("pasta") || f.optLong("lixo") > 0 || !espelhado(f)) continue;
+                List<String> tem = donos(f.getString("arq"));
+                if (tem.size() != 1) continue;
+                faltam++;
+                String para = null;
+                for (String s : vivos.keySet()) if (!s.equals(tem.get(0)) && (para == null || livre(s) > livre(para))) para = s;
+                if (para != null && vivos.containsKey(tem.get(0))) pedidos.computeIfAbsent(para, x -> new HashMap<>()).computeIfAbsent(tem.get(0), x -> new ArrayList<>()).add(f.getString("arq"));
+            }
+        }
+        semEspelho = faltam;
+        for (Map.Entry<String, Map<String, List<String>>> p : pedidos.entrySet()) for (Map.Entry<String, List<String>> o : p.getValue().entrySet()) try {
+            vivos.get(p.getKey()).manda("/copia", new JSONObject().put("de", o.getKey()).put("ids", o.getValue().subList(0, Math.min(1000, o.getValue().size()))));
+        } catch (IOException | JSONException caiu) { }
+    }
+
+    private long livre(String s) {
+        JSONObject e = estados.get(s);
+        return e == null ? 0 : e.optLong("livre");
+    }
+
+    /** Liga ou desliga a segunda cópia de uma pasta. Desligar não apaga a cópia que já existe. */
+    public void espelhaPasta(String id, boolean sim) throws IOException {
+        JSONObject f = ficha(id);
+        if (!f.optBoolean("pasta")) throw new Aviso("Só dá para espelhar pastas.");
+        escreve(Collections.singletonMap(id, f.put("espelha", sim)));
+        espalha();
+        sincroniza();
+    }
+
+    /** {tudo, faltam, soEm: {servidor: quantos arquivos só existem nele}}. */
+    public JSONObject espelho() throws Aviso {
+        precisaNuvem();
+        JSONObject so = new JSONObject();
+        synchronized (this) {
+            for (JSONObject f : abertas.values()) {
+                if (f.optBoolean("fim") || f.optBoolean("pasta") || f.optLong("lixo") > 0) continue;
+                List<String> tem = donos(f.getString("arq"));
+                if (tem.size() == 1) so.put(tem.get(0), so.optLong(tem.get(0)) + 1);
+            }
+        }
+        return new JSONObject().put("tudo", elenco.ajuste("espelho", "0").equals("1")).put("faltam", semEspelho).put("soEm", so);
     }
 
     private static Set<String> nomes(JSONObject o) {
@@ -766,6 +845,7 @@ public final class Cliente {
 
     private JSONObject tela(String id, JSONObject f) {
         f.put("id", id);
+        f.put("espelhado", espelhado(f));
         if (f.optBoolean("pasta")) return f;
         String b = f.getString("arq");
         List<String> em = new ArrayList<>();
@@ -787,10 +867,10 @@ public final class Cliente {
             JSONObject f = e.getValue();
             if (f.optBoolean("fim")) continue;
             boolean lixo = f.optLong("lixo") > 0;
-            if (lixeira ? !lixo : lixo || (q.isEmpty() ? !f.optString("pai").equals(pasta) : !simples(f.getString("nome")).contains(q) || noLixo(f.optString("pai")))) continue;
+            if (lixeira ? !lixo : lixo || (q.isEmpty() ? !f.optString("pai").equals(pasta) : f.optBoolean("app") || !simples(f.getString("nome")).contains(q) || noLixo(f.optString("pai")))) continue;
             l.add(tela(e.getKey(), new JSONObject(f.toString())));
         }
-        l.sort((a, b) -> a.optBoolean("pasta") != b.optBoolean("pasta") ? a.optBoolean("pasta") ? -1 : 1 : simples(a.getString("nome")).compareTo(simples(b.getString("nome"))));
+        l.sort((a, b) -> a.optBoolean("app") != b.optBoolean("app") ? a.optBoolean("app") ? 1 : -1 : a.optBoolean("pasta") != b.optBoolean("pasta") ? a.optBoolean("pasta") ? -1 : 1 : simples(a.getString("nome")).compareTo(simples(b.getString("nome"))));
         return l;
     }
 
@@ -829,6 +909,7 @@ public final class Cliente {
 
     public String criaPasta(String pai, String nome) throws IOException {
         precisaNuvem();
+        if (!pai.isEmpty()) fichaComum(pai);
         String n = Util.nomeSeguro(nome), id = achaNome(pai, n, true);
         if (id != null) return id;
         id = Util.hex(Util.sorteia(16));
@@ -837,14 +918,21 @@ public final class Cliente {
         return id;
     }
 
-    public void muda(String id, String nome, String pai) throws IOException {
+    private JSONObject fichaComum(String id) throws Aviso {
         JSONObject f = ficha(id);
+        if (f.optBoolean("app")) throw new Aviso("Estes são os dados de um app seu. Só o próprio app mexe neles.");
+        return f;
+    }
+
+    public void muda(String id, String nome, String pai) throws IOException {
+        JSONObject f = fichaComum(id);
         if (nome != null) {
             String n = Util.nomeSeguro(nome), outro = achaNome(f.optString("pai"), n, f.optBoolean("pasta"));
             if (outro != null && !outro.equals(id)) throw new Aviso("Já existe um item com este nome nesta pasta.");
             f.put("nome", n);
         }
         if (pai != null) {
+            if (!pai.isEmpty()) fichaComum(pai);
             for (JSONObject p : caminho(pai)) if (p.getString("id").equals(id)) throw new Aviso("Uma pasta não pode ir para dentro dela mesma.");
             if (achaNome(pai, f.getString("nome"), f.optBoolean("pasta")) != null) throw new Aviso("Já existe um item com este nome na outra pasta.");
             f.put("pai", pai);
@@ -854,7 +942,7 @@ public final class Cliente {
     }
 
     public void lixeira(String id, boolean poe) throws IOException {
-        JSONObject f = ficha(id);
+        JSONObject f = fichaComum(id);
         f.put("lixo", poe ? System.currentTimeMillis() : 0);
         if (!poe && noLixo(f.optString("pai"))) f.put("pai", "");
         escreve(Collections.singletonMap(id, f));
@@ -878,6 +966,22 @@ public final class Cliente {
         }
         if (fim.isEmpty()) return 0;
         escreve(fim);
+        apagaDeVez(blobs, m);
+        return fim.size();
+    }
+
+    /** Apaga as versões anteriores de um arquivo. Precisa da senha mestra. */
+    public void apagaVelhas(String id, String senhaMestra) throws IOException, GeneralSecurityException {
+        PrivateKey m = mestra(senhaMestra);
+        List<String> blobs = new ArrayList<>();
+        JSONObject f = ficha(id);
+        if (f.optJSONArray("velhas") != null) for (JSONObject v : f.getJSONArray("velhas").objetos()) if (!v.getString("arq").equals(f.getString("arq"))) blobs.add(v.getString("arq"));
+        f.remove("velhas");
+        escreve(Collections.singletonMap(id, f));
+        apagaDeVez(blobs, m);
+    }
+
+    private void apagaDeVez(List<String> blobs, PrivateKey m) throws IOException, GeneralSecurityException {
         for (String b : blobs) guardado(b).delete();
         JSONObject ordem = Elenco.assina(corpo("apagar").put("arquivos", blobs), m, "mestra");
         synchronized (this) {
@@ -889,7 +993,6 @@ public final class Cliente {
         }
         grava();
         sincroniza();
-        return fim.size();
     }
 
     // ---------- enviar ----------
@@ -914,11 +1017,94 @@ public final class Cliente {
         return melhor;
     }
 
+    /** Conteúdo que já está em um servidor, à espera da ficha que diz o nome e a pasta. */
+    private static final class Enviado {
+        final String arq, sha;
+        final long tam;
+
+        Enviado(String arq, String sha, long tam) {
+            this.arq = arq;
+            this.sha = sha;
+            this.tam = tam;
+        }
+    }
+
     /**
-     * Cifra e envia. Cada pedaço de 4 MB é conferido pelo servidor e repetido se a conexão cair.
-     * Se já houver um arquivo com o mesmo nome na pasta, vira uma versão nova dele e a anterior fica guardada.
+     * Envia um arquivo. Se já houver um com o mesmo nome na pasta, vira uma versão nova dele e a anterior fica guardada.
      */
     public String envia(InputStream in, String nomeDele, String pai, long tamPrevisto, Andamento a) throws IOException {
+        if (!pai.isEmpty()) fichaComum(pai);
+        return guardaComo(manda(in, tamPrevisto, false, a), Util.nomeSeguro(nomeDele), pai, System.currentTimeMillis());
+    }
+
+    private String guardaComo(Enviado e, String nome, String pai, long mudou) throws IOException {
+        String id;
+        synchronized (this) {
+            id = achaNome(pai, nome, false);
+            JSONObject f = id == null ? new JSONObject().put("nome", nome).put("pai", pai).put("criado", System.currentTimeMillis()) : ficha(id);
+            if (id == null) id = Util.hex(Util.sorteia(16));
+            escreve(Collections.singletonMap(id, versaoNova(f, e, mudou)));
+        }
+        espalha();
+        return id;
+    }
+
+    private static JSONObject comoVersao(JSONObject f) {
+        return new JSONObject().put("arq", f.getString("arq")).put("tam", f.getLong("tam")).put("sha", f.getString("sha")).put("mudou", f.getLong("mudou")).put("por", f.optString("por"));
+    }
+
+    private static JSONArray velhas(JSONObject f) {
+        JSONArray v = f.optJSONArray("velhas");
+        if (v == null) f.put("velhas", v = new JSONArray());
+        return v;
+    }
+
+    private JSONObject versaoNova(JSONObject f, Enviado e, long mudou) {
+        if (f.has("arq")) velhas(f).put(comoVersao(f));
+        return f.put("arq", e.arq).put("tam", e.tam).put("sha", e.sha).put("mudou", mudou).put("por", elenco.membro(eu.digital).nome);
+    }
+
+    /**
+     * Sobe de volta um arquivo editado em outro programa. "base" é a versão que foi aberta: se outro aparelho mudou o
+     * arquivo nesse meio-tempo, o editado entra com outro nome, ao lado, e nada se perde. Devolve {id, arq, outro}.
+     */
+    public JSONObject salvaEdicao(String id, String base, String nomeSeOutro, InputStream in, long tam) throws IOException {
+        precisaNuvem();
+        Enviado e = manda(in, tam, false, null);
+        sincroniza();
+        synchronized (this) {
+            JSONObject f = abertas.get(id);
+            if (f != null && !f.optBoolean("fim") && f.optLong("lixo") == 0 && f.getString("arq").equals(base)) {
+                escreve(Collections.singletonMap(id, versaoNova(ficha(id), e, System.currentTimeMillis())));
+                espalha();
+                return new JSONObject().put("id", id).put("arq", e.arq);
+            }
+        }
+        JSONObject f = abertas.get(id);
+        String pai = f == null || noLixo(f.optString("pai")) ? "" : f.optString("pai");
+        String outro = guardaComo(e, Util.nomeSeguro(nomeSeOutro), pai, System.currentTimeMillis());
+        return new JSONObject().put("id", outro).put("arq", e.arq).put("outro", ficha(outro).getString("nome"));
+    }
+
+    /** Traz de um backup. O que está na nuvem nunca é apagado: o mais recente fica como atual e o outro como versão. */
+    public void restaura(String pai, String nome, long mudou, String sha, InputStream in, long tam, Andamento a) throws IOException {
+        Enviado e = manda(in, tam, false, a);
+        if (!Util.igual(sha, e.sha)) throw new Aviso("O arquivo do HD não confere com o que foi guardado nele.");
+        synchronized (this) {
+            String id = achaNome(pai, nome, false);
+            if (id != null) {
+                JSONObject f = ficha(id);
+                if (f.getString("sha").equals(sha)) f.put("arq", e.arq); // o conteúdo é o mesmo: só faltava a cópia nos servidores
+                else if (mudou > f.getLong("mudou")) versaoNova(f, e, mudou);
+                else velhas(f).put(new JSONObject().put("arq", e.arq).put("tam", e.tam).put("sha", e.sha).put("mudou", mudou).put("por", "HD"));
+                escreve(Collections.singletonMap(id, f));
+            } else guardaComo(e, nome, pai, mudou);
+        }
+        espalha();
+    }
+
+    /** Cifra e envia para o servidor com mais espaço. Cada pedaço de 4 MB é conferido por ele e repetido se a conexão cair. */
+    private Enviado manda(InputStream in, long tamPrevisto, boolean deApp, Andamento a) throws IOException {
         precisaNuvem();
         if (ligados.isEmpty()) sincroniza();
         String s = escolheServidor(Math.max(0, tamPrevisto)), id = Util.hex(Util.sorteia(16));
@@ -949,24 +1135,165 @@ public final class Cliente {
         }
         if (tamPrevisto >= 0 && tam != tamPrevisto) throw new Aviso("O arquivo não foi lido até o fim.");
         long total = pos;
-        if (!Util.igual(Util.hex(dTudo.digest()), insiste(s, l -> l.termina(id, total)))) throw new IOException("A cópia no servidor não ficou igual.");
-        String sha = Util.hex(dClaro.digest()), nome = Util.nomeSeguro(nomeDele);
-        String fichaId;
+        if (!Util.igual(Util.hex(dTudo.digest()), insiste(s, l -> l.termina(id, total, deApp)))) throw new IOException("A cópia no servidor não ficou igual.");
         synchronized (this) {
             onde.computeIfAbsent(s, x -> new HashSet<>()).add(id);
-            fichaId = achaNome(pai, nome, false);
-            JSONObject f = fichaId == null ? new JSONObject().put("nome", nome).put("pai", pai).put("criado", System.currentTimeMillis()) : ficha(fichaId);
-            if (fichaId == null) fichaId = Util.hex(Util.sorteia(16));
-            else {
-                JSONArray v = f.optJSONArray("velhas");
-                if (v == null) f.put("velhas", v = new JSONArray());
-                v.put(new JSONObject().put("arq", f.getString("arq")).put("tam", f.getLong("tam")).put("sha", f.getString("sha")).put("mudou", f.getLong("mudou")).put("por", f.optString("por")));
+        }
+        return new Enviado(id, Util.hex(dClaro.digest()), tam);
+    }
+
+    // ---------- dados dos apps (Glaux, Paperleaf) ----------
+
+    private static final String APPS = "Apps";
+
+    /** A pasta de um app, dentro de "Apps". Só o próprio app escreve nela. */
+    private synchronized String pastaDoApp(String app, boolean cria) throws IOException {
+        String raiz = null;
+        for (String nome : new String[]{APPS, app}) {
+            String pai = raiz == null ? "" : raiz, id = null;
+            for (Map.Entry<String, JSONObject> e : abertas.entrySet()) {
+                JSONObject f = e.getValue();
+                // dois aparelhos podem ter criado a pasta ao mesmo tempo: todos usam a de menor número
+                if (f.optBoolean("app") && f.optBoolean("pasta") && !f.optBoolean("fim") && f.optString("pai").equals(pai) && f.getString("nome").equals(nome) && (id == null || e.getKey().compareTo(id) < 0)) id = e.getKey();
             }
-            f.put("arq", id).put("tam", tam).put("sha", sha).put("mudou", System.currentTimeMillis()).put("por", elenco.membro(eu.digital).nome);
-            escreve(Collections.singletonMap(fichaId, f));
+            if (id == null) {
+                if (!cria) return null;
+                // número fixo para cada pasta de app nesta nuvem: criada em dois aparelhos sem rede, continua sendo uma só
+                id = Util.hex(java.util.Arrays.copyOf(Cifra.deriva(chave, "app " + pai + "/" + nome), 16));
+                escreve(Collections.singletonMap(id, new JSONObject().put("nome", nome).put("pai", pai).put("pasta", true).put("app", true).put("mudou", System.currentTimeMillis())));
+            }
+            raiz = id;
+        }
+        return raiz;
+    }
+
+    private synchronized Map<String, JSONObject> doApp(String app) throws IOException {
+        precisaNuvem();
+        Map<String, JSONObject> m = new java.util.TreeMap<>();
+        String p = pastaDoApp(app, false);
+        if (p != null) for (Map.Entry<String, JSONObject> e : abertas.entrySet()) {
+            JSONObject f = e.getValue();
+            if (f.optBoolean("fim") || f.optBoolean("pasta") || !f.optString("pai").equals(p)) continue;
+            JSONObject antes = m.get(f.getString("nome"));
+            if (antes == null || f.getLong("mudou") > antes.getLong("mudou")) m.put(f.getString("nome"), new JSONObject(f.toString()).put("id", e.getKey()));
+        }
+        return m;
+    }
+
+    /** [[nome, hora, tamanho]]. */
+    public JSONArray listaDoApp(String app) throws IOException {
+        JSONArray l = new JSONArray();
+        for (JSONObject f : doApp(app).values()) l.put(new JSONArray().put(f.getString("nome")).put(f.getLong("mudou")).put(f.getLong("tam")));
+        return l;
+    }
+
+    public JSONObject fichaDoApp(String app, String nome) throws IOException {
+        JSONObject f = doApp(app).get(nome);
+        if (f == null) throw new java.io.FileNotFoundException(nome);
+        return f;
+    }
+
+    /** Grava ou troca um arquivo do app. A versão anterior sai dos servidores depois de 14 dias. */
+    public void gravaDoApp(String app, String nome, InputStream in, long tam) throws IOException {
+        precisaNuvem();
+        Enviado e = manda(in, tam, true, null);
+        synchronized (this) {
+            String p = pastaDoApp(app, true);
+            JSONObject f = doApp(app).get(nome);
+            String id = f == null ? Util.hex(Util.sorteia(16)) : f.getString("id");
+            if (f != null) descarta(f.getString("arq"));
+            escreve(Collections.singletonMap(id, new JSONObject().put("nome", nome).put("pai", p).put("app", true).put("arq", e.arq).put("tam", e.tam).put("sha", e.sha).put("mudou", System.currentTimeMillis()).put("por", elenco.membro(eu.digital).nome)));
         }
         espalha();
-        return fichaId;
+    }
+
+    public void apagaDoApp(String app, String nome) throws IOException {
+        synchronized (this) {
+            JSONObject f = doApp(app).get(nome);
+            if (f == null) return;
+            descarta(f.getString("arq"));
+            escreve(Collections.singletonMap(f.getString("id"), new JSONObject().put("fim", true).put("nome", "").put("app", true)));
+        }
+        espalha();
+    }
+
+    private void descarta(String arq) {
+        guardado(arq).delete();
+        for (Elenco.Membro m : elenco.servidores()) {
+            JSONArray a = parte("descartar").optJSONArray(m.digital);
+            if (a == null) parte("descartar").put(m.digital, a = new JSONArray());
+            a.put(arq);
+        }
+    }
+
+    // ---------- backup em HD ----------
+
+    /** Tudo o que existe na nuvem fora da lixeira: {id, caminho, nome, arq, tam, sha, mudou, perdido (nenhum servidor tem)}. */
+    public synchronized List<JSONObject> todos() throws Aviso {
+        precisaNuvem();
+        List<JSONObject> l = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : abertas.entrySet()) {
+            JSONObject f = e.getValue();
+            if (f.optBoolean("fim") || f.optBoolean("pasta") || f.optLong("lixo") > 0 || noLixo(f.optString("pai"))) continue;
+            StringBuilder c = new StringBuilder();
+            for (JSONObject p : caminho(f.optString("pai"))) c.append(p.getString("nome")).append('/');
+            l.add(new JSONObject().put("id", e.getKey()).put("caminho", c.append(f.getString("nome")).toString()).put("nome", f.getString("nome")).put("arq", f.getString("arq")).put("tam", f.getLong("tam"))
+                    .put("sha", f.getString("sha")).put("mudou", f.getLong("mudou")).put("app", f.optBoolean("app")).put("perdido", donos(f.getString("arq")).isEmpty() && !guardado(f.getString("arq")).isFile()));
+        }
+        l.sort((a, b) -> a.getString("caminho").compareTo(b.getString("caminho")));
+        return l;
+    }
+
+    /** O arquivo ainda cifrado, para um HD cifrado. */
+    InputStream cru(String id) throws IOException {
+        JSONObject f = ficha(id);
+        return bruto(f.getString("arq"), 0, Cifra.tamCifrado(f.getLong("tam")));
+    }
+
+    /** Lê um arquivo cifrado que está em outro lugar (HD). */
+    InputStream decifra(String arq, long tam, InputStream in) throws Aviso {
+        precisaNuvem();
+        return Cifra.leitor(Cifra.chaveDoArquivo(chave, arq), arq, tam, 0, tam, in);
+    }
+
+    byte[] fechaParaHd(byte[] b) throws Aviso {
+        precisaNuvem();
+        return Cifra.fecha(Cifra.deriva(chave, "hd"), b, "hd");
+    }
+
+    byte[] abreDoHd(byte[] b) throws IOException {
+        precisaNuvem();
+        try {
+            return Cifra.abre(Cifra.deriva(chave, "hd"), b, "hd");
+        } catch (GeneralSecurityException e) {
+            throw new Aviso("Este HD foi cifrado por outra nuvem.");
+        }
+    }
+
+    /** Perdeu aparelhos e servidores: a nuvem renasce de um HD cifrado, com a chave de recuperação. */
+    public String recuperaDoHd(List<JSONObject> eventos, String recuperacao, String senhaMestra, String senhaPareamento) throws IOException, GeneralSecurityException {
+        if (chave != null) throw new Aviso("Este aparelho já está em uma nuvem.");
+        confereSenhas(senhaMestra, senhaPareamento);
+        Elenco e = Elenco.de(eventos);
+        JSONObject x = abreRecuperacao(e, leRecuperacao(recuperacao));
+        PrivateKey m = Identidade.privada(Util.deB64(x.getString("m")));
+        elenco = e;
+        try {
+            if (!e.junta(Elenco.assina(euComoAparelho(), m, "mestra")) || !e.ativo(eu.digital)) throw new Aviso("Não foi possível voltar com este aparelho.");
+        } catch (IOException | RuntimeException erro) {
+            elenco = null;
+            throw erro;
+        }
+        comeca(Util.deB64(x.getString("k")), e, null);
+        return trocaCofre(m, senhaMestra, senhaPareamento);
+    }
+
+    private static JSONObject abreRecuperacao(Elenco e, byte[] rec) throws Aviso {
+        try {
+            return new JSONObject(new String(Cifra.abre(Cifra.deriva(rec, "recupera"), Util.deB64(e.cofre().getString("rec")), "recupera"), StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException outra) {
+            throw new Aviso("Esta chave de recuperação não é a desta nuvem, ou foi trocada depois.");
+        }
     }
 
     private interface Pedido<T> {
@@ -1026,6 +1353,11 @@ public final class Cliente {
         long tam = f.getLong("tam");
         if (de < 0 || ate > tam || de > ate) throw new IOException("trecho inválido");
         long deC = de / Cifra.BLOCO * Cifra.CHEIO, ateC = Math.min(Cifra.tamCifrado(tam), (Math.max(ate, 1) - 1) / Cifra.BLOCO * Cifra.CHEIO + Cifra.CHEIO);
+        return Cifra.leitor(Cifra.chaveDoArquivo(chave, b), b, tam, de, ate, bruto(b, deC, ateC));
+    }
+
+    /** O trecho cifrado, da cópia guardada aqui ou de um servidor que a tenha. */
+    private InputStream bruto(String b, long deC, long ateC) throws IOException {
         InputStream in = null;
         if (guardado(b).isFile()) {
             FileInputStream x = new FileInputStream(guardado(b));
@@ -1040,7 +1372,7 @@ public final class Cliente {
             }
             if (in == null) throw new Aviso("O celular que guarda este arquivo está desligado ou fora da rede.");
         }
-        return Cifra.leitor(Cifra.chaveDoArquivo(chave, b), b, tam, de, ate, in);
+        return in;
     }
 
     /** Guarda uma cópia (ainda cifrada) neste aparelho, para abrir sem internet. */

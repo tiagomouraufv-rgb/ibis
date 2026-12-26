@@ -118,11 +118,18 @@ public final class Ligacao {
         objeto(c);
     }
 
-    String termina(String id, long tam) throws IOException {
-        HttpsURLConnection c = abre("POST", "/arquivo/" + id + "?tam=" + tam, 5000);
+    String termina(String id, long tam, boolean deApp) throws IOException {
+        HttpsURLConnection c = abre("POST", "/arquivo/" + id + "?tam=" + tam + (deApp ? "&app=1" : ""), 5000);
         c.setReadTimeout(20 * 60000); // reler um vídeo grande do armazenamento demora
         corpo(c, new byte[0], 0);
         return objeto(c).getString("resumo");
+    }
+
+    /** {tam, resumo, app}: para o outro servidor conferir a cópia que fez. */
+    JSONObject resumo(String id) throws IOException {
+        HttpsURLConnection c = abre("GET", "/arquivo/" + id + "?resumo=1", 5000);
+        c.setReadTimeout(20 * 60000);
+        return objeto(c);
     }
 
     /** Fluxo cifrado do trecho pedido. Fechar antes do fim corta a conexão, para não baixar à toa. */

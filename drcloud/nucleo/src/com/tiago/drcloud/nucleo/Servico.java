@@ -65,6 +65,14 @@ public final class Servico implements AutoCloseable {
     }
 
     private volatile Janela janela;
+    /** Espelho: arquivos (cifrados) a buscar em outro servidor, e onde estão. Os aparelhos pedem de novo o que faltar. */
+    private final Map<String, String> aCopiar = new java.util.LinkedHashMap<>();
+    private volatile boolean copiando;
+    private final java.util.concurrent.ExecutorService copiador = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "espelho");
+        t.setDaemon(true);
+        return t;
+    });
 
     public Servico(File pasta, Identidade eu, String nome, int porta, int portaFarol, Dono dono) throws IOException, GeneralSecurityException {
         this.eu = eu;
@@ -92,6 +100,7 @@ public final class Servico implements AutoCloseable {
 
     @Override public void close() {
         relogio.shutdownNow();
+        copiador.shutdownNow();
         if (farol != null) farol.fecha();
         http.fecha();
         try {
@@ -131,7 +140,7 @@ public final class Servico implements AutoCloseable {
     public JSONObject tela() {
         Elenco e = dep.elenco();
         Janela j = janela;
-        JSONObject r = new JSONObject().put("nome", nome).put("livre", dep.livre()).put("total", dep.total()).put("usado", dep.usado()).put("arquivos", dep.blobs().size())
+        JSONObject r = new JSONObject().put("nome", nome).put("livre", dep.livre()).put("total", dep.total()).put("usado", dep.usado()).put("arquivos", dep.blobs().size()).put("copiando", aCopiar())
                 .put("enderecos", Farol.meus()).put("naNuvem", e != null && e.ativo(eu.digital));
         if (e != null) r.put("aparelhos", aparelhos(e, vistos(), eu.digital)).put("desligado", e.membro(eu.digital) != null && !e.ativo(eu.digital)).put("avisos", e.avisos());
         if (j != null && j.vence > System.currentTimeMillis()) r.put("codigo", j.convite.codigo()).put("vence", j.vence);
@@ -178,12 +187,13 @@ public final class Servico implements AutoCloseable {
         if (p.caminho.startsWith("/arquivo/")) {
             String id = p.caminho.substring(9);
             if (!Util.ehId(id)) return Http.Resposta.erro(400, "pedido malformado");
-            if (servidor) return Http.Resposta.erro(403, "Só os aparelhos leem arquivos.");
+            // outro servidor só lê, para espelhar; o que ele recebe continua cifrado
+            if (servidor && !p.metodo.equals("GET")) return Http.Resposta.erro(403, "Só os aparelhos mandam arquivos.");
             return arquivo(p, id);
         }
         switch (p.metodo + " " + p.caminho) {
             case "GET /estado":
-                return ok(new JSONObject().put("nome", nome).put("livre", dep.livre()).put("total", dep.total()).put("usado", dep.usado()).put("enderecos", Farol.meus()));
+                return ok(new JSONObject().put("nome", nome).put("livre", dep.livre()).put("total", dep.total()).put("usado", dep.usado()).put("copiando", aCopiar()).put("enderecos", Farol.meus()));
             case "POST /eventos": return trocaEventos(p.json());
             case "GET /fichas": return ok(dep.mudancas(p.q.get("cad"), Long.parseLong(p.q.getOrDefault("desde", "0"))));
             case "POST /fichas": {
@@ -194,6 +204,11 @@ public final class Servico implements AutoCloseable {
             case "GET /registro": return ok(new JSONObject().put("dias", reg.dias()).put("vistos", reg.vistos()));
             case "POST /convite": return servidor ? Http.Resposta.erro(403, "não") : convite(p.json());
             case "POST /apagar": return apagar(p.json());
+            case "POST /copia": return servidor ? Http.Resposta.erro(403, "não") : copia(p.json());
+            case "POST /descarta":
+                if (servidor) return Http.Resposta.erro(403, "não");
+                dep.descarta(p.json().getJSONArray("ids").textos(), quem);
+                return ok(new JSONObject());
             default: return Http.Resposta.erro(404, "não existe");
         }
     }
@@ -302,6 +317,7 @@ public final class Servico implements AutoCloseable {
                 Long tam = dep.tamanho(id);
                 if (tam == null) return p.q.containsKey("envio") ? ok(new JSONObject().put("chegou", dep.chegou(id))) : Http.Resposta.erro(404, "Este arquivo não está neste servidor.");
                 if (p.q.containsKey("envio")) return ok(new JSONObject().put("chegou", tam));
+                if (p.q.containsKey("resumo")) return ok(new JSONObject().put("tam", tam).put("resumo", dep.termina(id, tam, false)).put("app", dep.deApp(id)));
                 long de = Long.parseLong(p.q.getOrDefault("de", "0")), ate = Math.min(tam, Long.parseLong(p.q.getOrDefault("ate", String.valueOf(tam))));
                 if (de < 0 || de > ate) return Http.Resposta.erro(416, "trecho inválido");
                 return Http.Resposta.fluxo(200, "application/octet-stream", dep.abre(id, de), ate - de);
@@ -315,11 +331,81 @@ public final class Servico implements AutoCloseable {
                 return ok(new JSONObject());
             }
             case "POST": {
-                String r = dep.termina(id, Long.parseLong(p.q.get("tam")));
+                String r = dep.termina(id, Long.parseLong(p.q.get("tam")), p.q.containsKey("app"));
                 dono.mudou();
                 return ok(new JSONObject().put("resumo", r));
             }
             default: return Http.Resposta.erro(405, "não");
+        }
+    }
+
+    // ---------- espelho ----------
+
+    private int aCopiar() {
+        synchronized (aCopiar) {
+            return aCopiar.size();
+        }
+    }
+
+    /** Um aparelho pede a segunda cópia de arquivos que estão em outro servidor da nuvem. */
+    private Http.Resposta copia(JSONObject j) {
+        String de = j.getString("de");
+        Elenco.Membro m = dep.elenco().membro(de);
+        if (m == null || !m.servidor || !m.ativo() || de.equals(eu.digital)) return Http.Resposta.erro(400, "servidor desconhecido");
+        synchronized (aCopiar) {
+            for (String id : j.getJSONArray("ids").textos()) if (Util.ehId(id) && dep.tamanho(id) == null && aCopiar.size() < 5000) aCopiar.put(id, de);
+            if (!aCopiar.isEmpty() && !copiando && !copiador.isShutdown()) {
+                copiando = true;
+                copiador.execute(this::copiaTudo);
+            }
+        }
+        return ok(new JSONObject());
+    }
+
+    private void copiaTudo() {
+        Map<String, Ligacao> l = new java.util.HashMap<>();
+        while (true) {
+            String id, de;
+            synchronized (aCopiar) {
+                if (aCopiar.isEmpty() || Thread.currentThread().isInterrupted()) {
+                    copiando = false;
+                    return;
+                }
+                Map.Entry<String, String> e = aCopiar.entrySet().iterator().next();
+                id = e.getKey();
+                de = e.getValue();
+            }
+            try {
+                if (!l.containsKey(de)) l.put(de, Ligacao.acha(eu, de, enderecos().optJSONObject(de), portaFarol));
+                if (l.get(de) != null) copiaUm(l.get(de), id);
+            } catch (IOException | GeneralSecurityException | RuntimeException e) {
+                l.remove(de); // o aparelho pede de novo na próxima vez que conversar com este servidor
+            }
+            synchronized (aCopiar) {
+                aCopiar.remove(id);
+            }
+            dono.mudou();
+        }
+    }
+
+    private void copiaUm(Ligacao l, String id) throws IOException {
+        JSONObject r = l.resumo(id);
+        long tam = r.getLong("tam"), tem = dep.tamanho(id) != null ? tam : dep.chegou(id) / Deposito.PEDACO * Deposito.PEDACO;
+        if (dep.livre() < tam - tem + (500L << 20)) throw new IOException("sem espaço");
+        byte[] b = new byte[Deposito.PEDACO];
+        while (tem < tam) {
+            int n = (int) Math.min(b.length, tam - tem);
+            try (java.io.InputStream in = l.trecho(id, tem, tem + n)) {
+                if (Util.enche(in, b, 0, n) < n) throw new IOException("pedaço incompleto");
+            }
+            java.security.MessageDigest d = Util.sha();
+            d.update(b, 0, n);
+            dep.pedaco(id, tem, b, n, Util.hex(d.digest()));
+            tem += n;
+        }
+        if (!Util.igual(dep.termina(id, tam, r.optBoolean("app")), r.getString("resumo"))) {
+            dep.apaga(id);
+            throw new IOException("a cópia não ficou igual");
         }
     }
 
@@ -406,6 +492,7 @@ public final class Servico implements AutoCloseable {
             fala();
             if (voltas++ % 60 == 0) {
                 dep.faxina();
+                if (dep.elenco() != null) dep.cumpreDescartes(System.currentTimeMillis());
                 desligaParados(System.currentTimeMillis());
             }
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
