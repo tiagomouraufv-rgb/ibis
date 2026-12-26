@@ -85,6 +85,8 @@ th,td{text-align:left;padding:10px 12px 10px 0;border-bottom:1px solid var(--lin
 th{color:var(--mut);font-size:14px}
 td:first-child{white-space:normal;min-width:130px;font-weight:600}
 
+@media(max-width:500px){table{font-size:13px}th{font-size:12px}th,td{padding-right:7px}td:first-child{min-width:84px}}
+
 /* começo */
 .inicio{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px 16px}
 .inicio>div{width:100%;max-width:520px}
