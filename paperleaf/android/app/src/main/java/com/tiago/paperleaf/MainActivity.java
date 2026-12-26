@@ -1,6 +1,8 @@
 package com.tiago.paperleaf;
 
 import android.Manifest;
+import android.accounts.Account;
+import android.accounts.AccountManager;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.ActivityNotFoundException;
@@ -92,6 +94,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE = 2;
     private static final int REQ_AUDIO = 3;
     private static final int REQ_DRIVE = 4;
+    private static final int REQ_CONTA = 41;
     private static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
     private static final String ARRASTO = "application/x-leitor";   // trecho ou recorte arrastado do Leitor
     private static final String ROTA = "(home|art|nota|tema|tec)(/[A-Za-z0-9_-]{1,80})*(\\?[A-Za-z0-9_=&%.-]{0,200})?";
@@ -104,6 +107,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private String pendingDriveId;
+    private String pendingContaId;
     private byte[] pendingSaveBytes;
     private File pendingSaveFile;   // arquivo grande, já montado na pasta temporária
     private String pendingSaveId;
@@ -516,6 +520,11 @@ public class MainActivity extends Activity {
             }
             if (fileCallback != null) fileCallback.onReceiveValue(out);
             fileCallback = null;
+        } else if (requestCode == REQ_CONTA) {
+            final String id = pendingContaId;
+            pendingContaId = null;
+            String nome = resultCode == RESULT_OK && data != null ? data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) : null;
+            jsCallback(id, nome != null, nome == null ? "" : nome);
         } else if (requestCode == REQ_DRIVE) {
             final String id = pendingDriveId;
             pendingDriveId = null;
@@ -634,13 +643,14 @@ public class MainActivity extends Activity {
 
         // Login do Google para o Drive (sincronização). interactive=false: só renova sem mostrar nada.
         @JavascriptInterface
-        public void driveToken(String id, boolean interactive, String k) {
+        public void driveToken(String id, boolean interactive, String conta, String k) {
             if (!minha(k)) return;
             runOnUiThread(() -> {
-                AuthorizationRequest req = AuthorizationRequest.builder()
-                        .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_SCOPE)))
-                        .build();
-                Identity.getAuthorizationClient(MainActivity.this).authorize(req)
+                AuthorizationRequest.Builder pedido = AuthorizationRequest.builder()
+                        .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_SCOPE)));
+                // sem conta escolhida, vale a que o Google já usa para este app
+                if (conta != null && !conta.isEmpty()) pedido.setAccount(new Account(conta, "com.google"));
+                Identity.getAuthorizationClient(MainActivity.this).authorize(pedido.build())
                         .addOnSuccessListener(res -> {
                             if (res.hasResolution()) {
                                 if (!interactive || res.getPendingIntent() == null) { jsCallback(id, false, "need-consent"); return; }
@@ -656,6 +666,23 @@ public class MainActivity extends Activity {
                             }
                         })
                         .addOnFailureListener(e -> jsCallback(id, false, "Falha no login do Google: " + e.getMessage()));
+            });
+        }
+
+        // Janela do Android com as contas Google do aparelho. Devolve o e-mail escolhido; vazio se cancelou.
+        @JavascriptInterface
+        public void escolherConta(String id, String agora, String k) {
+            if (!minha(k)) return;
+            runOnUiThread(() -> {
+                if (pendingContaId != null) jsCallback(pendingContaId, false, "");
+                pendingContaId = id;
+                Account a = agora == null || agora.isEmpty() ? null : new Account(agora, "com.google");
+                try {
+                    startActivityForResult(AccountManager.newChooseAccountIntent(a, null, new String[]{"com.google"}, null, null, null, null), REQ_CONTA);
+                } catch (ActivityNotFoundException e) {
+                    pendingContaId = null;
+                    jsCallback(id, false, "Este aparelho não abriu a lista de contas Google.");
+                }
             });
         }
 

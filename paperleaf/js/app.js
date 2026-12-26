@@ -202,12 +202,13 @@ const T = {
   baixarBib: id => baixar(async () => ({ name: S.path(S.get(id)).replace(/ \/ /g, ' - ') + '.bib', blob: new Blob([B.bib(S.artsDoTema(S.get(id)))], { type: 'application/x-bibtex' }) })),
   copiarBib: async id => say(await copyText(B.bib([id])) ? 'Referência copiada.' : 'Não consegui copiar.'),
   restaurarZip: () => escolher('.zip,application/zip', false, async ([f]) => { say('Lendo a cópia…', 60000); try { const n = await B.restaurarZip(f); render(); say(n ? pl(n, 'item voltou', 'itens voltaram') + ' da cópia.' : 'Tudo o que está na cópia já está aqui.', 6000); } catch (e) { say('Não consegui restaurar: ' + e.message, 7000); } }),
-  sync: async () => { if (!Drive.ligado()) { ir('config'); return; } await assumir(); await sincronizar(); }, ligarDrive: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
+  sync: async () => { if (!Drive.ligado()) { ir('config'); return; } await assumir(); await sincronizar(); }, ligarDrive: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
   // o vídeo começa a tocar no lugar da miniatura
   yt: (v, b) => { if (navigator.onLine === false) { say('O vídeo precisa de internet.'); return; } const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + v + '?autoplay=1&rel=0&playsinline=1' + (+b.dataset.t ? '&start=' + b.dataset.t : ''); f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.title = 'Vídeo do YouTube'; b.replaceWith(f); },
   atualizarApp: () => procurar(VERSAO),
 };
-async function sincronizar() { const r = await Drive.sincronizar(true); if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
+async function sincronizar() { avisar(await Drive.sincronizar(true)); }
+function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), r.ok ? 6000 : 12000); }
 const fecharMenus = () => document.querySelectorAll('.menu>div:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
   const l = e.target.closest('a[href]'); if (l) { e.preventDefault(); abrirLink(l.getAttribute('href'), l); }

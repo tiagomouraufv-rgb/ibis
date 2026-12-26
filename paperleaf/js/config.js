@@ -4,7 +4,7 @@ import * as Drive from './drive.js';
 import { esc, quando, pl } from './util.js';
 import { isAndroidApp } from './platform.js';
 
-export const VERSAO = '1.7.0';
+export const VERSAO = '1.7.1';
 // certificado público da chave que assina os APKs deste repositório (não é segredo)
 const SHA1 = '25:4D:5F:9C:E2:AB:4A:F4:60:CD:1F:AE:6B:A1:DD:72:5A:5D:15:84';
 const pc = '💻 ', cel = '📱 ', web = '🌐 ';
@@ -12,9 +12,9 @@ const pc = '💻 ', cel = '📱 ', web = '🌐 ';
 export async function config() {
   const st = Drive.status, on = Drive.ligado(), cid = isAndroidApp ? '' : await Drive.clienteId(), n = S.lixeira().length, tema = localStorage.getItem('paperleaf-tema') || '';
   return `<div class="w sec cfg"><h1>Configurações</h1>
-<section><h2>Google Drive</h2><p>${on ? st.state === 'login' ? 'Falta entrar na conta Google.' : st.state === 'error' ? 'Não deu certo da última vez: ' + esc(st.msg) : st.last ? 'Última sincronização: ' + quando(st.last) + '.' : 'Ligado.' : 'Ligue para ter a mesma biblioteca no celular, no tablet e no PC. Tudo fica na pasta “Paperleaf (sincronização)” do seu Drive.'}</p>${st.email ? `<p class="s">Conta: ${esc(st.email)}</p>` : ''}
+<section><h2>Google Drive</h2><p>${on ? st.state === 'login' ? 'Falta entrar na conta Google.' : st.state === 'error' ? 'Não deu certo da última vez: ' + esc(st.msg) : st.last ? 'Última sincronização: ' + quando(st.last) + '.' : 'Ligado.' : 'Ligue para ter a mesma biblioteca no celular, no tablet e no PC. Tudo fica na pasta “Paperleaf (sincronização)” do seu Drive.'}</p>${st.email ? `<p class="s">Conta: <b>${esc(st.email)}</b>${st.cota ? '<br>Espaço dessa conta: ' + Drive.textoCota(st.cota) + '.' : ''}</p>` : ''}
 ${isAndroidApp ? '' : `<label>ID do cliente do Google (versão web): o do tipo “Aplicativo da Web”<input id="cid" autocomplete="off" placeholder="1234…apps.googleusercontent.com" value="${esc(cid)}"></label>${cid && !S.cfg.clientId ? '<p class="s">Peguei o mesmo ID que você já usa no Glaux.</p>' : ''}`}
-<div class="bar"><button class="pri" data-a="ligarDrive">${on ? st.state === 'login' ? 'Entrar na conta Google' : 'Sincronizar agora' : 'Entrar na conta Google e ligar'}</button>${on ? '<button data-a="desligarDrive">Desligar neste aparelho</button>' : ''}</div>
+<div class="bar"><button class="pri" data-a="ligarDrive">${on ? st.state === 'login' ? 'Entrar na conta Google' : 'Sincronizar agora' : 'Entrar na conta Google e ligar'}</button>${on ? '<button data-a="trocarConta">Trocar de conta</button><button data-a="desligarDrive">Desligar neste aparelho</button>' : ''}</div>
 <label>Nome deste aparelho, para o histórico de edições<input id="nome" autocomplete="off" value="${esc(S.me.name)}"></label>
 <details style="margin-top:14px"><summary>Preparar o Google uma única vez (app Android)</summary><p style="margin-bottom:8px">O app Android precisa ser cadastrado no mesmo projeto do Google Cloud que você criou para o Leitor. Na versão web não é preciso: ela usa o mesmo ID do Leitor.</p><ol>
 <li>${pc}No computador, abra <code>console.cloud.google.com</code> e entre com a sua conta Google.</li><li>${pc}No alto da página, confira se está escolhido o projeto do Leitor.</li><li>${pc}No menu, abra “Google Auth Platform” e depois “Clientes”.</li><li>${pc}Clique em “Criar cliente” e, em “Tipo de aplicativo”, escolha “Android”.</li><li>${pc}Nome: <code>Paperleaf</code>. Nome do pacote: <code>com.tiago.paperleaf</code></li><li>${pc}Impressão digital SHA-1: <code>${SHA1}</code></li><li>${pc}Clique em “Criar”. Não copie esse ID para a versão do computador: ela usa outro, o do tipo “Aplicativo da Web”.</li><li>${cel}No Paperleaf, volte aqui e toque em “Entrar na conta Google e ligar”. Se der erro, espere alguns minutos: o Google demora um pouco para reconhecer o cadastro.</li></ol></details></section>

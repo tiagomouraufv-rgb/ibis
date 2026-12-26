@@ -14,12 +14,12 @@ const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.
 const PASTA = 'Paperleaf (sincronização)', MP = 'application/vnd.google-apps.folder', PARTES = 16;
 
 class Erro extends Error { constructor(code, msg) { super(msg); this.code = code; } }
-export const status = { state: 'off', msg: '', last: 0, email: '' };      // off | idle | busy | login | error
+export const status = { state: 'off', msg: '', last: 0, email: '', cota: null };      // off | idle | busy | login | error
 const ouvir = new Set(); export const onStatus = f => ouvir.add(f);
 const st = (state, msg = '') => { Object.assign(status, { state, msg }); ouvir.forEach(f => f(status)); };
 
 let E = null;      // o que este aparelho lembra da última sincronização
-const estado = async () => E || (E = Object.assign({ on: false, pasta: '', md5: {}, hash: {}, last: 0, email: '', envios: [] }, await db.kv('sync', {})));
+const estado = async () => E || (E = Object.assign({ on: false, pasta: '', md5: {}, hash: {}, last: 0, email: '', conta: '', envios: [] }, await db.kv('sync', {})));
 const guardar = () => db.setKv('sync', E);
 export async function iniciar() { await estado(); status.last = E.last; status.email = E.email; st(E.on ? 'idle' : 'off'); }
 export const ligado = () => !!E?.on;
@@ -42,17 +42,19 @@ async function token(interativo) {
   const bom = t => t && t.exp > Date.now() + 60000;
   if (!bom(tok)) tok = await db.kv('token', null);
   if (bom(tok)) return tok.token;
-  if (!isAndroidApp) { const t = await doLeitor('syncToken'); if (bom(t) && t.token !== recusado) { tok = t; return t.token; } }
+  if (!isAndroidApp) { const t = await doLeitor('syncToken'); if (bom(t) && t.token !== recusado && await mesmaConta()) { tok = t; return t.token; } }
   const novo = isAndroidApp ? await loginAndroid(interativo) : await loginWeb(interativo);
   tok = { token: novo[0], exp: Date.now() + novo[1] * 1000 };
   await db.setKv('token', tok); return tok.token;
 }
+// o login do Leitor só serve se for da conta que o Paperleaf usa (quem trocou de conta aqui não volta sozinho para a outra)
+async function mesmaConta() { const dele = (await doLeitor('sync'))?.email; return !E?.email || !dele || dele === E.email; }
 async function loginAndroid(interativo) {
-  const r = await nativeCall('driveToken', !!interativo);
+  const r = await nativeCall('driveToken', !!interativo, E?.conta || '');
   if (r.ok) return [r.msg, 3300];
   throw new Erro(r.msg === 'need-consent' ? 'login' : 'auth', r.msg === 'need-consent' ? 'Toque em “Entrar” para autorizar o Google Drive.' : r.msg);
 }
-async function loginWeb(interativo) {
+async function loginWeb(interativo, escolher) {
   const id = (await clienteId()).trim();
   if (!id) throw new Erro('login', 'Falta o ID do cliente do Google. Veja em Configurações.');
   if (!interativo) throw new Erro('login', 'Toque em “Entrar” para continuar sincronizando.');
@@ -61,11 +63,28 @@ async function loginWeb(interativo) {
     document.head.appendChild(e);
   });
   const r = await new Promise((s, j) => window.google.accounts.oauth2.initTokenClient({
-    client_id: id, scope: SCOPE, login_hint: E.email || undefined,
+    client_id: id, scope: SCOPE, login_hint: !escolher && E.email || undefined,
     callback: r => r?.access_token ? s(r) : j(new Erro('login', 'Login não concluído: ' + (r?.error_description || r?.error || 'sem resposta'))),
     error_callback: e => j(new Erro('login', e?.type === 'popup_closed' ? 'Login cancelado.' : e?.type === 'popup_failed_to_open' ? 'O navegador bloqueou a janela de login. Permita pop-ups para este site.' : 'Login não concluído.')),
-  }).requestAccessToken({ prompt: '' }));
+  }).requestAccessToken({ prompt: escolher ? 'select_account' : '' }));
   return [r.access_token, Number(r.expires_in) || 3300];
+}
+
+// Escolher outra conta. Cancelar deixa tudo como estava. Nada é apagado, nem daqui nem do Drive da conta anterior.
+export async function trocarConta() {
+  await estado();
+  let novo;
+  try {
+    if (isAndroidApp) {
+      const r = await nativeCall('escolherConta', E.email || E.conta || '');
+      if (!r.ok) return { ok: false, cancelado: !r.msg, msg: r.msg };
+      const antes = E.conta; E.conta = r.msg;
+      try { const t = await loginAndroid(true); novo = { token: t[0], exp: Date.now() + t[1] * 1000 }; } catch (e) { E.conta = antes; throw e; }
+    } else { const t = await loginWeb(true, true); novo = { token: t[0], exp: Date.now() + t[1] * 1000 }; }
+  } catch (e) { return { ok: false, msg: e.message }; }
+  while (atual) await atual;      // uma sincronização não pode começar numa conta e terminar na outra
+  tok = novo; await db.setKv('token', tok); await guardar();
+  return sincronizar(true);
 }
 
 // ---------- chamadas ----------
@@ -77,11 +96,25 @@ async function call(method, url, o = {}, denovo = true) {
   catch (e) { throw new Erro('net', 'Sem conexão com o Google Drive.'); }
   if (r.status === 401 && denovo) { recusado = t; tok = null; await db.setKv('token', null); return call(method, url, o, false); }
   if (!r.ok && !(o.ok404 && r.status === 404)) {
-    let m = ''; try { m = (await r.json()).error?.message || ''; } catch (e) { /* sem texto */ }
+    let m = '', motivo = ''; try { const x = (await r.json()).error; m = x?.message || ''; motivo = x?.errors?.[0]?.reason || ''; } catch (e) { /* sem texto */ }
+    if (r.status === 403 && (motivo === 'storageQuotaExceeded' || /storage quota/i.test(m))) throw new Erro('cheio', textoCheio());
     if (r.status === 403 && /not been used|disabled/i.test(m)) throw new Erro('api', 'A “Google Drive API” não está ativada no seu projeto do Google Cloud.');
     throw new Erro('http', 'Erro do Google Drive: ' + r.status + ' ' + m);
   }
   return r;
+}
+const n1 = x => x.toFixed(x % 1 && x < 100 ? 1 : 0).replace('.', ',');
+export const gb = n => n >= 2 ** 40 ? n1(n / 2 ** 40) + ' TB' : n >= 2 ** 30 ? n1(n / 2 ** 30) + ' GB' : n1(n / 2 ** 20) + ' MB';      // como o Google conta: 1 GB = 1024 MB
+export const textoCota = c => c ? c.limite ? gb(c.usado) + ' usados de ' + gb(c.limite) : gb(c.usado) + ' usados, sem limite informado' : '';
+const textoCheio = () => 'O Google diz que não há espaço na conta ' + (status.email || 'que está ligada aqui') + (status.cota ? ' (' + textoCota(status.cota) + ')' : '') + '. Suas anotações continuam guardadas neste aparelho. Se a conta certa é outra, abra Configurações e toque em “Trocar de conta”.';
+// qual conta está ligada e quanto espaço ela tem. Se mudou de conta, o que este aparelho lembrava da pasta antiga não vale mais
+async function conferirConta() {
+  let j; try { j = await (await call('GET', API + '/about?fields=' + q('user(emailAddress),storageQuota(limit,usage)'))).json(); } catch (e) { if (e.code === 'login' || e.code === 'net') throw e; return; }
+  const email = j.user?.emailAddress || '', c = j.storageQuota;
+  status.cota = c ? { limite: Number(c.limit) || 0, usado: Number(c.usage) || 0 } : null;
+  if (!email || email === E.email) return;
+  if (E.email) { E.pasta = ''; E.md5 = {}; E.hash = {}; }
+  E.email = status.email = email; await guardar();
 }
 async function listar(query) {
   const out = []; let page = '';
@@ -123,7 +156,7 @@ async function rodar(comLogin) {
   try {
     await token(interativo); interativo = false;
     if (!E.on) { E.on = true; await guardar(); }
-    if (!E.email) { try { E.email = status.email = (await (await call('GET', API + '/about?fields=' + q('user(emailAddress)'))).json()).user?.emailAddress || ''; } catch (e) { /* só enfeite */ } }
+    await conferirConta();
     if (!E.pasta || (await call('GET', API + '/files/' + E.pasta + '?fields=id,trashed', { ok404: true }).then(r => r.ok ? r.json() : { trashed: true })).trashed) {
       const L = (await (await call('GET', API + '/files?spaces=drive&orderBy=createdTime&fields=' + q('files(id)') + '&q=' + q(`name='${PASTA}' and mimeType='${MP}' and trashed=false`))).json()).files;
       E.pasta = L?.[0]?.id || (await (await call('POST', API + '/files?fields=id', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: PASTA, mimeType: MP }) })).json()).id;
@@ -153,10 +186,10 @@ async function rodar(comLogin) {
     await S.limpar();
     // 3. imagens e áudios
     const grandes = new Set(S.sups().filter(s => s.size > GRANDE).map(s => s.b));      // vídeo grande só desce quando você abre
-    const usados = S.blobsUsados(), daqui = new Set(await db.keys('blobs')); let baixou = 0;
+    const usados = S.blobsUsados(), daqui = new Set(await db.keys('blobs')); let baixou = 0, cheio = null;
     for (const id of usados) {
       const f = nomes.get('blob-' + id);
-      if (daqui.has(id) && !f) await enviar('blob-' + id, await S.getBlob(id));
+      if (daqui.has(id) && !f) { try { await enviar('blob-' + id, await S.getBlob(id)); } catch (e) { if (e.code !== 'cheio') throw e; cheio = e; } }      // um vídeo que não coube não segura as anotações
       else if (!daqui.has(id) && f && !(grandes.has(id) && !baixando.has(id))) { await S.putBlob(new Blob([await baixar(f.id)], { type: tipoDe(id) }), id); baixou++; }
     }
     for (const f of F) if (f.name.startsWith('blob-') && !usados.has(f.name.slice(5)) && Date.now() - Date.parse(f.createdTime) > 35 * S.DIA) await call('DELETE', API + '/files/' + f.id, { ok404: true });
@@ -172,6 +205,7 @@ async function rodar(comLogin) {
       E.hash[nome] = h; await guardar();
     }
     for (const id of feitos) await call('DELETE', API + '/files/' + id, { ok404: true });
+    if (cheio) { if (baixou) window.dispatchEvent(new Event('pl-blobs')); throw cheio; }
     E.last = status.last = Date.now(); await guardar(); st('idle');
     if (baixou) window.dispatchEvent(new Event('pl-blobs'));
     return { ok: true, recebidos };
