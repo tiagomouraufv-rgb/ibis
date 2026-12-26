@@ -355,7 +355,7 @@ public final class Cliente {
     public void entra(String codigo, String senha) throws IOException, GeneralSecurityException {
         if (chave != null) throw new Aviso("Este aparelho já está em uma nuvem.");
         Convite c = leConvite(codigo);
-        IOException falha = new Aviso("Não achei a nuvem. Este aparelho precisa estar no mesmo Wi-Fi dos servidores, ou no Tailscale.");
+        IOException falha = new Aviso("Não achei a nuvem. Este aparelho precisa estar no mesmo Wi-Fi dos servidores, ou na mesma rede privada (Tailscale ou Meshnet).");
         for (String ip : lugares(c)) try {
             Ligacao l = new Ligacao(eu, ip, null);
             JSONObject s = l.manda("/sal", new JSONObject().put("id", c.id()));

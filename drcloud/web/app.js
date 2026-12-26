@@ -212,7 +212,7 @@ const T = {
     return `<div class="dentro"><h1>Ajustes</h1><div class="cartao"><b>Dr Cloud ${E(e.versao)}</b><p class="m">${a.situacao === 'nova' ? `Tem versão nova: ${E(a.nova)}.<br>${E(a.notas).replace(/\n/g, '<br>')}` : a.situacao === 'baixando' ? `Baixando a versão nova: ${a.porcento}%` : a.situacao === 'instalando' ? 'Instalando…' : a.situacao === 'atual' ? 'Você já tem a versão mais nova.' : a.situacao === 'erro' ? 'Não consegui procurar versão nova agora.' : 'O app procura versão nova quando abre.'}</p>
       <div class="botoes">${a.situacao === 'nova' ? b('atualiza', 'Atualizar agora', 'pri') : b('procuraAtualizacao', 'Procurar atualização', '', /procurando|baixando|instalando/.test(a.situacao) ? 'disabled' : '')}</div></div>
       ${permissoes()}
-      <div class="cartao"><b>Fora de casa</b><p class="m">Instale o Tailscale neste aparelho e nos servidores, com a mesma conta. O Dr Cloud guarda o endereço sozinho e usa esse caminho quando você não está no Wi-Fi de casa.</p></div>
+      <div class="cartao"><b>Fora de casa</b><p class="m">Use o Tailscale ou a Meshnet da NordVPN neste aparelho e nos servidores, com a mesma conta. O Dr Cloud guarda o endereço sozinho e usa esse caminho quando você não está no Wi-Fi de casa.</p></div>
       ${e.naNuvem ? `<div class="cartao"><b>Sair da nuvem</b><p class="m">Desliga este aparelho e apaga o que o app guarda nele. Os arquivos da nuvem continuam nos servidores.</p>${b('sair', 'Sair neste aparelho', 'risco')}</div>` : ''}</div>`;
   },
 
