@@ -63,6 +63,9 @@ public final class Local implements AutoCloseable {
             return new java.io.BufferedInputStream(new java.io.FileInputStream(f), 1 << 17);
         }
 
+        /** Traz a janela para a frente: há uma pergunta esperando resposta. */
+        default void mostra() { }
+
         /** null no aparelho que só usa. */
         Servico servico();
 
@@ -92,6 +95,7 @@ public final class Local implements AutoCloseable {
     private final Map<Integer, Tarefa> comparacoes = new java.util.concurrent.ConcurrentHashMap<>();
     private Edicao edicao;
     private Copia copia;
+    private volatile Ponte ponte;
     private volatile long ultimaVez, visto = System.currentTimeMillis();
 
     public Local(Casca casca, int porta) throws IOException {
@@ -115,6 +119,7 @@ public final class Local implements AutoCloseable {
     @Override public void close() {
         equipe.shutdownNow();
         http.fecha();
+        if (ponte != null) ponte.close();
     }
 
     /** O que está aberto em outros programas. Chamar ao ligar o app: o que ficou por enviar sobe. */
@@ -124,6 +129,12 @@ public final class Local implements AutoCloseable {
             if (!edicao.vazia()) casca.editando(true);
         }
         return edicao;
+    }
+
+    /** Liga a porta por onde o Glaux e o Paperleaf deste aparelho usam a nuvem. */
+    public synchronized Ponte ponte(Cliente.Dono dono, int porta) throws IOException {
+        if (ponte == null) ponte = new Ponte(casca, dono, porta);
+        return ponte;
     }
 
     private synchronized Copia copia() throws IOException, GeneralSecurityException {
@@ -155,7 +166,7 @@ public final class Local implements AutoCloseable {
         String c = p.caminho.substring(base.length());
         try {
             if (c.startsWith("api/")) return p.metodo.equals("POST") ? Http.Resposta.json(200, acao(c.substring(4), p.json())) : Http.Resposta.erro(405, "não");
-            if (c.startsWith("ver/")) return ver(p, c.substring(4));
+            if (c.startsWith("ver/")) return ver(casca.cliente(), p, c.substring(4));
             if (c.equals("enviar")) return enviar(p);
             return pagina(c.isEmpty() ? "index.html" : c);
         } catch (Cliente.Aviso | Ligacao.Recusado e) {
@@ -191,9 +202,8 @@ public final class Local implements AutoCloseable {
     }
 
     /** ver/ID ou ver/ID/versão, com pedido de trecho (Range): é assim que o vídeo toca sem ser baixado. */
-    private Http.Resposta ver(Http.Pedido p, String c) throws Exception {
+    static Http.Resposta ver(Cliente cli, Http.Pedido p, String c) throws IOException {
         String[] a = c.split("/");
-        Cliente cli = casca.cliente();
         JSONObject f = cli.ve(a[0]);
         String nome = f.getString("nome"), versao = a.length > 1 ? a[1] : "";
         if (!versao.isEmpty()) for (JSONObject v : f.getJSONArray("velhas").objetos()) if (v.getString("arq").equals(versao)) f = v;
@@ -303,6 +313,7 @@ public final class Local implements AutoCloseable {
             Tarefa t = e.getValue();
             l.add(new JSONObject().put("n", e.getKey()).put("nome", t.nome).put("feito", t.feito).put("total", t.total).put("acabou", t.acabou).put("erro", t.erro).put("fim", t.fim).put("nota", t.nota));
         }
+        if (ponte != null) r.put("pedidos", ponte.pedidos()).put("apps", ponte.apps());
         return r.put("edicoes", edicao().lista()).put("ligados", c.ligados()).put("servidores", c.elenco().servidores().size()).put("revisao", c.revisao()).put("sincronizando", sincronizando.get()).put("alertas", c.alertas()).put("tarefas", l).put("mestraAberta", c.mestraAberta());
     }
 
@@ -353,6 +364,9 @@ public final class Local implements AutoCloseable {
                 return ok;
             case "nomeAparelho":
                 c.renomeia(id, j.getString("nome"), m);
+                return ok;
+            case "enderecoServidor":
+                c.enderecoDe(id, j.getString("ip"));
                 return ok;
             case "parado":
                 c.ajusta("parado", String.valueOf(j.getLong("dias")), m);
@@ -431,6 +445,12 @@ public final class Local implements AutoCloseable {
                 return ok;
             case "apagaVelhas":
                 c.apagaVelhas(id, m);
+                return ok;
+            case "respondeApp":
+                ponte.responde(id, j.optBoolean("sim"));
+                return ok;
+            case "desligaApp":
+                ponte.desliga(id);
                 return ok;
             case "hds": return copia().tela(casca.discos());
             case "cadastraHd":

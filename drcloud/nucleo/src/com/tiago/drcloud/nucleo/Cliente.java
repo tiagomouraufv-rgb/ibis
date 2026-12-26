@@ -45,7 +45,7 @@ public final class Cliente {
 
     private static final long ABERTA = 5 * 60000L;
 
-    private final File pasta, fCofre, fFichas, guardados;
+    private final File pasta, fCofre, fFichas, fDiario, guardados;
     private final Identidade eu;
     private final Selo selo;
     private final Dono dono;
@@ -79,6 +79,7 @@ public final class Cliente {
         this.dono = dono;
         fCofre = new File(pasta, "cofre.bin");
         fFichas = new File(pasta, "fichas.json");
+        fDiario = new File(pasta, "fichas-novas.txt");
         guardados = new File(pasta, "guardados");
         guardados.mkdirs();
         if (!fCofre.isFile()) return;
@@ -89,10 +90,12 @@ public final class Cliente {
         if (fFichas.isFile()) for (JSONObject f : new JSONArray(new String(Util.leArquivo(fFichas), StandardCharsets.UTF_8)).objetos()) poe(f);
         JSONObject o = dados.optJSONObject("onde");
         if (o != null) for (String k : o.chaves()) onde.put(k, new HashSet<>(o.getJSONArray(k).textos()));
+        leDiario();
     }
 
     private synchronized void grava() throws IOException {
         if (chave == null) return;
+        gravouEm = System.currentTimeMillis();
         dados.put("onde", onde);
         try {
             Util.gravaArquivo(fCofre, selo.fecha(Util.utf(new JSONObject().put("chave", Util.b64(chave)).put("eventos", elenco.eventos()).put("dados", dados).toString())));
@@ -103,6 +106,60 @@ public final class Cliente {
 
     private synchronized void gravaFichas() throws IOException {
         Util.gravaArquivo(fFichas, Util.utf(new JSONArray(fichas.values()).toString()));
+        fDiario.delete();
+        noDiario = 0;
+    }
+
+    private int noDiario;
+    private long gravouEm;
+    private boolean vaiGravar;
+
+    /**
+     * O que mudou neste aparelho vai para o fim de um diário, em vez de regravar a lista toda a cada arquivo.
+     * Se o aparelho desligar no meio, o diário é relido ao abrir e as mudanças são mandadas de novo aos servidores.
+     */
+    private void anotaNoDiario(Collection<String> ids, boolean deApp) throws IOException {
+        if (noDiario + ids.size() > 400) {
+            gravaFichas();
+            grava();
+            return;
+        }
+        StringBuilder s = new StringBuilder();
+        for (String id : ids) s.append(fichas.get(id)).append('\n');
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(fDiario, true)) {
+            f.write(Util.utf(s.toString()));
+            f.getFD().sync();
+        }
+        noDiario += ids.size();
+        // um app grava centenas de arquivos seguidos: o cofre (onde está cada um) vai junto de 3 em 3 segundos
+        if (!deApp || System.currentTimeMillis() - gravouEm > 3000) grava();
+        else if (!vaiGravar) {
+            vaiGravar = true;
+            Thread t = new Thread(() -> {
+                try {
+                    Thread.sleep(3000);
+                    synchronized (Cliente.this) {
+                        vaiGravar = false;
+                        grava();
+                    }
+                } catch (InterruptedException | IOException fica) { }
+            }, "cofre");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private void leDiario() throws IOException {
+        if (!fDiario.isFile()) return;
+        Set<String> ids = new HashSet<>();
+        for (String l : new String(Util.leArquivo(fDiario), StandardCharsets.UTF_8).split("\n")) try {
+            JSONObject f = new JSONObject(l);
+            poe(f);
+            ids.add(f.getString("id"));
+        } catch (JSONException cortada) { }
+        for (Elenco.Membro m : elenco.servidores()) marcaPara(m.digital, ids);
+        gravaFichas();
+        grava();
     }
 
     private JSONObject parte(String k) {
@@ -333,11 +390,14 @@ public final class Cliente {
         }
         JSONObject v = Elenco.assina(corpo("convite").put("id", c.id()), eu.chave, eu.digital);
         JSONObject j = new JSONObject().put("id", c.id()).put("chaves", chaves).put("caixas", caixas).put("convite", v);
-        for (Ligacao l : ligados.values()) try {
-            l.manda("/convite", j);
-            JSONObject e = parte("ends").optJSONObject(digitalDe(l));
-            if (e != null) for (String ip : e.getJSONArray("ips").textos()) ips.add(e.optLong("p") == Farol.PORTA ? ip : ip + ":" + e.optLong("p"));
-        } catch (IOException desligado) { }
+        for (int volta = 0; volta < 2 && ips.isEmpty(); volta++) {
+            if (volta > 0) sincroniza();
+            for (Ligacao l : ligados.values()) try {
+                l.manda("/convite", j);
+                JSONObject e = parte("ends").optJSONObject(digitalDe(l));
+                if (e != null) for (String ip : e.getJSONArray("ips").textos()) ips.add(e.optLong("p") == Farol.PORTA ? ip : ip + ":" + e.optLong("p"));
+            } catch (IOException desligado) { }
+        }
         if (ips.isEmpty()) throw new Aviso("Nenhum servidor respondeu. Ligue pelo menos um celular servidor.");
         return c;
     }
@@ -491,6 +551,7 @@ public final class Cliente {
         ligados = new HashMap<>();
         fCofre.delete();
         fFichas.delete();
+        fDiario.delete();
         File[] l = guardados.listFiles();
         if (l != null) for (File f : l) f.delete();
         expulso = motivo;
@@ -564,6 +625,25 @@ public final class Cliente {
 
     // ---------- sincronizar ----------
 
+    /** Endereço de um servidor digitado à mão (o da Rede Mesh ou do Tailscale), para quem já está longe de casa. */
+    public void enderecoDe(String digital, String ip) throws IOException {
+        precisaNuvem();
+        Elenco.Membro m = elenco.membro(digital);
+        if (m == null || !m.servidor) throw new Aviso("Este aparelho não é um servidor.");
+        String t = ip.trim();
+        if (!t.matches("(\\d{1,3}\\.){3}\\d{1,3}")) throw new Aviso("O endereço são quatro números separados por ponto, como 100.94.10.20.");
+        java.net.InetAddress a = java.net.InetAddress.getByName(t);
+        byte[] b = a.getAddress();
+        if (!a.isSiteLocalAddress() && !(b[0] == 100 && (b[1] & 0xc0) == 64)) throw new Aviso("Este não é um endereço da sua rede privada.");
+        synchronized (this) {
+            JSONObject velho = parte("ends").optJSONObject(digital);
+            guardaEnderecos(new JSONObject().put(digital, new JSONObject().put("ips", Collections.singletonList(t)).put("p", velho == null ? Farol.PORTA : velho.getLong("p"))));
+            grava();
+        }
+        sincroniza();
+        if (!ligados.containsKey(digital)) throw new Aviso("Guardei o endereço, mas o servidor não respondeu. Confira se a Rede Mesh (ou o Tailscale) está ligada nos dois aparelhos.");
+    }
+
     private void guardaEnderecos(JSONObject o) {
         if (o == null) return;
         JSONObject e = parte("ends");
@@ -589,7 +669,14 @@ public final class Cliente {
                 Ligacao l = Ligacao.acha(eu, s.digital, parte("ends").optJSONObject(s.digital), portaFarol);
                 if (l == null) continue;
                 try {
-                    conversa(s.digital, l);
+                    try {
+                        conversa(s.digital, l);
+                    } catch (Ligacao.Recusado r) {
+                        throw r;
+                    } catch (IOException conexaoVelha) {
+                        // o servidor respondeu agora mesmo: a conexão reaproveitada é que tinha caído
+                        conversa(s.digital, l);
+                    }
                     vivos.put(s.digital, l);
                 } catch (Ligacao.Recusado r) {
                     if (desligaram(r)) return 0;
@@ -821,8 +908,7 @@ public final class Cliente {
             if (!poe(f)) throw new IOException("ficha recusada");
         }
         for (Elenco.Membro m : elenco.servidores()) marcaPara(m.digital, mudancas.keySet());
-        gravaFichas();
-        grava();
+        anotaNoDiario(mudancas.keySet(), mudancas.size() == 1 && mudancas.values().iterator().next().optBoolean("app"));
     }
 
     private void espalha() {
@@ -1183,30 +1269,34 @@ public final class Cliente {
         return raiz;
     }
 
-    private synchronized Map<String, JSONObject> doApp(String app) throws IOException {
+    /** {nome: número da ficha}. */
+    private synchronized Map<String, String> doApp(String app) throws IOException {
         precisaNuvem();
-        Map<String, JSONObject> m = new java.util.TreeMap<>();
+        Map<String, String> m = new java.util.TreeMap<>();
         String p = pastaDoApp(app, false);
         if (p != null) for (Map.Entry<String, JSONObject> e : abertas.entrySet()) {
             JSONObject f = e.getValue();
             if (f.optBoolean("fim") || f.optBoolean("pasta") || !f.optString("pai").equals(p)) continue;
-            JSONObject antes = m.get(f.getString("nome"));
-            if (antes == null || f.getLong("mudou") > antes.getLong("mudou")) m.put(f.getString("nome"), new JSONObject(f.toString()).put("id", e.getKey()));
+            String antes = m.get(f.getString("nome"));
+            if (antes == null || f.getLong("mudou") > abertas.get(antes).getLong("mudou")) m.put(f.getString("nome"), e.getKey());
         }
         return m;
     }
 
     /** [[nome, hora, tamanho]]. */
-    public JSONArray listaDoApp(String app) throws IOException {
+    public synchronized JSONArray listaDoApp(String app) throws IOException {
         JSONArray l = new JSONArray();
-        for (JSONObject f : doApp(app).values()) l.put(new JSONArray().put(f.getString("nome")).put(f.getLong("mudou")).put(f.getLong("tam")));
+        for (String id : doApp(app).values()) {
+            JSONObject f = abertas.get(id);
+            l.put(new JSONArray().put(f.getString("nome")).put(f.getLong("mudou")).put(f.getLong("tam")));
+        }
         return l;
     }
 
-    public JSONObject fichaDoApp(String app, String nome) throws IOException {
-        JSONObject f = doApp(app).get(nome);
-        if (f == null) throw new java.io.FileNotFoundException(nome);
-        return f;
+    public synchronized JSONObject fichaDoApp(String app, String nome) throws IOException {
+        String id = doApp(app).get(nome);
+        if (id == null) throw new java.io.FileNotFoundException(nome);
+        return ficha(id).put("id", id);
     }
 
     /** Grava ou troca um arquivo do app. A versão anterior sai dos servidores depois de 14 dias. */
@@ -1216,9 +1306,9 @@ public final class Cliente {
         Enviado e = manda(in, tam, true, null);
         synchronized (this) {
             String p = pastaDoApp(app, true);
-            JSONObject f = doApp(app).get(nome);
-            String id = f == null ? Util.hex(Util.sorteia(16)) : f.getString("id");
-            if (f != null) descarta(f.getString("arq"));
+            String id = doApp(app).get(nome);
+            if (id == null) id = Util.hex(Util.sorteia(16));
+            else descarta(ficha(id).getString("arq"));
             escreve(Collections.singletonMap(id, new JSONObject().put("nome", nome).put("pai", p).put("app", true).put("arq", e.arq).put("tam", e.tam).put("sha", e.sha).put("mudou", System.currentTimeMillis()).put("por", elenco.membro(eu.digital).nome)));
         }
         espalha();
@@ -1226,10 +1316,10 @@ public final class Cliente {
 
     public void apagaDoApp(String app, String nome) throws IOException {
         synchronized (this) {
-            JSONObject f = doApp(app).get(nome);
-            if (f == null) return;
-            descarta(f.getString("arq"));
-            escreve(Collections.singletonMap(f.getString("id"), new JSONObject().put("fim", true).put("nome", "").put("app", true)));
+            String id = doApp(app).get(nome);
+            if (id == null) return;
+            descarta(ficha(id).getString("arq"));
+            escreve(Collections.singletonMap(id, new JSONObject().put("fim", true).put("nome", "").put("app", true)));
         }
         espalha();
     }
@@ -1376,6 +1466,7 @@ public final class Cliente {
     /** O trecho cifrado, da cópia guardada aqui ou de um servidor que a tenha. */
     private InputStream bruto(String b, long deC, long ateC) throws IOException {
         InputStream in = null;
+        IOException falha = null;
         if (guardado(b).isFile()) {
             FileInputStream x = new FileInputStream(guardado(b));
             x.getChannel().position(deC);
@@ -1384,10 +1475,12 @@ public final class Cliente {
             for (int volta = 0; volta < 2 && in == null; volta++) {
                 for (Map.Entry<String, Ligacao> l : ligados.entrySet()) if (in == null && onde.getOrDefault(l.getKey(), Collections.emptySet()).contains(b)) try {
                     in = l.getValue().trecho(b, deC, ateC);
-                } catch (IOException caiu) { }
+                } catch (IOException caiu) {
+                    falha = caiu;
+                }
                 if (in == null && volta == 0) sincroniza();
             }
-            if (in == null) throw new Aviso("O celular que guarda este arquivo está desligado ou fora da rede.");
+            if (in == null) throw (Aviso) new Aviso("O celular que guarda este arquivo está desligado ou fora da rede.").initCause(falha);
         }
         return in;
     }

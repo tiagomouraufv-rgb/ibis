@@ -49,6 +49,9 @@ const AULA = path.join(__dirname, 'aula.webm'), M = 'exemplo-de-mestra', P = 'ex
     marca('servidor ' + nome);
   }
   await foto(A, 'aparelhos');
+  // endereço da rede privada digitado à mão
+  await A.locator('.cartao', { hasText: 'Fold 4' }).locator('button', { hasText: 'Opções' }).click(); await bt(A, 'Digitar o endereço'); await campo(A, 'ip', '8.8.8.8'); await Dl(A).locator('.pri').click();
+  await A.waitForSelector('text=não é um endereço da sua rede'); await foto(A, 'endereco'); await Dl(A).locator('[data-d=nao]').click();
   // adicionar aparelho
   await bt(A, 'Adicionar aparelho'); await A.waitForSelector('.qr'); await foto(A, 'convite'); const cod = await A.textContent('.dialogo .codigo');
   await bt(B, 'Entrar na minha nuvem'); await campo(B, 'c', cod.toLowerCase()); await Dl(B).locator('.pri').click();

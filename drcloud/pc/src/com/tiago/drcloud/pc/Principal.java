@@ -50,6 +50,9 @@ import javax.imageio.ImageIO;
 public final class Principal implements Local.Casca, Cliente.Dono {
     private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
 
+    /** Aberto pelo Windows ao ligar o PC: fica perto do relógio, sem janela. */
+    private static final String FUNDO = "--fundo", INICIO = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
     private final File pasta, abertos;
     private final Properties versao = new Properties();
     private final Cliente cliente;
@@ -72,12 +75,13 @@ public final class Principal implements Local.Casca, Cliente.Dono {
             System.setOut(s);
         }
         String link = a.length > 0 && a[0].matches("drcloud:a\\?[0-9a-f]{32}(&t=\\d{1,6})?") ? a[0] : "";
+        boolean fundo = a.length > 0 && a[0].equals(FUNDO);
         String outro = jaAberto(new File(pasta, "aberto.txt"));
         if (outro != null) {
-            janela(pasta, outro, link);
+            if (!fundo) janela(pasta, outro, link);
             return;
         }
-        new Principal(pasta).roda(link);
+        new Principal(pasta).roda(link, fundo);
     }
 
     /** Se o programa já estiver aberto, devolve o endereço dele em vez de abrir outro. */
@@ -130,7 +134,7 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         }
     }
 
-    private void roda(String link) throws Exception {
+    private void roda(String link, boolean fundo) throws Exception {
         registraLinks();
         ScheduledExecutorService r = Executors.newSingleThreadScheduledExecutor();
         // com a janela fechada, continua perto do relógio e avisa de aparelho novo
@@ -145,6 +149,7 @@ public final class Principal implements Local.Casca, Cliente.Dono {
             return;
         }
         boolean noRelogio = poeIcone();
+        if (noRelogio && fundo) return;
         Process p = janela(pasta, local.endereco(), link);
         if (noRelogio) return;
         if (p != null) p.waitFor();
@@ -220,6 +225,15 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         } catch (RuntimeException semRegistro) {
             System.err.println(semRegistro);
         }
+    }
+
+    private static boolean abreComWindows() {
+        return Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, INICIO, "Dr Cloud");
+    }
+
+    private static void abreComWindows(boolean sim) {
+        if (sim) Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, INICIO, "Dr Cloud", "\"" + executavel().getPath() + "\" " + FUNDO);
+        else if (abreComWindows()) Advapi32Util.registryDeleteValue(WinReg.HKEY_CURRENT_USER, INICIO, "Dr Cloud");
     }
 
     private void instala(File msi) throws IOException {
@@ -345,6 +359,11 @@ public final class Principal implements Local.Casca, Cliente.Dono {
 
     @Override public JSONObject proprio(String acao, JSONObject j) throws JSONException {
         switch (acao) {
+            case "inicio": {
+                if (!WINDOWS || executavel() == null) return new JSONObject();
+                if (j.has("sim")) abreComWindows(j.optBoolean("sim"));
+                return new JSONObject().put("sim", abreComWindows());
+            }
             case "atualizacao": return atualizacao.tela();
             case "procuraAtualizacao":
                 new Thread(() -> atualizacao.procura(false)).start();
@@ -357,4 +376,8 @@ public final class Principal implements Local.Casca, Cliente.Dono {
     }
 
     @Override public void ocupado(boolean sim) { }
+
+    @Override public void mostra() {
+        if (System.getProperty("drcloud.semJanela") == null && local.paradaHa() > 15000) janela(pasta, local.endereco(), "");
+    }
 }

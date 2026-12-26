@@ -66,6 +66,8 @@ public final class Edicao {
             apaga(o);
             throw e;
         }
+        // hora antiga de propósito: quem salvar logo em seguida, mesmo com o mesmo tamanho, muda a hora do arquivo
+        a.setLastModified(System.currentTimeMillis() - 60000);
         synchronized (l) {
             l.add(o.put("t", a.lastModified()).put("s", a.length()));
         }

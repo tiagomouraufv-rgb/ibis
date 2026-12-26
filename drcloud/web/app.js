@@ -49,7 +49,7 @@ let fecharDialogo = null;
 function pergunta(o) {
   return new Promise(pronto => {
     const campo = c => c.t === 'marca'
-      ? `<label class="marca"><input type="checkbox" name="${c.n}"><span>${c.r}</span></label>`
+      ? `<label class="marca"><input type="checkbox" name="${c.n}"${c.v ? ' checked' : ''}><span>${c.r}</span></label>`
       : `<label>${c.r}${c.t === 'longo' ? `<textarea name="${c.n}" autocapitalize="characters" autocomplete="off" spellcheck="false"></textarea>`
         : c.t === 'lista' ? `<select name="${c.n}">${c.op.map(x => `<option value="${E(x[0])}"${x[0] === c.v ? ' selected' : ''}>${E(x[1])}</option>`).join('')}</select>`
         : `<input type="${c.t || 'text'}" name="${c.n}" value="${E(c.v || '')}" autocomplete="${c.t === 'password' ? 'new-password' : 'off'}" autocapitalize="off" spellcheck="false">`}${c.dica ? `<small>${c.dica}</small>` : ''}</label>`;
@@ -212,7 +212,8 @@ const T = {
     return `<div class="dentro"><h1>Ajustes</h1><div class="cartao"><b>Dr Cloud ${E(e.versao)}</b><p class="m">${a.situacao === 'nova' ? `Tem versão nova: ${E(a.nova)}.<br>${E(a.notas).replace(/\n/g, '<br>')}` : a.situacao === 'baixando' ? `Baixando a versão nova: ${a.porcento}%` : a.situacao === 'instalando' ? 'Instalando…' : a.situacao === 'atual' ? 'Você já tem a versão mais nova.' : a.situacao === 'erro' ? 'Não consegui procurar versão nova agora.' : 'O app procura versão nova quando abre.'}</p>
       <div class="botoes">${a.situacao === 'nova' ? b('atualiza', 'Atualizar agora', 'pri') : b('procuraAtualizacao', 'Procurar atualização', '', /procurando|baixando|instalando/.test(a.situacao) ? 'disabled' : '')}</div></div>
       ${permissoes()}
-      <div class="cartao"><b>Fora de casa</b><p class="m">Use o Tailscale ou a Meshnet da NordVPN neste aparelho e nos servidores, com a mesma conta. O Dr Cloud guarda o endereço sozinho e usa esse caminho quando você não está no Wi-Fi de casa.</p></div>
+      ${e.apps ? `<div class="cartao"><b>Apps ligados à nuvem</b>${e.apps.length ? e.apps.map(x => `<div class="linha" style="margin-top:10px"><div class="cresce">${E(x.app)}<br><small>desde ${dia(x.desde)}${x.visto ? ' · ' + faz(x.visto) : ''}</small></div>${b('desligaApp:' + x.id, 'Desligar')}</div>`).join('') : `<p class="m">Para usar, abra o Glaux ou o Paperleaf neste aparelho, vá em Configurações, Sincronização, e escolha Dr Cloud.</p>`}${S.inicio && S.inicio.sim !== undefined ? `<div class="linha" style="margin-top:14px"><div class="cresce">${S.inicio.sim ? 'O Dr Cloud abre junto com o Windows.' : 'O Dr Cloud só funciona depois que você o abre.'}</div>${b('inicio', S.inicio.sim ? 'Não abrir sozinho' : 'Abrir junto com o Windows')}</div>` : ''}</div>` : ''}
+      <div class="cartao"><b>Fora de casa</b><p class="m">Ligue a Rede Mesh da NordVPN (ou o Tailscale) neste aparelho e nos servidores, com a mesma conta. Depois, abra o Dr Cloud uma vez em casa, com tudo ligado: ele guarda o endereço sozinho. Já está fora? Em Aparelhos, toque em Opções no servidor e em Digitar o endereço.</p></div>
       ${e.naNuvem ? `<div class="cartao"><b>Sair da nuvem</b><p class="m">Desliga este aparelho e apaga o que o app guarda nele. Os arquivos da nuvem continuam nos servidores.</p>${b('sair', 'Sair neste aparelho', 'risco')}</div>` : ''}</div>`;
   },
 
@@ -336,6 +337,7 @@ async function atualizaTela(forca) {
     if (S.est.revisao !== S.rev || forca) await relista();
     if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
+    if (S.tela === 'ajustes' && S.est.sistema === 'PC') S.inicio = await api('inicio');
     if (S.tela === 'backup' && !S.rest) S.hds = await api('hds');
     if (S.tela === 'seguranca' && (!S.reg || forca)) S.reg = await api('registro');
     for (const t of S.est.tarefas) if (t.acabou && !t.erro) { // deu certo: o aviso some sozinho
@@ -346,6 +348,21 @@ async function atualizaTela(forca) {
   if (S.janela && (!S.est.servidor || !S.est.servidor.codigo)) S.janela = null;
   desenha(forca);
   desenhaTarefas();
+  perguntaApp();
+}
+
+const PERMISSAO = { Glaux: 'guarda e lê os dados dele, vê os nomes dos seus arquivos e toca os seus vídeos e áudios', Paperleaf: 'guarda e lê os dados dele' };
+let perguntando = '';
+/** O Glaux ou o Paperleaf, aberto no navegador deste PC, pediu para usar a nuvem. */
+async function perguntaApp() {
+  const p = (S.est.pedidos || [])[0];
+  if (!p || p.id === perguntando || fecharDialogo) return;
+  perguntando = p.id;
+  const inicio = await api('inicio');
+  const v = await pergunta({ titulo: `${E(p.app)} quer usar a nuvem`, nao: 'Não permitir', sim: 'Permitir', campos: inicio.sim === false ? [{ n: 'inicio', r: 'Abrir o Dr Cloud junto com o Windows, para o app sempre achar a nuvem', t: 'marca', v: true }] : [],
+    html: `<p>Confira se este código é o mesmo que aparece no ${E(p.app)}:</p><div class="codigo">${E(p.codigo)}</div><p class="m">Se permitir, o ${E(p.app)} deste PC ${PERMISSAO[p.app]}. Ele não muda nem apaga os seus arquivos.</p><p>Se você não pediu isso agora, toque em Não permitir.</p>`,
+    faz: async x => { await api('respondeApp', { id: p.id, sim: true }); if (x.inicio) await api('inicio', { sim: true }); return x; } });
+  if (v) recado(`Pronto. O ${p.app} já usa a sua nuvem.`); else await api('respondeApp', { id: p.id, sim: false }).catch(() => {});
 }
 
 let relogio, rodando = false;
@@ -532,7 +549,8 @@ const A = {
     if (r) recado(r.nome + ' agora guarda os arquivos da sua nuvem.');
   },
   async mexe(id) {
-    const x = S.apa.aparelhos.find(y => y.id === id), o = await escolhe(E(x.nome), x.servidor ? 'Servidor' : E(x.sistema), [['nome', 'Mudar o nome'], ['desliga', x.eu ? 'Sair neste aparelho' : 'Desligar da nuvem', 'risco']]);
+    const x = S.apa.aparelhos.find(y => y.id === id), o = await escolhe(E(x.nome), x.servidor ? 'Servidor' : E(x.sistema), [['nome', 'Mudar o nome']].concat(x.servidor ? [['ip', 'Digitar o endereço<small>Para achar o servidor fora de casa, pela Rede Mesh da NordVPN ou pelo Tailscale</small>']] : [], [['desliga', x.eu ? 'Sair neste aparelho' : 'Desligar da nuvem', 'risco']]));
+    if (o === 'ip' && await pergunta({ titulo: 'Endereço de ' + E(x.nome), html: '<p>No celular servidor, abra o NordVPN em <b>Rede Mesh</b> (ou o Tailscale) e copie os números que aparecem embaixo do nome dele.</p>', campos: [{ n: 'ip', r: 'Endereço', dica: 'Começa com 100. Exemplo: 100.94.10.20' }], sim: 'Testar e guardar', fazendo: 'Procurando…', faz: v => api('enderecoServidor', { id, ip: v.ip }) })) recado('Servidor encontrado por este endereço.');
     if (o === 'nome') { const n = await pergunta({ titulo: 'Mudar o nome', campos: [{ n: 'nome', r: 'Nome', v: x.nome }] }); if (n) await comMestra('nomeAparelho', { id, nome: n.nome }); }
     if (o === 'desliga') await desliga(x);
   },
@@ -602,6 +620,11 @@ const A = {
   async trocaSenhas() {
     const c = await pergunta({ titulo: 'Trocar a senha mestra', campos: [{ n: 'atual', r: 'Senha mestra atual', t: 'password' }].concat(camposSenhas), sim: 'Trocar', fazendo: 'Trocando…', faz: v => { confereSenhas(v); return api('trocaSenhas', { atual: v.atual, mestra: v.mestra, pareamento: v.pareamento }); } });
     if (c) await mostraRecuperacao(c.recuperacao);
+  },
+  inicio: () => api('inicio', { sim: !S.inicio.sim }),
+  async desligaApp(id) {
+    const x = S.est.apps.find(y => y.id === id);
+    if (await pergunta({ titulo: `Desligar o ${E(x.app)}?`, html: '<p>Ele para de usar a nuvem neste aparelho. Os dados dele continuam no app e na nuvem.</p>', sim: 'Desligar', risco: true })) await api('desligaApp', { id });
   },
   procuraAtualizacao: () => api('procuraAtualizacao'),
   atualiza: () => api('atualiza'),

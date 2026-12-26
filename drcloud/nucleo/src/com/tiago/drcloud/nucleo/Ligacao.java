@@ -68,7 +68,7 @@ public final class Ligacao {
             }
         });
         c.setConnectTimeout(espera);
-        c.setReadTimeout(espera < 5000 ? 8000 : 60000);
+        c.setReadTimeout(espera != 5000 ? 8000 : 60000);
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);
         c.setRequestMethod(metodo);
@@ -164,7 +164,8 @@ public final class Ligacao {
                 Ligacao l = new Ligacao(eu, ip, digital);
                 c.submit(() -> {
                     try {
-                        objeto(l.abre("GET", "/estado", 2500));
+                        // pela rede privada, longe de casa, a primeira resposta pode demorar mais
+                        objeto(l.abre("GET", "/estado", ip.startsWith("100.") ? 7000 : 2500));
                     } catch (Recusado r) {
                         if (r.codigo != 403) throw r; // é ele, mas não nos aceita: quem chamou precisa saber
                     }

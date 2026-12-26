@@ -1,3 +1,5 @@
 Editar em outro programa: a versão nova sobe sozinha cada vez que você salva, e as anteriores ficam guardadas.
 Guardar uma pasta, ou a nuvem inteira, nos dois celulares servidores.
 No PC, a aba Backup: copiar tudo para um HD externo, em pastas comuns ou cifrado, conferir o HD e restaurar dele.
+Em Aparelhos, dá para digitar o endereço do servidor na Rede Mesh da NordVPN ou no Tailscale, sem precisar voltar para casa.
+Fora de casa, o app espera mais tempo pela resposta do servidor.

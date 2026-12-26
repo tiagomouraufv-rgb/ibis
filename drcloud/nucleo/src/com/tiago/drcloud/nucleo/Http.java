@@ -229,7 +229,7 @@ public final class Http {
         return p;
     }
 
-    private static String decod(String s) throws IOException {
+    static String decod(String s) throws IOException {
         return URLDecoder.decode(s, "UTF-8");
     }
 

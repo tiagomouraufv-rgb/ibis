@@ -880,4 +880,132 @@ public class NuvemTest {
         }
         assertEquals("tese", texto(cel.c, comum));
     }
+
+    // ---------- 0.3 ----------
+
+    static final String SITE = "https://tiagomouraufv-rgb.github.io";
+
+    /** {código, corpo, cabeçalho de origem permitida}. */
+    static Object[] pede(String metodo, String url, String origem, byte[] corpo, String... cab) throws IOException {
+        java.net.URL u = new java.net.URL(url);
+        try (Socket s = new Socket(u.getHost(), u.getPort())) {
+            s.setSoTimeout(20000);
+            StringBuilder h = new StringBuilder(metodo + " " + u.getFile() + " HTTP/1.1\r\nHost: " + u.getHost() + ":" + u.getPort() + "\r\nConnection: close\r\n");
+            if (origem != null) h.append("Origin: ").append(origem).append("\r\n");
+            for (String c : cab) h.append(c).append("\r\n");
+            if (corpo != null) h.append("Content-Length: ").append(corpo.length).append("\r\n");
+            s.getOutputStream().write(h.append("\r\n").toString().getBytes(StandardCharsets.UTF_8));
+            if (corpo != null) s.getOutputStream().write(corpo);
+            String r = new String(Util.tudo(s.getInputStream(), 100 << 20), StandardCharsets.ISO_8859_1);
+            int i = r.indexOf("\r\n\r\n");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Access-Control-Allow-Origin: (\\S+)").matcher(r.substring(0, i));
+            return new Object[]{Integer.parseInt(r.substring(9, 12)), r.substring(i + 4), m.find() ? m.group(1) : ""};
+        }
+    }
+
+    static Local.Casca casca(Apa a) {
+        return new Local.Casca() {
+            @Override public String sistema() { return "PC"; }
+            @Override public String versao() { return "0"; }
+            @Override public String modo() { return "usa"; }
+            @Override public InputStream pagina(String n) { return null; }
+            @Override public String salva(String n, InputStream in) { return ""; }
+            @Override public void abreFora(String n, InputStream in) { }
+            @Override public void editaFora(File f) { }
+            @Override public File pasta() { return a.pasta; }
+            @Override public Servico servico() { return null; }
+            @Override public Cliente cliente() { return a.c; }
+            @Override public JSONObject proprio(String x, JSONObject j) { return null; }
+            @Override public void ocupado(boolean sim) { }
+        };
+    }
+
+    @Test public void appsUsamANuvemPelaPonte() throws Exception {
+        monta();
+        Ponte p = new Ponte(casca(cel), cel.avisos, 0);
+        fim.add(p);
+        String raiz = "http://127.0.0.1:" + p.numero();
+        // só as páginas dos apps chegam aqui
+        assertEquals(403, pede("GET", raiz + "/ola", "https://exemplo.com", null)[0]);
+        assertEquals(403, pede("GET", raiz + "/ola", null, null)[0]);
+        assertEquals(403, pede("GET", raiz.replace("127.0.0.1", "localhost") + "/ola", SITE, null)[0]);
+        Object[] ola = pede("GET", raiz + "/ola", SITE, null);
+        assertEquals(200, ola[0]);
+        assertEquals(SITE, ola[2]);
+        assertEquals("", pede("GET", raiz + "/ola", "https://exemplo.com", null)[2]);
+        assertEquals(200, pede("OPTIONS", raiz + "/t/x/app/a", SITE, null)[0]);
+        // pedido, código na tela e permissão
+        byte[] glaux = "{\"app\":\"Glaux\"}".getBytes();
+        assertEquals(400, pede("POST", raiz + "/pede", SITE, "{\"app\":\"Outro\"}".getBytes())[0]);
+        JSONObject ped = new JSONObject((String) pede("POST", raiz + "/pede", SITE, glaux)[1]);
+        assertTrue(cel.avisos.tem(ped.getString("codigo")));
+        assertTrue(new JSONObject((String) pede("GET", raiz + "/pedido/" + ped.getString("id"), SITE, null)[1]).optBoolean("espera"));
+        p.responde(ped.getString("id"), false);
+        assertTrue(new JSONObject((String) pede("GET", raiz + "/pedido/" + ped.getString("id"), SITE, null)[1]).optBoolean("acabou"));
+        assertEquals(0, p.apps().size());
+        ped = new JSONObject((String) pede("POST", raiz + "/pede", SITE, glaux)[1]);
+        assertEquals(1, p.pedidos().size());
+        p.responde(ped.getString("id"), true);
+        String g = new JSONObject((String) pede("GET", raiz + "/pedido/" + ped.getString("id"), SITE, null)[1]).getString("base");
+        assertTrue("o passe só sai uma vez", new JSONObject((String) pede("GET", raiz + "/pedido/" + ped.getString("id"), SITE, null)[1]).optBoolean("acabou"));
+        assertFalse("o passe não fica em disco", texto(new File(cel.pasta, "ponte.json")).contains(g.substring(g.length() - 49, g.length() - 1)));
+        String l = p.endereco("Paperleaf", true);
+        // cada um na sua pasta
+        assertEquals(200, pede("PUT", g + "app/arq-a~3~image%2Bpng", SITE, "abc".getBytes())[0]);
+        assertEquals(400, pede("PUT", g + "envio/pl2-x.json", SITE, "abc".getBytes())[0]);
+        assertEquals(200, pede("PUT", g + "envio/pl-envio-1.json", SITE, "{}".getBytes())[0]);
+        assertEquals("abc", pede("GET", g + "app/arq-a~3~image%2Bpng", SITE, null)[1]);
+        assertEquals(404, pede("GET", l + "app/arq-a~3~image%2Bpng", SITE, null)[0]);
+        assertTrue(((String) pede("GET", l + "app", SITE, null)[1]).startsWith("[[\"pl-envio-1.json\","));
+        assertEquals(404, pede("GET", l + "lista", SITE, null)[0]);
+        assertEquals(200, pede("DELETE", l + "app/pl-envio-1.json", SITE, null)[0]);
+        assertEquals("[]", pede("GET", l + "app", SITE, null)[1]);
+        assertEquals("sem dizer de que página vem, só vídeo", 403, pede("GET", g + "app", null, null)[0]);
+        // vídeo por trechos; o resto não sai por aqui
+        String pasta = tab.c.criaPasta("", "Curso"), v = manda(tab.c, pasta, "aula 1.mp4", "0123456789"), n = manda(tab.c, pasta, "dados.csv", "1;2");
+        cel.c.sincroniza();
+        JSONObject lista = new JSONObject((String) pede("GET", g + "lista?pasta=" + pasta, SITE, null)[1]);
+        assertEquals(2, lista.getJSONArray("itens").length());
+        assertEquals(1, new JSONObject((String) pede("GET", g + "lista", SITE, null)[1]).getJSONArray("itens").length());
+        Object[] trecho = pede("GET", g + "ver/" + v, null, null, "Range: bytes=3-5");
+        assertEquals(206, trecho[0]);
+        assertEquals("345", trecho[1]);
+        assertEquals(404, pede("GET", g + "ver/" + n, null, null)[0]);
+        assertEquals(404, pede("GET", g + "ver/" + cel.c.fichaDoApp("Glaux", "arq-a~3~image+png").getString("id"), null, null)[0]);
+        assertEquals("o Paperleaf não vê os arquivos", 403, pede("GET", l + "ver/" + v, null, null)[0]);
+        // continua ligado quando o programa abre de novo; desligado na tela, perde na hora
+        p.close();
+        Ponte q = new Ponte(casca(cel), cel.avisos, 0);
+        fim.add(q);
+        String g2 = g.replace(raiz, "http://127.0.0.1:" + q.numero());
+        assertEquals(200, pede("GET", g2 + "app", SITE, null)[0]);
+        assertNotNull("ligado uma vez no Android, volta sozinho", q.endereco("Paperleaf", false));
+        for (JSONObject x : q.apps()) q.desliga(x.getString("id"));
+        assertEquals(401, pede("GET", g2 + "app", SITE, null)[0]);
+        assertNull(q.endereco("Paperleaf", false));
+        // servidores desligados: erro, e não uma lista vazia
+        String z = q.endereco("Glaux", true);
+        s1.s.close();
+        s2.s.close();
+        cel.c.sincroniza();
+        assertEquals(409, pede("GET", z + "app", SITE, null)[0]);
+    }
+
+    @Test public void muitosArquivosDeAppsSobemRapido() throws Exception {
+        monta();
+        for (int i = 0; i < 1500; i++) cel.c.criaPasta("", "p" + i);
+        long t0 = System.currentTimeMillis();
+        for (int i = 0; i < 300; i++) {
+            byte[] b = ("nota " + i).getBytes();
+            cel.c.gravaDoApp("Glaux", "doc-" + i + ".json", new ByteArrayInputStream(b), b.length);
+        }
+        long demorou = System.currentTimeMillis() - t0;
+        assertTrue("300 arquivos em " + demorou + " ms", demorou < 30000);
+        // o programa cai no meio, sem fechar direito: o que já subiu não some
+        Cliente outro = new Cliente(cel.pasta, cel.id, SELO, "Celular", "Teste", farol, cel.avisos);
+        assertEquals(300, outro.listaDoApp("Glaux").length());
+        tab.c.sincroniza();
+        assertEquals(300, tab.c.listaDoApp("Glaux").length());
+        System.out.println("300 arquivos em " + demorou + " ms");
+    }
 }
