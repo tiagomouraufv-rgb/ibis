@@ -406,6 +406,13 @@ public class FluxoTest {
         toque("(?i)curso.*");
         toque("Anexar vídeo.*");
         toque("Inserir do Dr Cloud");
+        for (int i = 0; i < 14; i++) { // DIAGNOSTICO
+            if (!u.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile(".*aula\\.webm.*", java.util.regex.Pattern.DOTALL))), 20000)) fail("volta " + i + " " + parados());
+            android.util.Log.i("FluxoTest", "volta " + i);
+            u.pressBack(); Thread.sleep(i % 2 == 0 ? 1000 : 9000 + 3000 * i);
+            if (!u.hasObject(By.text("Inserir do Dr Cloud"))) toque("Anexar vídeo.*");
+            toque("Inserir do Dr Cloud");
+        }
         toque(".*aula\\.webm.*");
         toque("Guardar");
         captura("glaux-video");
