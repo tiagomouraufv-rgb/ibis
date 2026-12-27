@@ -641,7 +641,7 @@ public final class Cliente {
             grava();
         }
         sincroniza();
-        if (!ligados.containsKey(digital)) throw new Aviso("Guardei o endereço, mas o servidor não respondeu. Confira se o Tailscale (ou a Rede Mesh da NordVPN) está ligado nos dois aparelhos. Se estiver, a internet daqui pode bloquear a ligação direta: o Tailscale tem um caminho reserva para isso.");
+        if (!ligados.containsKey(digital)) throw new Aviso("Guardei o endereço, mas o servidor não respondeu. Confira se a Rede Mesh da NordVPN (ou o Tailscale) está ligada nos dois aparelhos. Se estiver e um deles usa o 5G, troque nele o protocolo do APN de IPv4/IPv6 para IPv4 (Configurações do Android, Conexões, Redes móveis, Pontos de acesso).");
     }
 
     private void guardaEnderecos(JSONObject o) {
