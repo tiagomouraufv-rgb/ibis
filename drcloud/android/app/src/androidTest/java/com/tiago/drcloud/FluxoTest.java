@@ -384,14 +384,14 @@ public class FluxoTest {
         toque("(?i)curso.*");
         toque("Anexar vídeo.*");
         toque("Inserir do Dr Cloud");
-        toque("aula.webm.*");
+        toque(".*aula\\.webm.*");
         toque("Guardar");
         captura("glaux-video");
         toque("Assistir ao vídeo aqui");
         Thread.sleep(4000);
         captura("glaux-video-tocando");
         assertFalse("o vídeo não tocou", u.hasObject(By.textStartsWith("Não tocou")));
-        assertFalse("o vídeo não abriu", u.hasObject(By.desc("Assistir ao vídeo aqui")));
+        assertFalse("o vídeo não abriu", u.hasObject(By.desc("Assistir ao vídeo aqui")) || u.hasObject(By.text("Assistir ao vídeo aqui")));
 
         sh("am start -n com.tiago.paperleaf/.MainActivity");
         toque("Configurações|Só neste aparelho");
