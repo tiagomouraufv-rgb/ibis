@@ -394,7 +394,8 @@ public class FluxoTest {
         assertFalse("o vídeo não abriu", u.hasObject(By.desc("Assistir ao vídeo aqui")) || u.hasObject(By.text("Assistir ao vídeo aqui")));
 
         sh("am start -n com.tiago.paperleaf/.MainActivity");
-        toque("Configurações|Só neste aparelho");
+        aparece("Sua biblioteca começa aqui"); // antes disso o topo já aparece, mas ainda não responde
+        toque("Configurações");
         toque("Dr Cloud");
         toque("Usar o Dr Cloud");
         aparece("Última sincronização.*");
