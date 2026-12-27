@@ -4,6 +4,8 @@ import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
@@ -11,13 +13,15 @@ import android.os.Bundle;
 import android.os.Process;
 
 import com.tiago.drcloud.nucleo.Ponte;
+import com.tiago.drcloud.nucleo.Util;
 
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * Por onde o Glaux e o Paperleaf deste aparelho pedem para usar a nuvem. Só devolve o endereço local (127.0.0.1) da
- * área daquele app. Quem prova qual app está pedindo é o Android, e só vale app com a mesma assinatura deste.
+ * Por onde os outros apps deste aparelho pedem para usar a nuvem. Só devolve o endereço local (127.0.0.1) da área
+ * daquele app. Quem prova qual app está pedindo é o Android. App com a mesma assinatura deste (Glaux, Paperleaf) entra
+ * com um toque; app de outra assinatura (MathTi) só entra depois que a pessoa permite na tela do Dr Cloud.
  */
 public final class Porta extends ContentProvider {
     private String quem(Context c) {
@@ -30,6 +34,20 @@ public final class Porta extends ContentProvider {
         return n.contains("com.tiago.leitorpesquisa") ? Ponte.GLAUX : n.contains("com.tiago.paperleaf") ? Ponte.PAPERLEAF : null;
     }
 
+    /** {app, certificado} de um app conhecido com outra assinatura; null se não for um deles. */
+    private String[] outro(Context c) {
+        PackageManager p = c.getPackageManager();
+        String[] l = p.getPackagesForUid(Binder.getCallingUid());
+        if (l == null || l.length != 1 || !l[0].equals("com.tiago.folhadecalculo")) return null;
+        try {
+            SigningInfo s = p.getPackageInfo(l[0], PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
+            Signature[] a = s == null || s.hasMultipleSigners() ? null : s.getApkContentsSigners();
+            return a == null || a.length != 1 ? null : new String[]{Ponte.MATHTI, Util.hex(Util.sha().digest(a[0].toByteArray()))};
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
     private static Bundle diz(String chave, String texto) {
         Bundle b = new Bundle();
         b.putString(chave, texto);
@@ -39,7 +57,8 @@ public final class Porta extends ContentProvider {
     /** "novo": a pessoa acabou de tocar em "Usar o Dr Cloud" no outro app. "pega": o app já ligado voltou. */
     @Override public Bundle call(String metodo, String arg, Bundle extras) {
         Context c = getContext();
-        String app = quem(c);
+        String[] o = quem(c) == null ? outro(c) : null;
+        String app = o == null ? quem(c) : o[0];
         if (app == null) throw new SecurityException("app desconhecido");
         if (!metodo.equals("novo") && !metodo.equals("pega")) return null;
         long id = Binder.clearCallingIdentity();
@@ -47,7 +66,8 @@ public final class Porta extends ContentProvider {
             Central ce = Central.de(c);
             if (!ce.modo().equals("usa")) return diz("erro", ce.modo().isEmpty() ? "Abra o Dr Cloud neste aparelho e entre na sua nuvem primeiro." : "Este aparelho é um servidor do Dr Cloud. Use o " + app + " em outro aparelho da sua nuvem.");
             if (!ce.cliente().naNuvem()) return diz("erro", "Abra o Dr Cloud neste aparelho e entre na sua nuvem primeiro.");
-            String base = ce.local().ponte(ce, 0).endereco(app, metodo.equals("novo"));
+            String base = o == null ? ce.ponte().endereco(app, metodo.equals("novo")) : ce.ponte().enderecoDe(app, o[1]);
+            if (base == null && metodo.equals("novo")) return diz("codigo", ce.ponte().pedeCom(app, o[1]));
             return base == null ? diz("erro", "O " + app + " não está ligado ao Dr Cloud. Toque em “Usar o Dr Cloud”.") : diz("base", base);
         } catch (Exception e) {
             return diz("erro", e.getMessage() == null ? "O Dr Cloud não abriu." : e.getMessage());

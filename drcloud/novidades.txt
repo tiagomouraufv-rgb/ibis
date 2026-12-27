@@ -1,4 +1,3 @@
-O Glaux e o Paperleaf podem guardar os dados na sua nuvem: em Configurações, Sincronização, escolha Dr Cloud.
-No Glaux, "Inserir do Dr Cloud" põe na nota um vídeo da nuvem, que toca ali mesmo sem baixar.
-No celular e no tablet, a nuvem aparece no app Arquivos do Android e no "Abrir" e "Salvar em" dos outros apps. Dá para desligar em Ajustes.
-No PC, o Dr Cloud pode abrir junto com o Windows.
+O MathTi, o Docente Federal, a Residência FM e a Bancada TeX também podem usar a sua nuvem. É opcional: você liga em cada um.
+No celular e no tablet, em Ajustes, dá para deixar o Dr Cloud acordado para os apps que abrem no navegador ou no Termux.
+Tudo pronto para o Cursos ler as aulas de uma pasta da nuvem que você indicar.

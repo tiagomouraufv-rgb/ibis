@@ -25,6 +25,7 @@ import com.tiago.drcloud.nucleo.Atualizacao;
 import com.tiago.drcloud.nucleo.Cliente;
 import com.tiago.drcloud.nucleo.Farol;
 import com.tiago.drcloud.nucleo.Local;
+import com.tiago.drcloud.nucleo.Ponte;
 import com.tiago.drcloud.nucleo.Servico;
 import com.tiago.drcloud.nucleo.Util;
 
@@ -84,6 +85,21 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
     synchronized Local local() throws IOException {
         if (local == null) local = new Local(this, 0);
         return local;
+    }
+
+    /** A porta dos outros apps. Número fixo, para os do navegador e do Termux acharem; se alguém já o usa, os aplicativos seguem com outro. */
+    synchronized Ponte ponte() throws IOException {
+        try {
+            return local().ponte(this, Ponte.PORTA_PC);
+        } catch (java.net.BindException ocupada) {
+            Log.w(TAG, "porta " + Ponte.PORTA_PC, ocupada);
+            return local().ponte(this, 0);
+        }
+    }
+
+    /** Ficar acordado para os apps do navegador e do Termux. */
+    boolean comVizinhos() {
+        return modo().equals("usa") && ajustes.getBoolean("vizinhos", false);
     }
 
     synchronized Cofre cofre() throws IOException, GeneralSecurityException {
@@ -278,6 +294,12 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
                     Documentos.avisaRaiz(c);
                 }
                 return ok.put("sim", noArquivos());
+            case "vizinhos":
+                if (j.has("sim")) {
+                    ajustes.edit().putBoolean("vizinhos", j.optBoolean("sim")).commit();
+                    Vizinhos.liga(c);
+                }
+                return ok.put("sim", comVizinhos());
             case "lerQr": {
                 String t = precisaDaTela().leQr();
                 return t == null ? ok : ok.put("texto", t);

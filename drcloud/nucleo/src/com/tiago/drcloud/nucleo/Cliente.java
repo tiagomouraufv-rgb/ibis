@@ -1283,12 +1283,12 @@ public final class Cliente {
         return m;
     }
 
-    /** [[nome, hora, tamanho]]. */
+    /** [[nome, hora, tamanho, SHA-256]]. */
     public synchronized JSONArray listaDoApp(String app) throws IOException {
         JSONArray l = new JSONArray();
         for (String id : doApp(app).values()) {
             JSONObject f = abertas.get(id);
-            l.put(new JSONArray().put(f.getString("nome")).put(f.getLong("mudou")).put(f.getLong("tam")));
+            l.put(new JSONArray().put(f.getString("nome")).put(f.getLong("mudou")).put(f.getLong("tam")).put(f.getString("sha")));
         }
         return l;
     }

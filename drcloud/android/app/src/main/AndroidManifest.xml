@@ -65,6 +65,14 @@
                 android:value="Nuvem de casa: guarda e entrega os arquivos cifrados aos outros aparelhos da mesma pessoa" />
         </service>
         <service
+            android:name=".Vizinhos"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Atende, só dentro do aparelho, os programas da mesma pessoa que rodam no navegador e no Termux" />
+        </service>
+        <service
             android:name=".Transferencia"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
@@ -94,7 +102,7 @@
             </intent-filter>
         </provider>
 
-        <!-- o Glaux e o Paperleaf pedem a nuvem por aqui; a Porta confere a assinatura de quem chama -->
+        <!-- os outros apps do dono pedem a nuvem por aqui; a Porta confere quem chama -->
         <provider
             android:name=".Porta"
             android:authorities="com.tiago.drcloud.apps"

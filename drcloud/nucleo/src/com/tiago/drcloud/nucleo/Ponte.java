@@ -19,24 +19,31 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * A porta por onde o Glaux e o Paperleaf usam a nuvem neste mesmo aparelho (só em 127.0.0.1).
+ * A porta por onde os outros apps do dono usam a nuvem neste mesmo aparelho (só em 127.0.0.1).
  * Cada app recebe um passe depois que a pessoa permite e só alcança a própria pasta de dados. O Glaux também vê a lista
- * de arquivos e toca vídeo e áudio. Nenhum deles muda ou apaga os arquivos da pessoa.
+ * de arquivos e toca vídeo e áudio. O Cursos vê a lista para a pessoa indicar a pasta das aulas, e lê só o que está nela.
+ * Nenhum deles muda ou apaga os arquivos da pessoa.
  */
 public final class Ponte implements AutoCloseable {
     public static final int PORTA_PC = 8776;
-    public static final String GLAUX = "Glaux", PAPERLEAF = "Paperleaf";
-    private static final Set<String> APPS = new HashSet<>(Arrays.asList(GLAUX, PAPERLEAF));
+    public static final String GLAUX = "Glaux", PAPERLEAF = "Paperleaf", MATHTI = "MathTi", CURSOS = "Cursos";
+    private static final Set<String> APPS = new HashSet<>(Arrays.asList(GLAUX, PAPERLEAF, MATHTI, CURSOS, "Docente Federal", "Residência FM", "Bancada TeX"));
+    /** De onde vêm as páginas dos apps: o site, o aplicativo Android e os que rodam no próprio PC (Docente e Residência). */
+    private static final List<String> ORIGENS = Arrays.asList("https://tiagomouraufv-rgb.github.io", "https://appassets.androidplatform.net", "http://localhost:4173", "http://localhost:4174");
+    /** Programa que não é página (Bancada TeX) se apresenta com este cabeçalho, que uma página de fora não consegue mandar. */
+    private static final String PROGRAMA = "x-drcloud-programa";
     private static final long ESPERA = 3 * 60000L, FRESCO = 4000;
 
     private static final class Pedido {
-        final String app, codigo = String.format("%04d", new java.security.SecureRandom().nextInt(10000));
+        /** Resumo do certificado de quem pediu (app Android com outra assinatura); null nos demais. */
+        final String app, cert, codigo = String.format("%04d", new java.security.SecureRandom().nextInt(10000));
         final long vence = System.currentTimeMillis() + ESPERA;
         String passe;
         boolean recusado;
 
-        Pedido(String app) {
+        Pedido(String app, String cert) {
             this.app = app;
+            this.cert = cert;
         }
     }
 
@@ -60,8 +67,7 @@ public final class Ponte implements AutoCloseable {
         this.dono = dono;
         arquivo = new File(casca.pasta(), "ponte.json");
         if (arquivo.isFile()) ligados.addAll(new JSONArray(new String(Util.leArquivo(arquivo), StandardCharsets.UTF_8)).objetos());
-        origens.add("https://tiagomouraufv-rgb.github.io");
-        origens.add("https://appassets.androidplatform.net");
+        origens.addAll(ORIGENS);
         String teste = System.getProperty("drcloud.origem");
         if (teste != null) origens.add(teste);
         http = new Http(null, porta, this::trata);
@@ -99,9 +105,28 @@ public final class Ponte implements AutoCloseable {
     public synchronized String endereco(String app, boolean novo) throws IOException {
         if (!APPS.contains(app)) return null;
         JSONObject l = null;
-        for (JSONObject x : ligados) if (x.getString("app").equals(app)) l = x;
+        for (JSONObject x : ligados) if (x.getString("app").equals(app) && x.getString("passe").isEmpty() && !x.has("cert")) l = x;
         if (l == null && !novo) return null;
         if (l == null) l = liga(app, "");
+        return base(l);
+    }
+
+    /**
+     * Android, app com outra assinatura: o sistema diz qual app é, mas quem confia nele é a pessoa, conferindo o código
+     * na tela do Dr Cloud. Dali em diante só entra quem tiver o mesmo certificado. null se ainda não foi permitido.
+     */
+    public synchronized String enderecoDe(String app, String cert) throws IOException {
+        for (JSONObject x : ligados) if (x.getString("app").equals(app) && x.optString("cert").equals(cert)) return base(x);
+        return null;
+    }
+
+    /** O código que a pessoa confere na tela do Dr Cloud. */
+    public synchronized String pedeCom(String app, String cert) {
+        if (!APPS.contains(app)) throw new IllegalArgumentException(app);
+        return novoPedido(app, cert).codigo;
+    }
+
+    private String base(JSONObject l) {
         // o mesmo passe para todas as janelas do app: um novo cortaria o vídeo que toca na outra
         String id = l.getString("id"), passe = entregues.get(id);
         if (passe == null) {
@@ -128,6 +153,12 @@ public final class Ponte implements AutoCloseable {
         if (p.passe != null) return;
         p.recusado = !sim;
         if (!sim) return;
+        if (p.cert != null) {
+            liga(p.app, "").put("cert", p.cert);
+            grava();
+            p.passe = "";
+            return;
+        }
         String passe = Util.hex(Util.sorteia(24));
         liga(p.app, resumo(passe));
         p.passe = passe;
@@ -146,7 +177,7 @@ public final class Ponte implements AutoCloseable {
         grava();
     }
 
-    private synchronized String quemE(String passe) throws IOException {
+    private synchronized JSONObject quemE(String passe) throws IOException {
         String r = resumo(passe), id = passes.get(r);
         for (JSONObject x : ligados) if (id != null ? x.getString("id").equals(id) : Util.igual(x.getString("passe"), r)) {
             long agora = System.currentTimeMillis();
@@ -154,7 +185,7 @@ public final class Ponte implements AutoCloseable {
                 x.put("visto", agora);
                 grava();
             }
-            return x.getString("app");
+            return x;
         }
         return null;
     }
@@ -170,7 +201,7 @@ public final class Ponte implements AutoCloseable {
             r = Http.Resposta.bytes(200, "text/plain", new byte[0]).com("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE").com("Access-Control-Allow-Headers", "content-type, range").com("Access-Control-Max-Age", "7200");
             if ("true".equals(p.cab.get("access-control-request-private-network"))) r.com("Access-Control-Allow-Private-Network", "true");
         } else try {
-            r = atende(p, conhecido);
+            r = atende(p, conhecido || o == null && p.cab.get(PROGRAMA) != null);
         } catch (Cliente.Aviso | Ligacao.Recusado e) {
             r = Http.Resposta.erro(409, e.getMessage());
         } catch (FileNotFoundException e) {
@@ -188,9 +219,9 @@ public final class Ponte implements AutoCloseable {
         String c = p.caminho;
         if (c.startsWith("/t/")) {
             int i = c.indexOf('/', 3);
-            String app = i < 0 ? null : quemE(c.substring(3, i));
-            if (app == null) return Http.Resposta.erro(401, "O Dr Cloud não reconhece mais este app. Ligue de novo.");
-            return doApp(app, p, c.substring(i + 1), daPagina);
+            JSONObject quem = i < 0 ? null : quemE(c.substring(3, i));
+            if (quem == null) return Http.Resposta.erro(401, "O Dr Cloud não reconhece mais este app. Ligue de novo.");
+            return doApp(quem, p, c.substring(i + 1), daPagina);
         }
         if (!daPagina) return Http.Resposta.erro(403, "não");
         if (c.equals("/ola")) return Http.Resposta.json(200, new JSONObject().put("drcloud", casca.versao()).put("pronto", casca.modo().equals("usa") && casca.cliente().naNuvem()));
@@ -211,14 +242,19 @@ public final class Ponte implements AutoCloseable {
     private Http.Resposta pede(String app) throws Exception {
         if (!APPS.contains(app)) return Http.Resposta.erro(400, "app desconhecido");
         if (!casca.modo().equals("usa") || !casca.cliente().naNuvem()) throw new Cliente.Aviso("Primeiro entre na sua nuvem, na janela do Dr Cloud.");
-        Pedido x = new Pedido(app);
-        String id = Util.hex(Util.sorteia(16));
+        Pedido x = novoPedido(app, null);
+        for (Map.Entry<String, Pedido> e : pedidos.entrySet()) if (e.getValue() == x) return Http.Resposta.json(200, new JSONObject().put("id", e.getKey()).put("codigo", x.codigo));
+        throw new Cliente.Aviso("Outro pedido chegou ao mesmo tempo. Tente de novo.");
+    }
+
+    private Pedido novoPedido(String app, String cert) {
+        Pedido x = new Pedido(app, cert);
         // um pedido por vez para cada app: o novo substitui o anterior
         pedidos.values().removeIf(y -> y.app.equals(app) || System.currentTimeMillis() > y.vence);
-        pedidos.put(id, x);
+        pedidos.put(Util.hex(Util.sorteia(16)), x);
         dono.avisa(app + " quer usar a nuvem", "Confira o código " + x.codigo + " e permita na janela do Dr Cloud.");
         casca.mostra();
-        return Http.Resposta.json(200, new JSONObject().put("id", id).put("codigo", x.codigo));
+        return x;
     }
 
     /** Traz as novidades antes de responder. Sem servidor ao alcance não há resposta: o app espera em vez de achar que está vazio. */
@@ -235,13 +271,14 @@ public final class Ponte implements AutoCloseable {
         return cli;
     }
 
-    private Http.Resposta doApp(String app, Http.Pedido p, String c, boolean daPagina) throws Exception {
-        String m = p.metodo;
+    private Http.Resposta doApp(JSONObject quem, Http.Pedido p, String c, boolean daPagina) throws Exception {
+        String m = p.metodo, app = quem.getString("app");
+        boolean cursos = app.equals(CURSOS);
         // tocador de vídeo não diz de que página vem; o resto só atende as páginas dos apps
-        if (c.startsWith("ver/") && app.equals(GLAUX) && (m.equals("GET") || m.equals("HEAD"))) {
+        if (c.startsWith("ver/") && (app.equals(GLAUX) || cursos) && (m.equals("GET") || m.equals("HEAD"))) {
             Cliente cli = casca.cliente();
             String id = c.substring(4);
-            JSONObject f = midia(cli, id);
+            JSONObject f = cursos ? daAula(cli, id, quem.optString("aulas")) : midia(cli, id);
             if (!f.optBoolean("abre")) emDia();
             return Local.ver(cli, p, id);
         }
@@ -265,8 +302,24 @@ public final class Ponte implements AutoCloseable {
                 default: return Http.Resposta.erro(405, "não");
             }
         }
-        if (!app.equals(GLAUX)) return Http.Resposta.erro(404, "não existe");
-        if (c.startsWith("envio/") && m.equals("PUT")) {
+        if (cursos && c.equals("aulas")) {
+            Cliente cli = casca.cliente();
+            if (m.equals("PUT")) {
+                String id = p.json().getString("pasta");
+                if (!id.isEmpty()) {
+                    JSONObject f = cli.ve(id);
+                    if (!f.optBoolean("pasta") || f.optBoolean("app")) return Http.Resposta.erro(400, "não é uma pasta");
+                }
+                synchronized (this) {
+                    quem.put("aulas", id);
+                    grava();
+                }
+            }
+            String id = quem.optString("aulas");
+            return Http.Resposta.json(200, new JSONObject().put("pasta", id).put("nome", id.isEmpty() ? "" : cli.ve(id).getString("nome")));
+        }
+        if (!app.equals(GLAUX) && !cursos) return Http.Resposta.erro(404, "não existe");
+        if (!cursos && c.startsWith("envio/") && m.equals("PUT")) {
             // o que o Glaux manda para o Paperleaf: só acrescenta, com nome próprio
             String nome = Http.decod(c.substring(6));
             if (!nome.matches("pl-envio-[\\w-]+\\.json")) return Http.Resposta.erro(400, "nome recusado");
@@ -292,6 +345,14 @@ public final class Ponte implements AutoCloseable {
     private static JSONObject resumida(JSONObject f) {
         JSONObject r = new JSONObject().put("id", f.getString("id")).put("nome", f.getString("nome")).put("pasta", f.optBoolean("pasta"));
         return f.optBoolean("pasta") ? r : r.put("tam", f.getLong("tam")).put("mudou", f.getLong("mudou")).put("mime", f.getString("mime")).put("abre", f.optBoolean("abre"));
+    }
+
+    /** Qualquer arquivo, mas só de dentro da pasta de aulas que a pessoa indicou. */
+    private static JSONObject daAula(Cliente cli, String id, String aulas) throws IOException {
+        JSONObject f = cli.ve(id);
+        if (!aulas.isEmpty() && !f.optBoolean("app") && !f.optBoolean("pasta") && f.optLong("lixo") == 0)
+            for (JSONObject x : cli.caminho(f.optString("pai"))) if (x.getString("id").equals(aulas)) return f;
+        throw new FileNotFoundException(id);
     }
 
     /** Só vídeo e áudio tocam em outro app; os demais arquivos abrem no próprio Dr Cloud. */

@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
         if (b == null) link(getIntent());
         central.tela = this;
         Servidor.liga(this);
+        Vizinhos.liga(this);
         Sincroniza.agenda(this);
         abre();
     }

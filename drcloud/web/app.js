@@ -212,8 +212,9 @@ const T = {
     return `<div class="dentro"><h1>Ajustes</h1><div class="cartao"><b>Dr Cloud ${E(e.versao)}</b><p class="m">${a.situacao === 'nova' ? `Tem versão nova: ${E(a.nova)}.<br>${E(a.notas).replace(/\n/g, '<br>')}` : a.situacao === 'baixando' ? `Baixando a versão nova: ${a.porcento}%` : a.situacao === 'instalando' ? 'Instalando…' : a.situacao === 'atual' ? 'Você já tem a versão mais nova.' : a.situacao === 'erro' ? 'Não consegui procurar versão nova agora.' : 'O app procura versão nova quando abre.'}</p>
       <div class="botoes">${a.situacao === 'nova' ? b('atualiza', 'Atualizar agora', 'pri') : b('procuraAtualizacao', 'Procurar atualização', '', /procurando|baixando|instalando/.test(a.situacao) ? 'disabled' : '')}</div></div>
       ${permissoes()}
-      ${e.apps ? `<div class="cartao"><b>Apps ligados à nuvem</b>${e.apps.length ? e.apps.map(x => `<div class="linha" style="margin-top:10px"><div class="cresce">${E(x.app)}<br><small>desde ${dia(x.desde)}${x.visto ? ' · ' + faz(x.visto) : ''}</small></div>${b('desligaApp:' + x.id, 'Desligar')}</div>`).join('') : `<p class="m">Para usar, abra o Glaux ou o Paperleaf neste aparelho, vá em Configurações, Sincronização, e escolha Dr Cloud.</p>`}${S.inicio && S.inicio.sim !== undefined ? `<div class="linha" style="margin-top:14px"><div class="cresce">${S.inicio.sim ? 'O Dr Cloud abre junto com o Windows.' : 'O Dr Cloud só funciona depois que você o abre.'}</div>${b('inicio', S.inicio.sim ? 'Não abrir sozinho' : 'Abrir junto com o Windows')}</div>` : ''}</div>` : ''}
+      ${e.apps ? `<div class="cartao"><b>Apps ligados à nuvem</b>${e.apps.length ? e.apps.map(x => `<div class="linha" style="margin-top:10px"><div class="cresce">${E(x.app)}<br><small>desde ${dia(x.desde)}${x.visto ? ' · ' + faz(x.visto) : ''}</small></div>${b('desligaApp:' + x.id, 'Desligar')}</div>`).join('') : `<p class="m">Para usar, abra um dos seus apps neste aparelho (Glaux, Paperleaf, MathTi, Docente Federal, Residência FM ou Bancada TeX) e escolha Dr Cloud na sincronização dele.</p>`}${S.inicio && S.inicio.sim !== undefined ? `<div class="linha" style="margin-top:14px"><div class="cresce">${S.inicio.sim ? 'O Dr Cloud abre junto com o Windows.' : 'O Dr Cloud só funciona depois que você o abre.'}</div>${b('inicio', S.inicio.sim ? 'Não abrir sozinho' : 'Abrir junto com o Windows')}</div>` : ''}</div>` : ''}
       ${S.noArquivos ? `<div class="cartao"><b>No app Arquivos do Android</b><div class="linha"><div class="cresce"><p class="m">${S.noArquivos.sim ? 'A sua nuvem aparece como "Dr Cloud" no app Arquivos e no "Abrir" e "Salvar em" dos outros apps. Cada app só recebe o que você escolher. Apagar por lá manda para a lixeira.' : 'Desligado: a nuvem só abre por este app, pelo Glaux e pelo Paperleaf.'}</p></div>${b('noArquivos', S.noArquivos.sim ? 'Desligar' : 'Ligar')}</div></div>` : ''}
+      ${S.vizinhos ? `<div class="cartao"><b>Apps do navegador e do Termux</b><div class="linha"><div class="cresce"><p class="m">${S.vizinhos.sim ? 'Ligado: o Docente Federal, a Residência FM e a Bancada TeX acham a nuvem neste aparelho. Um aviso fixo mostra que o Dr Cloud está acordado para eles.' : 'Ligue só se você usa o Docente Federal, a Residência FM (pelo Chrome) ou a Bancada TeX (pelo Termux) neste aparelho. O Glaux, o Paperleaf e o MathTi não precisam disto.'}</p></div>${b('vizinhos', S.vizinhos.sim ? 'Desligar' : 'Ligar')}</div></div>` : ''}
       <div class="cartao"><b>Fora de casa</b><p class="m">Ligue a Rede Mesh da NordVPN (ou o Tailscale) neste aparelho e nos servidores, com a mesma conta. Depois, abra o Dr Cloud uma vez em casa, com tudo ligado: ele guarda o endereço sozinho. Já está fora? Em Aparelhos, toque em Opções no servidor e em Digitar o endereço. Se nada responder no 5G, troque o protocolo do APN de IPv4/IPv6 para IPv4 no Android.</p></div>
       ${e.naNuvem ? `<div class="cartao"><b>Sair da nuvem</b><p class="m">Desliga este aparelho e apaga o que o app guarda nele. Os arquivos da nuvem continuam nos servidores.</p>${b('sair', 'Sair neste aparelho', 'risco')}</div>` : ''}</div>`;
   },
@@ -341,7 +342,7 @@ async function atualizaTela(forca) {
     if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
     if (S.tela === 'ajustes' && S.est.sistema === 'PC') S.inicio = await api('inicio');
-    if (S.tela === 'ajustes' && S.est.sistema === 'Android') S.noArquivos = await api('noArquivos');
+    if (S.tela === 'ajustes' && S.est.sistema === 'Android') { S.noArquivos = await api('noArquivos'); S.vizinhos = await api('vizinhos'); }
     if (S.tela === 'backup' && !S.rest) S.hds = await api('hds');
     if (S.tela === 'seguranca' && (!S.reg || forca)) S.reg = await api('registro');
     for (const t of S.est.tarefas) if (t.acabou && !t.erro) { // deu certo: o aviso some sozinho
@@ -355,16 +356,17 @@ async function atualizaTela(forca) {
   perguntaApp();
 }
 
-const PERMISSAO = { Glaux: 'guarda e lê os dados dele, vê os nomes dos seus arquivos e toca os seus vídeos e áudios', Paperleaf: 'guarda e lê os dados dele' };
+const SO_DELE = 'guarda e lê os dados dele';
+const PERMISSAO = { Glaux: 'guarda e lê os dados dele, vê os nomes dos seus arquivos e toca os seus vídeos e áudios', Cursos: 'guarda e lê os dados dele, vê os nomes dos seus arquivos e lê os que estão na pasta das aulas que você indicar' };
 let perguntando = '';
-/** O Glaux ou o Paperleaf, aberto no navegador deste PC, pediu para usar a nuvem. */
+/** Um app aberto neste aparelho pediu para usar a nuvem. */
 async function perguntaApp() {
   const p = (S.est.pedidos || [])[0];
   if (!p || p.id === perguntando || fecharDialogo) return;
   perguntando = p.id;
-  const inicio = await api('inicio');
+  const pc = S.est.sistema === 'PC', inicio = pc ? await api('inicio') : {};
   const v = await pergunta({ titulo: `${E(p.app)} quer usar a nuvem`, nao: 'Não permitir', sim: 'Permitir', campos: inicio.sim === false ? [{ n: 'inicio', r: 'Abrir o Dr Cloud junto com o Windows, para o app sempre achar a nuvem', t: 'marca', v: true }] : [],
-    html: `<p>Confira se este código é o mesmo que aparece no ${E(p.app)}:</p><div class="codigo">${E(p.codigo)}</div><p class="m">Se permitir, o ${E(p.app)} deste PC ${PERMISSAO[p.app]}. Ele não muda nem apaga os seus arquivos.</p><p>Se você não pediu isso agora, toque em Não permitir.</p>`,
+    html: `<p>Confira se este código é o mesmo que aparece no ${E(p.app)}:</p><div class="codigo">${E(p.codigo)}</div><p class="m">Se permitir, o ${E(p.app)} ${pc ? 'deste PC' : 'deste aparelho'} ${PERMISSAO[p.app] || SO_DELE}. Ele não muda nem apaga os seus arquivos.</p><p>Se você não pediu isso agora, toque em Não permitir.</p>`,
     faz: async x => { await api('respondeApp', { id: p.id, sim: true }); if (x.inicio) await api('inicio', { sim: true }); return x; } });
   if (v) recado(`Pronto. O ${p.app} já usa a sua nuvem.`); else await api('respondeApp', { id: p.id, sim: false }).catch(() => {});
 }
@@ -626,6 +628,7 @@ const A = {
     if (c) await mostraRecuperacao(c.recuperacao);
   },
   noArquivos: () => api('noArquivos', { sim: !S.noArquivos.sim }),
+  vizinhos: () => api('vizinhos', { sim: !S.vizinhos.sim }),
   inicio: () => api('inicio', { sim: !S.inicio.sim }),
   async desligaApp(id) {
     const x = S.est.apps.find(y => y.id === id);

@@ -10,6 +10,7 @@ public class Receptor extends BroadcastReceiver {
         String a = i.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) {
             Servidor.liga(c);
+            Vizinhos.liga(c);
             Sincroniza.agenda(c);
         } else if (Instalador.RESPOSTA.equals(a)) Instalador.respondeu(c, i);
     }

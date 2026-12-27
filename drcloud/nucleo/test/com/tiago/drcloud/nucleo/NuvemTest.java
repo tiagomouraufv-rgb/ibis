@@ -1026,6 +1026,54 @@ public class NuvemTest {
         assertEquals(409, pede("GET", z + "app", SITE, null)[0]);
     }
 
+    @Test public void appsDeOutraAssinaturaEsperamAPessoa() throws Exception {
+        monta();
+        Ponte p = new Ponte(casca(cel), cel.avisos, 0);
+        fim.add(p);
+        assertNull(p.enderecoDe("MathTi", "aa"));
+        String codigo = p.pedeCom("MathTi", "aa");
+        assertTrue(cel.avisos.tem(codigo));
+        assertNull("ainda não permitido", p.enderecoDe("MathTi", "aa"));
+        p.responde(p.pedidos().get(0).getString("id"), true);
+        String g = p.enderecoDe("MathTi", "aa");
+        assertEquals("[]", pede("GET", g + "app", SITE, null)[1]);
+        assertNull("outro certificado não entra", p.enderecoDe("MathTi", "bb"));
+        assertNull("nem pela porta dos apps de mesma assinatura", p.endereco("MathTi", false));
+        p.close();
+        Ponte q = new Ponte(casca(cel), cel.avisos, 0);
+        fim.add(q);
+        assertNotNull("continua permitido", q.enderecoDe("MathTi", "aa"));
+        // programa que não é página: precisa do cabeçalho próprio
+        String raiz = "http://127.0.0.1:" + q.numero(), eu = "X-DrCloud-Programa: 1";
+        assertEquals(403, pede("POST", raiz + "/pede", null, "{\"app\":\"Bancada TeX\"}".getBytes())[0]);
+        JSONObject ped = new JSONObject((String) pede("POST", raiz + "/pede", null, "{\"app\":\"Bancada TeX\"}".getBytes(), eu)[1]);
+        q.responde(ped.getString("id"), true);
+        String b = new JSONObject((String) pede("GET", raiz + "/pedido/" + ped.getString("id"), null, null, eu)[1]).getString("base");
+        assertEquals(200, pede("PUT", b + "app/tese.tex", null, "abc".getBytes(), eu)[0]);
+        assertTrue("a lista traz o resumo do conteúdo", ((String) pede("GET", b + "app", null, null, eu)[1]).contains(Util.hex(Util.sha().digest("abc".getBytes()))));
+        assertEquals(403, pede("GET", b + "app", null, null)[0]);
+        assertEquals("página de fora não consegue fingir", 403, pede("GET", b + "app", "https://exemplo.com", null, eu)[0]);
+    }
+
+    @Test public void cursosLeSoAPastaDasAulas() throws Exception {
+        monta();
+        Ponte p = new Ponte(casca(cel), cel.avisos, 0);
+        fim.add(p);
+        String g = p.endereco("Cursos", true);
+        String aulas = tab.c.criaPasta("", "Aulas"), deu = tab.c.criaPasta(aulas, "Deutsch"), outra = tab.c.criaPasta("", "Pesquisa");
+        String a = manda(tab.c, deu, "licao 1.json", "{}"), v = manda(tab.c, aulas, "aula.mp3", "0123"), x = manda(tab.c, outra, "dados.csv", "1;2");
+        cel.c.sincroniza();
+        assertEquals("a lista serve para escolher a pasta", 2, new JSONObject((String) pede("GET", g + "lista", SITE, null)[1]).getJSONArray("itens").length());
+        assertEquals("antes de indicar, nada abre", 404, pede("GET", g + "ver/" + a, null, null)[0]);
+        assertEquals(400, pede("PUT", g + "aulas", SITE, ("{\"pasta\":\"" + v + "\"}").getBytes())[0]);
+        assertTrue(((String) pede("PUT", g + "aulas", SITE, ("{\"pasta\":\"" + aulas + "\"}").getBytes())[1]).contains("Aulas"));
+        assertEquals("{}", pede("GET", g + "ver/" + a, null, null)[1]);
+        assertEquals("12", pede("GET", g + "ver/" + v, null, null, "Range: bytes=1-2")[1]);
+        assertEquals("fora da pasta das aulas não abre", 404, pede("GET", g + "ver/" + x, null, null)[0]);
+        assertEquals(404, pede("PUT", g + "envio/pl-envio-1.json", SITE, "{}".getBytes())[0]);
+        assertEquals("os outros apps não têm isto", 404, pede("GET", p.endereco("Paperleaf", true) + "aulas", SITE, null)[0]);
+    }
+
     @Test public void muitosArquivosDeAppsSobemRapido() throws Exception {
         monta();
         for (int i = 0; i < 1500; i++) cel.c.criaPasta("", "p" + i);
