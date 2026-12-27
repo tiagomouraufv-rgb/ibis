@@ -339,7 +339,8 @@ async function atualizaTela(forca) {
   if (S.est.modo) S.atu = await api('atualizacao');
   if (S.est.modo === 'usa' && S.est.naNuvem) {
     if (S.est.revisao !== S.rev || forca) await relista();
-    if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
+    // se a pessoa voltou enquanto a resposta vinha, o arquivo não reabre
+    const a = S.arq; if (a) { let n = null; try { n = await api('ve', { id: a.id }); } catch (e) { } if (S.arq === a) S.arq = n; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
     if (S.tela === 'ajustes' && S.est.sistema === 'PC') S.inicio = await api('inicio');
     if (S.tela === 'ajustes' && S.est.sistema === 'Android') { S.noArquivos = await api('noArquivos'); S.vizinhos = await api('vizinhos'); }
