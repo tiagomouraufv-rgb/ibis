@@ -16,12 +16,14 @@ import com.tiago.drcloud.nucleo.Ponte;
 import com.tiago.drcloud.nucleo.Util;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Por onde os outros apps deste aparelho pedem para usar a nuvem. Só devolve o endereço local (127.0.0.1) da área
  * daquele app. Quem prova qual app está pedindo é o Android. App com a mesma assinatura deste (Glaux, Paperleaf) entra
- * com um toque; app de outra assinatura (MathTi) só entra depois que a pessoa permite na tela do Dr Cloud.
+ * com um toque; app de outra assinatura (MathTi, Cursos) só entra depois que a pessoa permite na tela do Dr Cloud.
  */
 public final class Porta extends ContentProvider {
     private String quem(Context c) {
@@ -34,15 +36,22 @@ public final class Porta extends ContentProvider {
         return n.contains("com.tiago.leitorpesquisa") ? Ponte.GLAUX : n.contains("com.tiago.paperleaf") ? Ponte.PAPERLEAF : null;
     }
 
+    /** Os que têm outra assinatura: pacote -> nome do app. */
+    private static final Map<String, String> OUTROS = new HashMap<>();
+    static {
+        OUTROS.put("com.tiago.folhadecalculo", Ponte.MATHTI);
+        OUTROS.put("br.ufv.tiago.cursos", Ponte.CURSOS);
+    }
+
     /** {app, certificado} de um app conhecido com outra assinatura; null se não for um deles. */
     private String[] outro(Context c) {
         PackageManager p = c.getPackageManager();
         String[] l = p.getPackagesForUid(Binder.getCallingUid());
-        if (l == null || l.length != 1 || !l[0].equals("com.tiago.folhadecalculo")) return null;
+        if (l == null || l.length != 1 || !OUTROS.containsKey(l[0])) return null;
         try {
             SigningInfo s = p.getPackageInfo(l[0], PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
             Signature[] a = s == null || s.hasMultipleSigners() ? null : s.getApkContentsSigners();
-            return a == null || a.length != 1 ? null : new String[]{Ponte.MATHTI, Util.hex(Util.sha().digest(a[0].toByteArray()))};
+            return a == null || a.length != 1 ? null : new String[]{OUTROS.get(l[0]), Util.hex(Util.sha().digest(a[0].toByteArray()))};
         } catch (PackageManager.NameNotFoundException e) {
             return null;
         }

@@ -409,6 +409,34 @@ public class FluxoTest {
         s.close();
     }
 
+    /** O MathTi de verdade, que tem assinatura própria: a pessoa confere o código e permite na tela do Dr Cloud. */
+    @Test public void mathtiUsaANuvem() throws Exception {
+        int web = Integer.parseInt(android.webkit.WebView.getCurrentWebViewPackage().versionName.split("\\.")[0]);
+        org.junit.Assume.assumeTrue("WebView " + web + " antigo demais", web >= 100);
+        Servico s = new Servico(pasta("servidor"), Identidade.nova(), "Fold 4", Farol.PORTA, Farol.PORTA, new Servico.Dono() {
+            @Override public void avisa(String a, String b) { }
+            @Override public void mudou() { }
+        });
+        abre();
+        toca("Usar a nuvem");
+        ve("Criar uma nuvem nova");
+        Cliente cli = Central.de(c).cliente();
+        cli.cria(MESTRA, PAR);
+        cli.incluiServidor("drcloud:c?" + s.abreJanela().codigo().replace("-", "").trim() + "&127.0.0.1", "");
+        String mathti = "am start -n com.tiago.folhadecalculo/.MainActivity";
+        sh(mathti);
+        toque("Nuvem e atualização");
+        toque("Usar o Dr Cloud");
+        aparece(".*confira o código \\d{4}.*");
+        captura("mathti-codigo");
+        toque("Permitir");
+        captura("mathti-permitido");
+        sh(mathti);
+        aparece("Dr Cloud ligado.*");
+        captura("mathti-ligado");
+        s.close();
+    }
+
     @Test public void guardaOsArquivos() throws Exception {
         abre();
         toca("Ser um servidor");

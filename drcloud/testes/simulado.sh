@@ -16,8 +16,8 @@ QUEM=$$
 VIGIA=$!
 adb shell settings put global hide_error_dialogs 1 # aviso do próprio simulador ("Pixel Launcher isn't responding") cobria a tela
 adb install -r n0.apk > /dev/null; adb install -r teste.apk > /dev/null
-for a in glaux paperleaf; do adb install -r $a.apk > /dev/null; done
-for t in usaANuvem appsUsamANuvem guardaOsArquivos; do
+for a in glaux paperleaf mathti; do adb install -r $a.apk > /dev/null; done
+for t in usaANuvem appsUsamANuvem mathtiUsaANuvem guardaOsArquivos; do
   adb shell pm clear $P > /dev/null
   timeout 420 adb shell am instrument -w -e prefixo $t -e class "$P.FluxoTest#$t" $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1
   grep -q '^OK (1 test)' r.txt || { adb exec-out screencap -p > ../telas/$t-fim.png; falhou "$t falhou." "$(cat r.txt; adb logcat -d -s DrCloud:V AndroidRuntime:E chromium:I | tail -25)"; }

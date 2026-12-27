@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 S=$1; rm -rf "$S/classes" "$S/testes" "$S/entrada"; mkdir -p "$S/libs" "$S/testlibs" "$S/classes" "$S/testes" "$S/entrada"
 pega() { # pasta caminho sha256
   local f="$S/$1/$(basename "$2")"
-  [ -f "$f" ] || for h in repo1.maven.org repo.maven.apache.org repo1.maven.org; do curl -fsSL --retry 5 --retry-delay 5 "https://$h/maven2/$2" -o "$f" && break; done
+  [ -f "$f" ] || for h in repo1.maven.org maven-central.storage-download.googleapis.com repo.maven.apache.org; do curl -fsSL --retry 3 --retry-delay 4 "https://$h/maven2/$2" -o "$f" && break; done
   echo "$3 *$f" | sha256sum -c --quiet -
 }
 pega libs com/google/zxing/core/3.4.1/core-3.4.1.jar acfa30338c26267b6cab665509c2251bb96e8350bfcad89d59b949ba77011f8d

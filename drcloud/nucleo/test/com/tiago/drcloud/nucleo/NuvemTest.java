@@ -1065,11 +1065,20 @@ public class NuvemTest {
         cel.c.sincroniza();
         assertEquals("a lista serve para escolher a pasta", 2, new JSONObject((String) pede("GET", g + "lista", SITE, null)[1]).getJSONArray("itens").length());
         assertEquals("antes de indicar, nada abre", 404, pede("GET", g + "ver/" + a, null, null)[0]);
-        assertEquals(400, pede("PUT", g + "aulas", SITE, ("{\"pasta\":\"" + v + "\"}").getBytes())[0]);
-        assertTrue(((String) pede("PUT", g + "aulas", SITE, ("{\"pasta\":\"" + aulas + "\"}").getBytes())[1]).contains("Aulas"));
+        assertEquals(400, pede("PUT", g + "aulas", SITE, ("{\"pastas\":[\"" + v + "\"]}").getBytes())[0]);
+        assertTrue(((String) pede("PUT", g + "aulas", SITE, ("{\"pastas\":[\"" + aulas + "\"]}").getBytes())[1]).contains(aulas));
         assertEquals("{}", pede("GET", g + "ver/" + a, null, null)[1]);
         assertEquals("12", pede("GET", g + "ver/" + v, null, null, "Range: bytes=1-2")[1]);
         assertEquals("fora da pasta das aulas não abre", 404, pede("GET", g + "ver/" + x, null, null)[0]);
+        pede("PUT", g + "aulas", SITE, ("{\"pastas\":[\"" + deu + "\",\"" + outra + "\"]}").getBytes());
+        assertEquals("uma pasta por curso", "1;2", pede("GET", g + "ver/" + x, null, null)[1]);
+        assertEquals("a que saiu da lista fecha", 404, pede("GET", g + "ver/" + v, null, null)[0]);
+        // o Cursos do PC é uma página aberta do disco; os outros apps não entram assim
+        String raiz = "http://127.0.0.1:" + p.numero();
+        assertEquals(200, pede("GET", g + "ver/" + x, "null", null)[0]);
+        assertEquals(403, pede("POST", raiz + "/pede", "null", "{\"app\":\"Glaux\"}".getBytes())[0]);
+        assertEquals(200, pede("POST", raiz + "/pede", "null", "{\"app\":\"Cursos\"}".getBytes())[0]);
+        assertEquals(403, pede("GET", p.endereco("Glaux", true) + "app", "null", null)[0]);
         assertEquals(404, pede("PUT", g + "envio/pl-envio-1.json", SITE, "{}".getBytes())[0]);
         assertEquals("os outros apps não têm isto", 404, pede("GET", p.endereco("Paperleaf", true) + "aulas", SITE, null)[0]);
     }

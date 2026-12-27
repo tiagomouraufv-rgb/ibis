@@ -41,6 +41,11 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - name: Baixar o MathTi
+        working-directory: ${{ runner.temp }}
+        run: git clone -q --depth 1 -b "$GITHUB_REF_NAME" https://github.com/tiagomouraufv-rgb/mathTi mathTi || git clone -q --depth 1 https://github.com/tiagomouraufv-rgb/mathTi mathTi
       - name: Compilar
         working-directory: drcloud/android
         run: |
@@ -65,6 +70,12 @@ jobs:
             (cd ${a%:*}; chmod +x gradlew; ./gradlew --no-daemon -q assembleDebug) || { echo "::error::${a#*:} não compilou"; exit 1; }
             cp ${a%:*}/app/build/outputs/apk/debug/app-debug.apk ${a#*:}.apk
           done
+          # o MathTi tem outra assinatura; aqui ele aceita o Dr Cloud com a chave de teste
+          export DRCLOUD_CERTIFICADO=$("$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs n0.apk | grep -oP -m1 'SHA-256 digest: \K\w+')
+          M="$RUNNER_TEMP/mathTi"
+          (cd "$M/web/build" && npm ci --no-audit --no-fund -s && python3 build.py && mkdir -p "$M/android/app/src/main/assets" && cp ../dist/folha-de-calculo.html "$M/android/app/src/main/assets/index.html")
+          ./gradlew --no-daemon -q -p "$M/android" assembleDebug > log.txt 2>&1 || { tail -n 60 log.txt; echo "::error::mathti não compilou"; exit 1; }
+          cp "$M/android/app/build/outputs/apk/debug/app-debug.apk" mathti.apk
           for i in 1 2; do DRCLOUD_CODIGO=$((N + i)) ./gradlew --no-daemon -q assembleDebug; cp app/build/outputs/apk/debug/app-debug.apk n$i.apk; done
       - uses: actions/upload-artifact@v4
         with:

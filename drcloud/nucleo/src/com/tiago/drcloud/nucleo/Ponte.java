@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * A porta por onde os outros apps do dono usam a nuvem neste mesmo aparelho (só em 127.0.0.1).
  * Cada app recebe um passe depois que a pessoa permite e só alcança a própria pasta de dados. O Glaux também vê a lista
- * de arquivos e toca vídeo e áudio. O Cursos vê a lista para a pessoa indicar a pasta das aulas, e lê só o que está nela.
+ * de arquivos e toca vídeo e áudio. O Cursos vê a lista para a pessoa indicar as pastas das aulas, e lê só o que está nelas.
  * Nenhum deles muda ou apaga os arquivos da pessoa.
  */
 public final class Ponte implements AutoCloseable {
@@ -32,6 +32,8 @@ public final class Ponte implements AutoCloseable {
     private static final List<String> ORIGENS = Arrays.asList("https://tiagomouraufv-rgb.github.io", "https://appassets.androidplatform.net", "http://localhost:4173", "http://localhost:4174");
     /** Programa que não é página (Bancada TeX) se apresenta com este cabeçalho, que uma página de fora não consegue mandar. */
     private static final String PROGRAMA = "x-drcloud-programa";
+    /** O Cursos do PC é uma página aberta do disco: o navegador diz só "null". Ela entra, mas só como Cursos. */
+    private static final String DO_DISCO = "null";
     private static final long ESPERA = 3 * 60000L, FRESCO = 4000;
 
     private static final class Pedido {
@@ -194,7 +196,7 @@ public final class Ponte implements AutoCloseable {
 
     private Http.Resposta trata(Http.Pedido p) throws Exception {
         String o = p.cab.get("origin");
-        boolean conhecido = o != null && origens.contains(o);
+        boolean conhecido = o != null && (origens.contains(o) || o.equals(DO_DISCO));
         if (!("127.0.0.1:" + numero()).equals(p.cab.get("host")) || o != null && !conhecido) return Http.Resposta.erro(403, "não");
         Http.Resposta r;
         if (p.metodo.equals("OPTIONS")) {
@@ -221,11 +223,15 @@ public final class Ponte implements AutoCloseable {
             int i = c.indexOf('/', 3);
             JSONObject quem = i < 0 ? null : quemE(c.substring(3, i));
             if (quem == null) return Http.Resposta.erro(401, "O Dr Cloud não reconhece mais este app. Ligue de novo.");
+            if (DO_DISCO.equals(p.cab.get("origin")) && !quem.getString("app").equals(CURSOS)) return Http.Resposta.erro(403, "não");
             return doApp(quem, p, c.substring(i + 1), daPagina);
         }
         if (!daPagina) return Http.Resposta.erro(403, "não");
         if (c.equals("/ola")) return Http.Resposta.json(200, new JSONObject().put("drcloud", casca.versao()).put("pronto", casca.modo().equals("usa") && casca.cliente().naNuvem()));
-        if (c.equals("/pede") && p.metodo.equals("POST")) return pede(p.json().getString("app"));
+        if (c.equals("/pede") && p.metodo.equals("POST")) {
+            String app = p.json().getString("app");
+            return DO_DISCO.equals(p.cab.get("origin")) && !app.equals(CURSOS) ? Http.Resposta.erro(403, "não") : pede(app);
+        }
         if (c.startsWith("/pedido/")) {
             synchronized (this) {
                 Pedido x = pedidos.get(c.substring(8));
@@ -305,18 +311,19 @@ public final class Ponte implements AutoCloseable {
         if (cursos && c.equals("aulas")) {
             Cliente cli = casca.cliente();
             if (m.equals("PUT")) {
-                String id = p.json().getString("pasta");
-                if (!id.isEmpty()) {
+                // uma pasta por curso; a lista nova substitui a anterior
+                List<String> ids = p.json().getJSONArray("pastas").textos();
+                if (ids.size() > 20) return Http.Resposta.erro(400, "pastas demais");
+                for (String id : ids) {
                     JSONObject f = cli.ve(id);
                     if (!f.optBoolean("pasta") || f.optBoolean("app")) return Http.Resposta.erro(400, "não é uma pasta");
                 }
                 synchronized (this) {
-                    quem.put("aulas", id);
+                    quem.put("aulas", String.join(" ", ids));
                     grava();
                 }
             }
-            String id = quem.optString("aulas");
-            return Http.Resposta.json(200, new JSONObject().put("pasta", id).put("nome", id.isEmpty() ? "" : cli.ve(id).getString("nome")));
+            return Http.Resposta.json(200, new JSONObject().put("pastas", new JSONArray(Arrays.asList(quem.optString("aulas").trim().split(" +")))));
         }
         if (!app.equals(GLAUX) && !cursos) return Http.Resposta.erro(404, "não existe");
         if (!cursos && c.startsWith("envio/") && m.equals("PUT")) {
@@ -347,11 +354,12 @@ public final class Ponte implements AutoCloseable {
         return f.optBoolean("pasta") ? r : r.put("tam", f.getLong("tam")).put("mudou", f.getLong("mudou")).put("mime", f.getString("mime")).put("abre", f.optBoolean("abre"));
     }
 
-    /** Qualquer arquivo, mas só de dentro da pasta de aulas que a pessoa indicou. */
+    /** Qualquer arquivo, mas só de dentro das pastas de aulas que a pessoa indicou. */
     private static JSONObject daAula(Cliente cli, String id, String aulas) throws IOException {
         JSONObject f = cli.ve(id);
+        List<String> dentro = Arrays.asList(aulas.split(" "));
         if (!aulas.isEmpty() && !f.optBoolean("app") && !f.optBoolean("pasta") && f.optLong("lixo") == 0)
-            for (JSONObject x : cli.caminho(f.optString("pai"))) if (x.getString("id").equals(aulas)) return f;
+            for (JSONObject x : cli.caminho(f.optString("pai"))) if (dentro.contains(x.getString("id"))) return f;
         throw new FileNotFoundException(id);
     }
 

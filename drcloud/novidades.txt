@@ -1,3 +1,3 @@
 O MathTi, o Docente Federal, a Residência FM e a Bancada TeX também podem usar a sua nuvem. É opcional: você liga em cada um.
 No celular e no tablet, em Ajustes, dá para deixar o Dr Cloud acordado para os apps que abrem no navegador ou no Termux.
-Tudo pronto para o Cursos ler as aulas de uma pasta da nuvem que você indicar.
+Tudo pronto para o Cursos ler as aulas das pastas da nuvem que você indicar.
