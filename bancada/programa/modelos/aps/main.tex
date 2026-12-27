@@ -1,0 +1,43 @@
+% Modelo APS/AIP (REVTeX 4.2). Para outra revista, troque "prb" por prl, pra, prapplied...
+% Para AIP (JAP, APL): \documentclass[aip,jap,reprint]{revtex4-2}
+\documentclass[aps,prb,reprint,superscriptaddress]{revtex4-2}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{bm}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\begin{document}
+
+\title{Título do artigo}
+
+\author{Seu Nome}
+\email{seu.email@ufv.br}
+\affiliation{Departamento de Física, Universidade Federal de Viçosa, 36570-900 Viçosa, MG, Brazil}
+
+\author{Coautor}
+\affiliation{Departamento de Física, Universidade Federal de Viçosa, 36570-900 Viçosa, MG, Brazil}
+
+\date{\today}
+
+\begin{abstract}
+Resumo do artigo (em inglês, para revistas da APS/AIP).
+\end{abstract}
+
+\maketitle
+% ===== seu texto começa aqui =====
+
+\input{secoes/introducao}
+\input{secoes/metodos}
+\input{secoes/resultados}
+\input{secoes/conclusao}
+
+\begin{acknowledgments}
+Agradecimentos (CNPq, CAPES, FAPEMIG…).
+\end{acknowledgments}
+
+\bibliography{referencias}
+
+\end{document}

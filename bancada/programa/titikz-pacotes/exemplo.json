@@ -1,0 +1,49 @@
+{
+  "formato": "titikz-pacote",
+  "versao": 1,
+  "nome": "Exemplo: laboratório de pinças",
+  "descricao": "Pacote de demonstração: mostra peças com parâmetros (tikz com {{}}) e peças salvas como objetos",
+  "autor": "TiTikz",
+  "pecas": [
+    {
+      "id": "cubeta",
+      "nome": "Cubeta com amostra",
+      "categoria": "Laboratório",
+      "descricao": "Cubeta de quartzo com nível de líquido ajustável",
+      "parametros": [
+        { "chave": "l", "rotulo": "Largura (cm)", "tipo": "num", "padrao": 1 },
+        { "chave": "h", "rotulo": "Altura (cm)", "tipo": "num", "padrao": 1.8 },
+        { "chave": "nivel", "rotulo": "Nível do líquido (0 a 1)", "tipo": "num", "padrao": 0.6 },
+        { "chave": "cor", "rotulo": "Cor da amostra", "tipo": "txt", "padrao": "orange!40" },
+        { "chave": "rotulo", "rotulo": "Rótulo", "tipo": "txt", "padrao": "MEH-PPV" }
+      ],
+      "tikz": "\\fill[{{cor}}] ({{-l/2}},{{-h/2}}) rectangle ({{l/2}},{{-h/2 + nivel*h}});\n\\draw[thick] ({{-l/2}},{{h/2}}) -- ({{-l/2}},{{-h/2}}) -- ({{l/2}},{{-h/2}}) -- ({{l/2}},{{h/2}});\n\\node[below] at (0,{{-h/2}}) {{{rotulo}}};"
+    },
+    {
+      "id": "core-shell",
+      "nome": "Nanopartícula núcleo–casca",
+      "categoria": "Laboratório",
+      "parametros": [
+        { "chave": "r", "rotulo": "Raio do núcleo (cm)", "tipo": "num", "padrao": 0.4 },
+        { "chave": "e", "rotulo": "Espessura da casca (cm)", "tipo": "num", "padrao": 0.2 }
+      ],
+      "tikz": "\\draw[fill=blue!15] (0,0) circle ({{r+e}});\n\\draw[fill=red!40] (0,0) circle ({{r}});\n\\node at (0,0) {Ge};\n\\node[above] at (0,{{r+e}}) {SiO$_2$};"
+    },
+    {
+      "id": "espectrometro",
+      "nome": "Espectrômetro",
+      "categoria": "Laboratório",
+      "parametros": [ { "chave": "rotulo", "rotulo": "Rótulo", "tipo": "txt", "padrao": "Espectrômetro" } ],
+      "tikz": "\\draw[fill=gray!15, rounded corners=2pt] (-0.9,-0.5) rectangle (0.9,0.5);\n\\draw[red, thick] (-0.6,-0.25) -- (-0.3,0.25);\n\\draw[orange, thick] (-0.45,-0.25) -- (-0.15,0.25);\n\\draw[green!60!black, thick] (-0.3,-0.25) -- (0,0.25);\n\\draw[blue, thick] (-0.15,-0.25) -- (0.15,0.25);\n\\node[right, font=\\scriptsize] at (0.15,0) {CCD};\n\\node[below] at (0,-0.5) {{{rotulo}}};"
+    },
+    {
+      "id": "seta-feixe",
+      "nome": "Feixe com comprimento de onda",
+      "categoria": "Laboratório",
+      "objetos": [
+        { "t": "seg", "a": [-1.2, 0], "b": [1.2, 0], "st": { "cor": "red", "esp": 1.2, "seta": "fim" } },
+        { "t": "texto", "p": [0, 0.05], "txt": "$\\lambda = 1064$ nm", "pos": "above", "st": { "cor": "red" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+\documentclass[11pt,a4paper]{article}
+
+% Idioma e acentos
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+
+% Página
+\usepackage[margin=2.5cm]{geometry}
+
+% Matemática
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% Figuras e tabelas
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+% Referências
+\usepackage[numbers,sort&compress]{natbib}
+
+% Links (sempre por último)
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\title{Título do trabalho}
+\author{Seu nome}
+\date{\today}
+
+\begin{document}
+% ===== seu texto começa aqui =====
+\maketitle
+
+\begin{abstract}
+Resumo do trabalho.
+\end{abstract}
+
+\input{secoes/introducao}
+\input{secoes/metodos}
+\input{secoes/resultados}
+\input{secoes/conclusao}
+
+\bibliographystyle{unsrtnat}
+\bibliography{referencias}
+\end{document}

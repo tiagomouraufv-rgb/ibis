@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bancada TeX</title>
+<meta name="theme-color" content="#1B1F24">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-vista="ambos">
+
+<!-- ======================= TELA INICIAL ======================= -->
+<div id="inicio" class="vista" hidden>
+  <header class="topo">
+    <span class="marca">T</span><span class="nome-app">Bancada TeX</span>
+    <label class="busca-global"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+      <input type="search" id="in-busca" placeholder="Buscar em todos os projetos, inclusive dentro dos .tex" aria-label="Buscar em todos os projetos"></label>
+    <span class="esp"></span>
+    <span class="aparelho" id="in-aparelho"></span>
+    <a class="bt-escuro" id="in-titikz" href="#/titikz" title="TiTikz: desenhe figuras TikZ com o dedo, a caneta ou o mouse" style="text-decoration:none">△ TiTikz</a>
+    <button class="bt-escuro" id="in-compartilhados" title="Convites e projetos compartilhados pelo GitHub">👥 Abrir projeto compartilhado</button>
+    <button class="sync-bt" data-sync title="Sincronização"><span class="sync-ponto"></span><span class="txt">Sincronização</span></button>
+  </header>
+  <div class="inicio-corpo">
+    <div id="in-alerta"></div>
+    <a id="in-continuar" class="continuar" hidden></a>
+    <section class="cartao" id="in-resultados" hidden></section>
+    <div class="colunas" id="in-colunas">
+      <section class="cartao" aria-label="Novo projeto">
+        <h2>Novo projeto</h2>
+        <div class="modelos" id="in-modelos"></div>
+        <h3 class="sub">MEUS MODELOS</h3>
+        <div id="in-meus"></div>
+        <button class="soltar" id="in-importar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
+          <b>Importar modelo (.zip)</b><span>Arraste aqui o .zip da revista, ou toque para escolher</span></button>
+      </section>
+      <section class="cartao" aria-label="Recentes">
+        <h2>Recentes <span class="selo">últimos 5</span></h2>
+        <div id="in-recentes"></div>
+      </section>
+      <section class="cartao" aria-label="Pastas">
+        <h2>Pastas <button class="bt" id="in-nova-pasta">+ Nova pasta</button></h2>
+        <div class="pastas" id="in-pastas"></div>
+        <div id="in-lista"></div>
+      </section>
+    </div>
+    <p style="text-align:center;margin:14px 0 4px"><button class="bt" id="in-versao" title="Procurar uma versão nova">Versão</button></p>
+  </div>
+</div>
+
+<!-- ======================= AUXILIAR DE TEMPLATE ======================= -->
+<div id="auxiliar" class="vista" hidden>
+  <header class="topo">
+    <a href="#/" class="marca" aria-label="Voltar ao início">T</a>
+    <div style="flex:1 1 300px;min-width:0"><div style="font-weight:600;font-size:15px">Auxiliar de template</div><div style="font-size:12.5px;color:#B8BDC4" id="aux-sub"></div></div>
+    <span id="aux-conta" style="font-size:13px;color:#B8BDC4"></span>
+    <button class="bt-escuro" onclick="history.back()">Cancelar</button>
+    <button class="bt-prim" id="aux-criar">Criar projeto</button>
+  </header>
+  <div class="aux-corpo">
+    <div class="aux-blocos" id="aux-blocos"></div>
+    <aside class="aux-codigo" aria-label="Código gerado"><div class="aux-cab"><span>main.tex · prévia</span><span id="aux-linhas"></span></div><pre id="aux-pre"></pre></aside>
+  </div>
+</div>
+
+<!-- ======================= JANELA DE ESCRITA ======================= -->
+<div id="editor" class="vista" hidden>
+  <header class="topo">
+    <a href="#/" class="marca" title="Voltar ao início" aria-label="Voltar ao início">T</a>
+    <span class="nome-app">Bancada TeX</span>
+    <span class="caminho" id="ed-nome"></span>
+    <span class="esp"></span>
+    <div class="alternar-vista" role="group" aria-label="O que mostrar">
+      <button data-vista="codigo">Código</button><button data-vista="ambos" class="ativo">Ambos</button><button data-vista="pdf">PDF</button>
+    </div>
+    <button class="sync-bt" data-sync title="Sincronização"><span class="sync-ponto"></span><span class="txt">Sincronização</span></button>
+    <button class="sync-bt co-bt" id="co-bt"><span class="sync-ponto"></span><span class="txt">Compartilhar</span></button>
+    <label>Compilador
+      <select id="ed-compilador"><option value="pdflatex">pdfLaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option></select>
+    </label>
+    <button class="bt-prim" id="bt-compilar" title="Compilar (Ctrl+Enter ou Ctrl+S)">▶ Compilar</button>
+  </header>
+
+  <div class="formatacao" role="toolbar" aria-label="Formatação">
+    <button data-f="negrito" title="Negrito (Ctrl+B)"><b>B</b></button>
+    <button data-f="italico" title="Itálico (Ctrl+I)"><i style="font-family:Georgia,serif">I</i></button>
+    <button data-f="sublinhado" title="Sublinhado (Ctrl+U)"><u>U</u></button>
+    <button data-f="cor" title="Cor do texto" id="bt-cor"><span style="display:flex;flex-direction:column;align-items:center;line-height:1;font-weight:600">A<span class="cor-ind" id="cor-ind" style="background:#E53935"></span></span><span style="font-size:10px">▾</span></button>
+    <span class="sep"></span>
+    <button data-f="sobre" title="Sobrescrito">x²</button>
+    <button data-f="sub" title="Subscrito">x₂</button>
+    <button data-f="itemize" title="Lista com marcadores">•≡</button>
+    <button data-f="enumerate" title="Lista numerada">1≡</button>
+    <button data-f="secao" title="Seção">Seção ▾</button>
+    <span class="sep"></span>
+    <button data-f="equacao" title="Equação" style="font-family:Georgia,serif;font-style:italic">f(x) ▾</button>
+    <button data-f="partes" title="Equação por partes" style="font-family:Georgia,serif">{ por partes</button>
+    <button data-f="transformar" title="Transformar a seleção (o mesmo do botão direito)">✦ Transformar ▾</button>
+    <button data-f="figura" title="Assistente de figuras: uma ou várias imagens, recorte, posição e legenda"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>Figura</button>
+    <button data-f="tabela" title="Tabela ou matriz: preencha a grade ou cole do Excel/Origin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>Tabela / matriz</button>
+    <button data-f="nota" title="Nota de rodapé">Nota¹</button>
+    <button data-f="comentar" title="Comentar / descomentar linhas (Ctrl+/)" style="font-family:var(--mono);color:#6B7280">%</button>
+    <button data-f="ambiente" title="Envolver a seleção em um ambiente">\begin ▾</button>
+    <button data-f="titikz" title="TiTikz: desenhar ou editar uma figura TikZ (com o cursor dentro de um tikzpicture, edita ele)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4L4 19h16z"/><circle cx="12" cy="4" r="1.6" fill="currentColor"/></svg>TiTikz</button>
+    <button data-f="mais" title="Química, montagem óptica, gráficos de dados, colar do Word, unidades e siglas">Mais ▾</button>
+  </div>
+
+  <div class="corpo">
+    <nav class="atividades" aria-label="Painéis">
+      <button data-painel="arquivos" class="ativo" title="Arquivos e estrutura" aria-label="Arquivos"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg></button>
+      <button data-painel="matematica" title="Paleta matemática" aria-label="Paleta matemática" style="font-family:Georgia,serif;font-size:20px">Σ</button>
+      <button data-painel="gregas" title="Letras gregas" aria-label="Letras gregas" style="font-family:Georgia,serif">αβ</button>
+      <button data-painel="referencias" title="Referências do .bib" aria-label="Referências" style="font-family:var(--mono);font-size:13px;font-weight:600">[1]</button>
+      <button data-painel="rotulos" title="Rótulos: figuras, equações, seções" aria-label="Rótulos"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg></button>
+      <button data-painel="historico" title="Histórico de versões e PDF com as diferenças" aria-label="Histórico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></button>
+      <button data-painel="buscar" title="Buscar no projeto" aria-label="Buscar no projeto"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
+    </nav>
+    <aside class="painel" id="painel"></aside>
+    <main class="editores" id="editores">
+      <section class="grupo foco" id="grupoA"><div class="abas"></div><div class="cm-host"></div></section>
+      <section class="grupo" id="grupoB" hidden><div class="abas"></div><div class="cm-host"></div></section>
+    </main>
+    <div class="divisor" id="divisor" title="Arraste para mudar o tamanho"></div>
+    <aside class="pdf" aria-label="PDF">
+      <div class="pdf-barra">
+        <button id="pdf-menos" aria-label="Diminuir zoom">−</button>
+        <button id="pdf-largura" title="Ajustar à largura">↔</button>
+        <button id="pdf-mais" aria-label="Aumentar zoom">+</button>
+        <span id="pdf-pag" style="color:#5B6370;margin-left:4px"></span>
+        <span class="esp" style="flex:1"></span>
+        <button id="pdf-local" title="Mostrar no PDF a posição do cursor">⌖ Cursor</button>
+        <a id="pdf-baixar" title="Baixar PDF">Baixar</a>
+        <button id="pdf-janela" title="Abrir em nova janela (para outro monitor)">⧉ Nova janela</button>
+      </div>
+      <div id="pdf-caixa"></div>
+    </aside>
+  </div>
+  <div class="problemas" id="problemas" hidden></div>
+  <footer class="rodape">
+    <button class="estado-comp" id="rod-estado"><span class="ponto" id="rod-ponto"></span><span id="rod-texto">Ainda não compilado</span></button>
+    <button id="rod-erros"></button>
+    <span class="esp" style="flex:1"></span>
+    <button id="rod-palavras" title="Contar palavras do documento e de cada seção">Contar palavras</button>
+    <span id="rod-pos">Ln 1, Col 1</span>
+    <span>UTF-8</span>
+    <span id="rod-salvo">Salvo</span>
+  </footer>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

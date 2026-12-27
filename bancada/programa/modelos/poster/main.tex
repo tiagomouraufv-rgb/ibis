@@ -1,0 +1,64 @@
+% ===================== TAMANHO DO PÔSTER =====================
+% Padrão: A0 em pé (84,1 x 118,9 cm). Para A1, troque a0paper por a1paper.
+% Para um tamanho exato (ex.: 90 x 120 cm), apague o "%" das 5 linhas de "TAMANHO EXATO" logo abaixo.
+\documentclass[25pt,a0paper,portrait,margin=0mm,innermargin=15mm,blockverticalspace=15mm,colspace=15mm]{tikzposter}
+% TAMANHO EXATO:
+%\geometry{paperwidth=90cm,paperheight=120cm}
+%\makeatletter
+%\setlength{\TP@visibletextwidth}{\textwidth-2\TP@innermargin}
+%\setlength{\TP@visibletextheight}{\textheight-2\TP@innermargin}
+%\makeatother
+% =============================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+
+\definecolor{ufv}{HTML}{0F766E}
+\usetheme{Simple}
+\colorlet{titlebgcolor}{ufv}
+\colorlet{blocktitlefgcolor}{ufv}
+\tikzposterlatexaffectionproofoff
+
+\title{Título do Trabalho}
+\author{Seu Nome, Coautor}
+\institute{Departamento de Física -- Universidade Federal de Viçosa}
+
+\begin{document}
+% ===== seu texto começa aqui =====
+\maketitle
+
+\begin{columns}
+  \column{0.5}
+  \block{Introdução}{
+    Texto da introdução. Pôsteres funcionam melhor com frases curtas e figuras grandes.
+  }
+  \block{Métodos}{
+    \begin{tikzfigure}[Montagem experimental.]
+      \includegraphics[width=0.85\linewidth]{example-image-a}
+    \end{tikzfigure}
+  }
+
+  \column{0.5}
+  \block{Resultados}{
+    A força de gradiente é
+    \[ \vec{F} = \frac{\alpha}{2}\nabla\langle E^2\rangle . \]
+    \begin{tikzfigure}[Resultado principal.]
+      \includegraphics[width=0.85\linewidth]{example-image-b}
+    \end{tikzfigure}
+  }
+  \block{Conclusões}{
+    \begin{itemize}
+      \item Primeira conclusão.
+      \item Segunda conclusão.
+    \end{itemize}
+  }
+  \block{Referências e agradecimentos}{
+    \small [1] A. Ashkin \textit{et al.}, Opt. Lett. \textbf{11}, 288 (1986). \quad CNPq, CAPES, FAPEMIG.
+  }
+\end{columns}
+
+\end{document}

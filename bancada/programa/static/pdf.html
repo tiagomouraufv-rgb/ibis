@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF · Bancada TeX</title>
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<style>body{display:flex;flex-direction:column;height:100%} #caixa{flex:1;min-height:0;display:flex} #caixa>.pdf-rolagem{flex:1}</style>
+</head>
+<body>
+<div class="pdf-barra">
+  <b id="titulo" style="font-size:13.5px;margin-right:8px"></b>
+  <button id="menos" aria-label="Diminuir zoom">−</button>
+  <button id="largura" title="Ajustar à largura">↔</button>
+  <button id="mais" aria-label="Aumentar zoom">+</button>
+  <span id="pag" style="color:#5B6370;margin-left:4px"></span>
+  <span style="flex:1"></span>
+  <span style="color:#5B6370;font-size:12px">Atualiza sozinho a cada compilação · clique duas vezes para ir ao código</span>
+  <button id="compilar" title="Compilar de novo">▶ Compilar</button>
+</div>
+<div id="caixa"><div id="rol"></div></div>
+<script type="module">
+import { PdfPane } from "./pdf.js";
+const [pasta, nome] = location.hash.slice(1).split("/").map(decodeURIComponent);
+const base = "/api/p/" + encodeURIComponent(pasta) + "/" + encodeURIComponent(nome);
+const chave = pasta + "/" + nome;
+document.getElementById("titulo").textContent = nome;
+document.title = nome + " · PDF";
+const canal = new BroadcastChannel("bancada-tex");
+const pane = new PdfPane(document.getElementById("rol"), {
+  aoMudarPagina: (n, t) => (document.getElementById("pag").textContent = `Página ${n} de ${t}`),
+  aoDuploClique: async (pg, x, y) => {
+    const r = await (await fetch(base + `/synctex?modo=edit&pagina=${pg}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`)).json();
+    if (r.arquivo) canal.postMessage({ tipo: "ir", projeto: chave, arquivo: r.arquivo, linha: r.linha });
+  },
+});
+pane.carregar(base + "/pdf");
+canal.onmessage = ev => {
+  const m = ev.data;
+  if (m.projeto !== chave) return;
+  if (m.tipo === "compilado") pane.carregar(base + "/pdf");
+  if (m.tipo === "destacar") pane.destacar(m.pagina, m.x, m.y, m.w, m.h);
+};
+document.getElementById("mais").onclick = () => pane.setZoom("mais");
+document.getElementById("menos").onclick = () => pane.setZoom("menos");
+document.getElementById("largura").onclick = () => pane.setZoom("largura");
+document.getElementById("compilar").onclick = () => canal.postMessage({ tipo: "pedir-compilar", projeto: chave });
+</script>
+</body>
+</html>

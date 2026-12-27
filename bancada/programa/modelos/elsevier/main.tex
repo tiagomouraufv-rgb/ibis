@@ -1,0 +1,42 @@
+% Modelo Elsevier (elsarticle). Opções úteis: review (espaço duplo), 3p ou 5p (diagramação final), twocolumn.
+\documentclass[preprint,12pt]{elsarticle}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\journal{Nome da Revista}
+
+\begin{document}
+
+\begin{frontmatter}
+\title{Título do artigo}
+
+\author[ufv]{Seu Nome\corref{cor}}
+\ead{seu.email@ufv.br}
+\cortext[cor]{Autor correspondente}
+\author[ufv]{Coautor}
+\affiliation[ufv]{organization={Departamento de Física, Universidade Federal de Viçosa},
+            city={Viçosa}, postcode={36570-900}, state={MG}, country={Brazil}}
+
+\begin{abstract}
+Resumo do artigo.
+\end{abstract}
+
+\begin{keyword}
+pinça óptica \sep nanopartículas \sep espectroscopia
+\end{keyword}
+\end{frontmatter}
+% ===== seu texto começa aqui =====
+
+\input{secoes/introducao}
+\input{secoes/metodos}
+\input{secoes/resultados}
+\input{secoes/conclusao}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{referencias}
+
+\end{document}

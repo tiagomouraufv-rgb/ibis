@@ -16,7 +16,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;   // IA, Crossref, fontes: direto pela rede
-  if (/\/(paperleaf|timarkable)\//.test(u.pathname)) return;   // outros apps deste endereço
+  if (/\/(paperleaf|timarkable|estudo|bancada)\//.test(u.pathname)) return;   // outros apps deste endereço
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).then(resp => {
     const copy = resp.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return resp;
   })));

@@ -1,0 +1,28 @@
+% Carta (cover letter, ofício, resposta aos revisores).
+\documentclass[11pt,a4paper]{letter}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\signature{Seu Nome \\ Departamento de Física \\ Universidade Federal de Viçosa}
+\address{Departamento de Física \\ Universidade Federal de Viçosa \\ 36570-900 Viçosa, MG, Brasil \\ seu.email@ufv.br}
+\date{Viçosa, \today}
+
+\begin{document}
+% ===== seu texto começa aqui =====
+\begin{letter}{Editor(a) \\ Nome da Revista}
+
+\opening{Prezado(a) Editor(a),}
+
+Submetemos para apreciação o manuscrito intitulado ``Título do artigo'', de autoria de \ldots
+
+Destacamos que \ldots
+
+\closing{Atenciosamente,}
+
+\end{letter}
+\end{document}

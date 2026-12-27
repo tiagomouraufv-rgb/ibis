@@ -1,0 +1,72 @@
+% Apresentação em slides (beamer). O PDF tem um slide por página.
+% \pause faz os itens aparecerem um de cada vez (cada passo vira uma página do PDF).
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{Madrid}
+\definecolor{destaque}{HTML}{0F766E}
+\usecolortheme[named=destaque]{structure}
+\setbeamertemplate{navigation symbols}{}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+
+\title{Título da apresentação}
+\subtitle{Subtítulo ou evento}
+\author{Seu Nome}
+\institute{Departamento de Física -- UFV}
+\date{\today}
+
+\begin{document}
+% ===== seu texto começa aqui =====
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Sumário}
+  \tableofcontents
+\end{frame}
+
+\section{Introdução}
+\begin{frame}{Motivação}
+  \begin{itemize}
+    \item Primeiro ponto \pause
+    \item Segundo ponto, que aparece depois \pause
+    \item Terceiro ponto
+  \end{itemize}
+\end{frame}
+
+\section{Resultados}
+\begin{frame}{Uma figura}
+  \centering
+  \includegraphics[width=0.6\linewidth]{example-image-a}\\[1ex]
+  Troque \texttt{example-image-a} pelo nome da sua figura (pasta \texttt{figuras/}).
+\end{frame}
+
+\begin{frame}{Uma equação}
+  A força de gradiente sobre a partícula é
+  \begin{equation}
+    \vec{F} = \frac{\alpha}{2}\nabla\langle E^2\rangle
+  \end{equation}
+  \pause
+  \begin{block}{Observação}
+    Blocos destacam conclusões importantes.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Duas colunas}
+  \begin{columns}
+    \column{0.5\textwidth}
+      Texto à esquerda.
+    \column{0.5\textwidth}
+      \includegraphics[width=\linewidth]{example-image-b}
+  \end{columns}
+\end{frame}
+
+\begin{frame}
+  \centering \Large Obrigado!
+\end{frame}
+
+\end{document}

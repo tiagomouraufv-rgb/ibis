@@ -15,6 +15,9 @@ on:
       # o Paperleaf também (paperleaf.yml)
       - 'paperleaf/**'
       - '.github/workflows/paperleaf.yml'
+      # os apps de estudo e a Bancada TeX não têm APK
+      - 'estudo/**'
+      - 'bancada/**'
   workflow_dispatch:
 
 permissions:

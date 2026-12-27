@@ -1,0 +1,60 @@
+% Tese, dissertação ou livro. Cada capítulo fica num arquivo da pasta capitulos/.
+\documentclass[12pt,a4paper,oneside]{book}
+
+% Idioma e acentos
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+
+% Página
+\usepackage[top=3cm,bottom=2cm,left=3cm,right=2cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+
+% Matemática
+\usepackage{amsmath,amssymb}
+
+% Figuras e tabelas
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+% Referências
+\usepackage[numbers,sort&compress]{natbib}
+
+% Links (sempre por último)
+\usepackage[colorlinks=true,allcolors=black]{hyperref}
+
+\title{Título da Tese}
+\author{Seu Nome}
+\date{Viçosa -- MG \\ \the\year}
+
+\begin{document}
+% ===== seu texto começa aqui =====
+\frontmatter
+\maketitle
+
+\chapter*{Resumo}
+\addcontentsline{toc}{chapter}{Resumo}
+Resumo em português.
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+Abstract in English.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\mainmatter
+\include{capitulos/introducao}
+\include{capitulos/revisao}
+\include{capitulos/metodologia}
+\include{capitulos/resultados}
+\include{capitulos/conclusao}
+
+\backmatter
+\bibliographystyle{unsrtnat}
+\bibliography{referencias}
+
+\end{document}
