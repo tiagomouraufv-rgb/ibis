@@ -682,6 +682,37 @@ public class NuvemTest {
         });
     }
 
+    @Test public void outroAppSalvaSemTerminei() throws Exception {
+        monta();
+        // o app Arquivos cria o arquivo vazio e só depois escreve nele
+        String id = cel.c.envia(new ByteArrayInputStream(new byte[0]), "relatorio.txt", "", 0, null);
+        assertEquals("", texto(cel.c, id));
+        Edicao e = new Edicao(cel.pasta, cel.c);
+        File a = e.comeca(id, new ByteArrayInputStream(new byte[0]), cel.c.ve(id), true);
+        e.usa(a, true);
+        Files.write(a.toPath(), "metade".getBytes(StandardCharsets.UTF_8));
+        Thread.sleep(4500);
+        assertEquals("aberto no outro app, não sobe pela metade", "", texto(cel.c, id));
+        Files.write(a.toPath(), "metade e o resto".getBytes(StandardCharsets.UTF_8));
+        e.usa(a, false);
+        assertEquals("metade e o resto", texto(cel.c, id));
+        assertTrue("a cópia sai daqui", e.vazia() && !a.exists());
+        // sem servidor, fica guardado e sobe depois, sem ninguém tocar em nada
+        int p1 = s1.s.porta(), p2 = s2.s.porta();
+        File b = e.comeca(id, new ByteArrayInputStream(new byte[0]), cel.c.ve(id), true);
+        e.usa(b, true);
+        s1.s.close();
+        s2.s.close();
+        cel.c.sincroniza();
+        Files.write(b.toPath(), "sem rede".getBytes(StandardCharsets.UTF_8));
+        e.usa(b, false);
+        assertTrue(b.isFile());
+        liga(s1, "Fold 4", p1);
+        liga(s2, "Note 10", p2);
+        cel.c.sincroniza();
+        espera("devia subir e sair daqui", () -> e.vazia() && texto(cel.c, id).equals("sem rede"));
+    }
+
     @Test public void edicaoSomeQuandoOAparelhoEDesligado() throws Exception {
         monta();
         String id = manda(cel.c, "", "a.txt", "dado");

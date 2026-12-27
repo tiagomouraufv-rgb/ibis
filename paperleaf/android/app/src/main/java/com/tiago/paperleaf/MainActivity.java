@@ -105,6 +105,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private WebViewAssetLoader assetLoader;
     private final Pasta pasta = new Pasta(this, this::jsCallback);
+    private final DrCloud drcloud = new DrCloud(this, this::jsCallback);
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private String pendingDriveId;
@@ -646,6 +647,7 @@ public class MainActivity extends Activity {
         private boolean minha(String k) { return CHAVE.equals(k); }
 
         // ---------- pasta do Syncthing (Pasta.java) ----------
+        @JavascriptInterface public void drcloudPega(String id, boolean novo, String k) { if (minha(k)) drcloud.pega(id, novo); }
         @JavascriptInterface public String pastaNome(String k) { return minha(k) ? pasta.nome() : ""; }
         @JavascriptInterface public void pastaEscolher(String id, String k) { if (minha(k)) pasta.escolher(id); }
         @JavascriptInterface public void pastaAceitar(String k) { if (minha(k)) pasta.aceitar(); }
@@ -980,6 +982,7 @@ public class MainActivity extends Activity {
         if (aberta.get() == this) aberta = JANELAS.isEmpty() ? new WeakReference<>(null) : JANELAS.get(0);
         io.shutdown();
         pasta.fim();
+        drcloud.fim();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

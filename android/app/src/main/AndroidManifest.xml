@@ -21,6 +21,8 @@
         <package android:name="com.google.android.apps.labs.language.tailwind" />
         <!-- Paperleaf (biblioteca de artigos) -->
         <package android:name="com.tiago.paperleaf" />
+        <!-- a nuvem Dr Cloud -->
+        <package android:name="com.tiago.drcloud" />
     </queries>
 
     <application
@@ -28,6 +30,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:hardwareAccelerated="true"
+        android:networkSecurityConfig="@xml/rede"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity

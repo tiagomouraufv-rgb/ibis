@@ -11,6 +11,7 @@ import com.tiago.drcloud.nucleo.Cliente;
 import com.tiago.drcloud.nucleo.Farol;
 import com.tiago.drcloud.nucleo.Identidade;
 import com.tiago.drcloud.nucleo.Local;
+import com.tiago.drcloud.nucleo.Ponte;
 import com.tiago.drcloud.nucleo.Servico;
 import com.tiago.drcloud.nucleo.Util;
 
@@ -119,6 +120,11 @@ public final class Principal implements Local.Casca, Cliente.Dono {
         atualizacao = new Atualizacao(Long.parseLong(versao.getProperty("codigo")), "pc", new File(pasta, "DrCloud-novo.msi"), this::instala);
         local = new Local(this, Integer.getInteger("drcloud.porta", 0));
         local.edicao(); // o que foi mudado e ainda não subiu, sobe agora
+        try {
+            local.ponte(this, Integer.getInteger("drcloud.ponte", Ponte.PORTA_PC));
+        } catch (IOException ocupada) {
+            System.err.println("Outro programa usa a porta " + Ponte.PORTA_PC + ": o Glaux e o Paperleaf não acham o Dr Cloud neste PC.");
+        }
         Util.gravaArquivo(new File(pasta, "aberto.txt"), Util.utf(local.endereco()));
     }
 

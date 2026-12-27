@@ -48,6 +48,30 @@ export function odPlayer(url, titulo) {
   return box;
 }
 
+// vídeo ou áudio do Dr Cloud: toca direto da nuvem, sem baixar. Quem busca e decifra é o Dr Cloud deste aparelho
+export function dcPlayer(id, t, titulo) {
+  const box = h('div.ytbox.dcbox'), nome = titulo || 'Vídeo do Dr Cloud', N = window.AndroidBridge, link = 'drcloud:a?' + id + (t ? '&t=' + t : '');
+  const fora = N ? h('button.ytlink', { type: 'button', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openExternal(link); } }, 'Abrir no Dr Cloud ↗') : null;
+  if (isEink()) { box.classList.add('ytlinkonly'); box.append(fora ? h('span', '▶ ' + nome + ' ') : h('span', '▶ ' + nome + ' (Dr Cloud)'), fora || ''); return box; }
+  const diz = h('span.oddica', { role: 'status' }, 'Dr Cloud' + (t ? ' · começa em ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') : ''));
+  const capa = h('button.ytthumb.odthumb', { type: 'button', 'aria-label': 'Assistir ao vídeo aqui' }, h('span.odnome', nome), h('span.ytplay', '▶'), diz);
+  let indo = false;
+  capa.addEventListener('click', async ev => {
+    ev.preventDefault(); ev.stopPropagation(); if (indo) return; indo = true; diz.textContent = 'Abrindo…';
+    try {
+      const { ligarDrCloud, DC } = await import('./pasta.js'); await ligarDrCloud(m => { diz.textContent = m; });
+      const f = await DC.ve(id); if (!/^(video|audio)\//.test(f.mime || '')) throw new Error('Este arquivo não é vídeo nem áudio. Abra-o pelo Dr Cloud.');
+      const v = h('video', { controls: true, autoplay: true, playsinline: true, preload: 'metadata', title: titulo || f.nome });
+      v.addEventListener('loadedmetadata', () => { if (t) v.currentTime = t; }, { once: true });
+      v.addEventListener('error', () => { if (!v.isConnected) return; v.replaceWith(capa); diz.textContent = 'Não tocou. Confira se um servidor do Dr Cloud está ligado e toque de novo.'; });
+      v.src = await DC.url(id); capa.replaceWith(v);
+    } catch (e) { diz.textContent = e.message; }
+    indo = false;
+  });
+  box.append(capa, h('div.vidpe', titulo ? h('span.vidtit', titulo) : null, fora));
+  return box;
+}
+
 const tituloDe = d => { try { return decodeURIComponent(d.dataset.title || ''); } catch (e) { return ''; } };
 
 export function hydrate(el, ctx = {}) {
@@ -71,6 +95,7 @@ export function hydrate(el, ctx = {}) {
     d.replaceWith(ytPlayer(id, t, tituloDe(d)));
   });
   el.querySelectorAll('div.od[data-od]').forEach(d => d.replaceWith(odPlayer(decodeURIComponent(d.dataset.od), tituloDe(d))));
+  el.querySelectorAll('div.dc[data-dc]').forEach(d => d.replaceWith(dcPlayer(d.dataset.dc, +d.dataset.t || 0, tituloDe(d))));
   // simulação HTML: cartão com ▶ (roda num iframe isolado só depois do toque)
   el.querySelectorAll('div.simcard').forEach(d => hydrateSim(d));
   // áudio (nota de voz)
@@ -96,7 +121,7 @@ export function hydrate(el, ctx = {}) {
   // links
   el.querySelectorAll('a[href]').forEach(a => {
     const href = a.getAttribute('href');
-    if (/^#(go|pl)=/.test(href)) a.classList.add('golink');
+    if (/^#(go|pl|dc)=/.test(href)) a.classList.add('golink');
     else if (/^#dg=/.test(href)) a.classList.add('dglink');
     else if (/^#h-/.test(href)) a.classList.add('inlink');
     else if (/^https?:/i.test(href)) a.classList.add('extlink');

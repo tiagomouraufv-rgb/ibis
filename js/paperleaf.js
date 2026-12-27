@@ -139,8 +139,8 @@ async function canal(id, pkg) {
   const nome = 'pl-envio-' + id + '.json', blob = new Blob([txt], { type: 'application/json' });
   let falha = null;
   if (await temDrive()) try { await (await import('./sync.js')).uploadToPaperleaf(nome, blob); return 'drive'; } catch (e) { falha = e; }
-  // sem o Drive, ou com ele fora do ar: vai pela pasta do Syncthing, se houver uma
-  if (await (await import('./pasta.js')).mandarPaperleaf(nome, blob).catch(() => false)) return 'pasta';
+  // sem o Drive, ou com ele fora do ar: vai pelo Dr Cloud ou pela pasta do Syncthing, se um deles estiver ligado
+  const foi = await (await import('./pasta.js')).mandarPaperleaf(nome, blob).catch(() => false); if (foi) return foi;
   if (falha) throw falha;
   return 'fila';
 }
@@ -168,7 +168,7 @@ function entrada(id, pkg) {
     };
   });
 }
-const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.', pasta: 'Enviado ao Paperleaf pela pasta do Syncthing.' };
+const AVISO = { local: isAndroidApp ? 'Enviado ao Paperleaf.' : 'Enviado ao Paperleaf deste navegador.', drive: 'Enviado ao Paperleaf pelo Google Drive.', pasta: 'Enviado ao Paperleaf pela pasta do Syncthing.', drcloud: 'Enviado ao Paperleaf pelo Dr Cloud.' };
 function porque() {
   const c = motivo && motivo.code;
   if (c === 'login' || c === 'noclient' || c === 'auth') return 'Guardado, mas ainda não foi: falta entrar no Google. Toque em Sincronizar no Glaux e o envio segue sozinho.';

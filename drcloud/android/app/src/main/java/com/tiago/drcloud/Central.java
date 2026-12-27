@@ -127,6 +127,11 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
         return ajustes.getString("modo", "");
     }
 
+    /** A nuvem aparece no app Arquivos do Android e no "Salvar em" dos outros apps. */
+    boolean noArquivos() {
+        return ajustes.getBoolean("noArquivos", true);
+    }
+
     @Override public InputStream pagina(String nome) throws IOException {
         return c.getAssets().open(nome);
     }
@@ -142,7 +147,7 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
         return cliente;
     }
 
-    private static String tipo(String nome) {
+    static String tipo(String nome) {
         int p = nome.lastIndexOf('.');
         String m = p < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(nome.substring(p + 1).toLowerCase(Locale.ROOT));
         return m == null ? "application/octet-stream" : m;
@@ -219,6 +224,7 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
     }
 
     private boolean transferindo, editando;
+    private volatile boolean estavaNaNuvem;
 
     @Override public synchronized void ocupado(boolean sim) {
         transferindo = sim;
@@ -252,6 +258,11 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
                 return ok;
             }
             case "permissoes": {
+                boolean agora = modo().equals("usa") && cliente().naNuvem();
+                if (agora != estavaNaNuvem) { // entrou na nuvem ou saiu dela: o app Arquivos refaz a lista de lugares
+                    estavaNaNuvem = agora;
+                    Documentos.avisaRaiz(c);
+                }
                 ok.put("avisos", c.getSystemService(NotificationManager.class).areNotificationsEnabled()).put("bateria", semLimiteDeBateria());
                 return modo().equals("guarda") ? ok.put("arquivos", Environment.isExternalStorageManager()) : ok;
             }
@@ -261,6 +272,12 @@ final class Central implements Local.Casca, Cliente.Dono, Servico.Dono {
             case "ligaServidor":
                 ligaServidor();
                 return ok;
+            case "noArquivos":
+                if (j.has("sim")) {
+                    ajustes.edit().putBoolean("noArquivos", j.optBoolean("sim")).commit();
+                    Documentos.avisaRaiz(c);
+                }
+                return ok.put("sim", noArquivos());
             case "lerQr": {
                 String t = precisaDaTela().leQr();
                 return t == null ? ok : ok.put("texto", t);

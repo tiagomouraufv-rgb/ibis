@@ -2,7 +2,7 @@
 // O que é guardado continua sendo Markdown puro. As marcas (#, **, $…) somem quando o cursor sai delas.
 // O editor é o CodeMirror 6; quem desenha equações, caixas, tabelas e mídia é o mesmo código do resto do app.
 import { EditorState, StateField, StateEffect, EditorView, Decoration, WidgetType, keymap, placeholder, defaultKeymap, indentMore, indentLess, ensureSyntaxTree, syntaxTree, markdown, markdownLanguage, insertNewlineContinueMarkup, deleteMarkupBackward } from '../vendor/codemirror.js';
-import { TRECHOS, renderMarkdown, numberAll, listEquations, headings, slugify, videoDe } from './md.js';
+import { TRECHOS, renderMarkdown, numberAll, listEquations, headings, slugify, videoDe, LINHA_VIDEO } from './md.js';
 import { hydrate } from './embeds.js';
 import { calloutType } from './callouts.js';
 
@@ -57,6 +57,7 @@ function destino(u) {
   let m;
   if ((m = /^leitor:\/\/([\w-]+)\/([\w-]*)(?:\?y=(\d+))?/.exec(u))) return ['#go=' + m[1] + '~' + m[2] + '~' + (m[3] || 0), 'golink'];
   if (/^paperleaf:\/\//.test(u)) return ['#pl=' + encodeURIComponent(u), 'golink'];
+  if (/^drcloud:/.test(u)) return ['#dc=' + encodeURIComponent(u), 'golink'];
   if ((m = /^digest:([\w-]+)/.exec(u))) return ['#dg=' + m[1], 'dglink'];
   if ((m = /^obsidian:\/\/(.+)/.exec(u))) return ['#ob=' + encodeURIComponent(m[1]), 'extlink'];
   if (/^[^\s:/]+@[^\s/]+$/.test(u)) return ['mailto:' + u, 'extlink'];
@@ -114,7 +115,7 @@ function montar(state, foco, ctx, luz) {
     if (m[1] === 'img') peca('fig', a, b, miolo(desenho(m[0])), 'nt-fig');
     else if (sozinha(a, b) && !entrou(a, b)) peca(m[1] === 'audio' ? 'aud' : 'sim', a, b, desenho(m[0]), 'nt-p nt-mid');
   }
-  for (const m of t.matchAll(/^[ \t]*(?:!\[[^\]\n]*\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm)) { const a = m.index, b = a + m[0].length; if (videoDe(m[1]) && !cruza(a, b) && !entrou(a, b)) peca('yt', a, b, desenho(m[0]), 'nt-p nt-mid'); }
+  for (const m of t.matchAll(LINHA_VIDEO)) { const a = m.index, b = a + m[0].length; if (videoDe(m[2]) && !cruza(a, b) && !entrou(a, b)) peca('yt', a, b, desenho(m[0]), 'nt-p nt-mid'); }
   for (const m of t.matchAll(/^[ \t]*\[\[(?:sumario|sumário|toc)\]\][ \t]*$/gim)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b) && !entrou(a, b)) peca('toc', a, b, desenho(m[0]), 'nt-p nt-mid', JSON.stringify(tit.map(x => [x.level, x.text]))); }
   // equações
   for (const f of F) {

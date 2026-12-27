@@ -82,6 +82,25 @@
             </intent-filter>
         </receiver>
 
+        <!-- a nuvem no app Arquivos e no "Abrir" e "Salvar em" dos outros apps; só o seletor do Android fala com ela -->
+        <provider
+            android:name=".Documentos"
+            android:authorities="com.tiago.drcloud.documentos"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <!-- o Glaux e o Paperleaf pedem a nuvem por aqui; a Porta confere a assinatura de quem chama -->
+        <provider
+            android:name=".Porta"
+            android:authorities="com.tiago.drcloud.apps"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.arquivos"

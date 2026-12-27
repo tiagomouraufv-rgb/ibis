@@ -5,7 +5,7 @@ import { simItems } from './htmllib.js';
 import { calloutMenu, calloutMd, listCallouts, calloutIcon } from './callouts.js';
 import * as S from './store.js';
 import { h, clear, btn, icon, toast, modal, popMenu, promptBox, copyText, uid, downloadBlob, shareFile, safeName, bindTwoFingerSwipe } from './util.js';
-import { renderMarkdown, numberAll, headings, slugify, videoDe, markdownForObsidian, plainText } from './md.js';
+import { renderMarkdown, numberAll, headings, slugify, videoDe, LINHA_VIDEO, markdownForObsidian, plainText } from './md.js';
 import { MdEditBase, parseTable, tableMarkdown } from './mdedit.js';
 import { parseGo } from './embeds.js';
 import { abrirLink } from './plindex.js';
@@ -140,7 +140,7 @@ export class TextScreen extends MdEditBase {
       rb('redo', 'Refazer', () => this.redo()),
       h('div.rsep'),
       rb('image', 'Figura: imagem, GIF ou simulação HTML', e => this.imageMenu(e)),
-      rb('video', 'Anexar vídeo do OneDrive ou do YouTube', () => this.addVideo()),
+      rb('video', 'Anexar vídeo do Dr Cloud, do OneDrive ou do YouTube', () => this.addVideo()),
       rb('mic', 'Nota de voz', () => this.addAudio()),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
       tblBtn,
@@ -403,7 +403,7 @@ export class TextScreen extends MdEditBase {
   async addVideo() {
     const V = await import('./video.js'), r = await V.anexarVideo({ nota: true });
     if (!r) return;
-    if (r.so) this.insert('[▶ ' + (r.titulo || 'Vídeo do ' + V.origemVideo(r.url)) + '](' + V.limpaUrl(r.url) + ')');
+    if (r.so) this.insert('[' + (r.arquivo ? '' : '▶ ') + (r.titulo || 'Vídeo do ' + V.origemVideo(r.url)) + '](' + V.limpaUrl(r.url) + ')');
     else this.poeBloco(V.mdVideo(r.url, r.titulo));
   }
 
@@ -464,6 +464,7 @@ export class TextScreen extends MdEditBase {
       return;
     }
     if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
+    if (/^#dc=/.test(href)) { import('./video.js').then(V => V.abrirDrCloud(decodeURIComponent(href.slice(4)))); return; }
     if (/^#dg=/.test(href)) { this.app.showDigest(href.slice(4)); return; }
     if (/^#ob=/.test(href)) { openUri('obsidian://' + decodeURIComponent(href.slice(4))); return; }
     if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
@@ -831,6 +832,7 @@ async function obsidianMd(doc, files, folder) {
   md = md.replace(/\[([^\]]*)\]\(digest:[\w-]+\)/g, '$1');
   md = md.replace(/^[ \t]*(https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+)[ \t]*$/gm, '![]($1)')
     .replace(/^[ \t]*!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)[ \t]*$/gm, (m, t, u) => { const v = videoDe(u); return v && v.tipo === 'od' ? '[▶ ' + (t || 'Vídeo do OneDrive') + '](' + u.replace(/#incorporar$/, '') + ')' : m; });
+  md = md.replace(/^([ \t]*)!\[([^\]\n]*)\]\((drcloud:a\?[^\s)]+)\)[ \t]*$/gm, (m, a, t, u) => a + '[▶ ' + (t || 'Vídeo do Dr Cloud') + '](' + u + ')');
   md = md.replace(/^[ \t]*\[\[(?:sumario|sumário|toc)\]\][ \t]*$/gim, '');
   return md;
 }
@@ -887,7 +889,7 @@ export async function textPdf(doc, opts = {}) {
     const b = blocks[i].trim();
     const im = b.match(/^!\[[^\]]*?(?:\|(\d+))?\]\(img:([\w-]+)\)$/);
     const au = b.match(/^!\[([^\]]*)\]\(audio:([\w-]+)\)$/);
-    const vm = b.match(/^(?:!\[([^\]\n]*)\]\()?<?(https?:\/\/[^\s)>]+)>?\)?$/), yt = vm && videoDe(vm[2]);
+    const vm = [...b.matchAll(LINHA_VIDEO)][0], yt = vm && videoDe(vm[2]);
     try {
       if (im) {
         const blob = await S.audioBlob(im[2]); if (!blob) continue;
@@ -905,7 +907,7 @@ export async function textPdf(doc, opts = {}) {
       }
       let html;
       if (au) { html = '<p>🎙 ' + (au[1] || 'Nota de voz') + ' <i>(áudio anexado a este PDF)</i></p>'; const blob = await S.audioBlob(au[2]); if (blob && !rm) await pdf.attach(new Uint8Array(await blob.arrayBuffer()), 'audio-' + au[2] + '.webm', { mimeType: blob.type || 'audio/webm', description: au[1] || 'Nota de voz' }); }
-      else if (yt) html = '<p>▶ ' + (vm[1] ? vm[1].replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;') + ' · ' : '') + (yt.tipo === 'yt' ? 'Vídeo do YouTube: https://youtu.be/' + yt.id + (yt.t ? '?t=' + yt.t : '') : 'Vídeo do OneDrive: ' + vm[2].replace(/#incorporar$/, '').replace(/&/g, '&amp;').replace(/</g, '&lt;')) + '</p>';
+      else if (yt) html = '<p>▶ ' + (vm[1] ? vm[1].replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;') + ' · ' : '') + (yt.tipo === 'dc' ? 'Vídeo do Dr Cloud' : yt.tipo === 'yt' ? 'Vídeo do YouTube: https://youtu.be/' + yt.id + (yt.t ? '?t=' + yt.t : '') : 'Vídeo do OneDrive: ' + vm[2].replace(/#incorporar$/, '').replace(/&/g, '&amp;').replace(/</g, '&lt;')) + '</p>';
       else if (/^\[\[(sumario|sumário|toc)\]\]$/i.test(b)) html = tocHtml;
       else html = renderMarkdown(b, num.starts[i] || 0, num.labels);
       const r = await NB.rasterBox(html, CW, 3, { words: rm });

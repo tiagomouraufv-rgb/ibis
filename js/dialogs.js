@@ -496,8 +496,61 @@ function rmPane() {
     h('p.muted', 'Nota adesiva vira nota no mesmo ponto; nota com citação vira destaque no trecho (se o texto for achado na página) com a nota; nota que saiu daqui e foi editada lá atualiza a original. Se a mesma nota foi editada aqui e lá, os dois textos ficam. Apagada lá some daqui (se você não mexeu nela aqui); apagada aqui não volta.'));
 }
 
-// Aba Sincronização (Google Drive)
+// Aba Sincronização: um caminho por vez em cada aparelho
+const CAMINHOS = [['drive', 'Google Drive'], ['drcloud', 'Dr Cloud'], ['syncthing', 'Syncthing']], NOME_CAMINHO = Object.fromEntries(CAMINHOS);
+const emUso = () => { const p = PA.statusPasta(), l = []; if (SY.syncStatus().state !== 'off') l.push('drive'); if (p.state !== 'off') l.push(p.meio === 'drcloud' ? 'drcloud' : 'syncthing'); return l; };
+// antes de ligar um caminho, pergunta se pode desligar o outro neste aparelho
+async function soEste(c) {
+  const outros = emUso().filter(x => x !== c); if (!outros.length) return true;
+  return confirmBox('Trocar para ' + NOME_CAMINHO[c] + '?', 'Este aparelho deixa de usar: ' + outros.map(x => NOME_CAMINHO[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo.\n\nPara os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar');
+}
+async function desligarOutros(c) { if (c !== 'drive' && SY.syncStatus().state !== 'off') await SY.disableSync(); if (c === 'drive' && PA.statusPasta().state !== 'off') await PA.pararPasta(); }
 function syncPane(inp, f) {
+  const corpo = h('div'), uso = h('p.muted', { role: 'status' }), bts = h('div.btnrow.caminhos', { role: 'group', 'aria-label': 'Por onde sincronizar' });
+  let ve = emUso()[0] || 'drive';
+  const pinta = () => {
+    const l = emUso(); clear(bts);
+    uso.textContent = !l.length ? 'Nenhum caminho ligado: os dados ficam só neste aparelho.' : 'Em uso neste aparelho: ' + l.map(x => NOME_CAMINHO[x]).join(' e ') + '.' + (l.length > 1 ? ' Escolha um dos dois e desligue o outro.' : '');
+    for (const [k, t] of CAMINHOS) bts.append(h('button.' + (k === ve ? 'pbtn' : 'sbtn'), { type: 'button', 'aria-pressed': String(k === ve), onclick: () => { ve = k; abre(); } }, t + (l.includes(k) ? ' (em uso)' : '')));
+  };
+  const abre = () => { pinta(); clear(corpo).append(ve === 'drive' ? drivePane(inp, f) : ve === 'drcloud' ? drcloudPane() : pastaPane()); };
+  let visto = false; const soltas = ['sync', 'pasta'].map(e => S.on(e, () => { if (corpo.isConnected) { visto = true; pinta(); } else if (visto) soltas.forEach(s => s()); }));
+  abre();
+  return h('div', h('p', 'Por onde este aparelho troca dados com os outros:'), bts, uso, corpo);
+}
+
+// Dr Cloud: a nuvem nos celulares do dono
+function drcloudPane() {
+  const info = h('div.syncinfo'), out = h('p.muted', { role: 'status' }), btns = h('div.btnrow'), auto = h('div'); let ocupado = false;
+  const fmt = t => t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca', diz = m => { out.textContent = m; };
+  const faz = async f => { if (ocupado) return; ocupado = true; pinta(); try { await f(); } catch (e) { diz(e.message); } ocupado = false; pinta(); };
+  const vai = async tudo => { const r = await PA.sincronizarPasta({ interativo: true, tudo, diz }); diz('Pronto: ' + r.docs + (r.docs === 1 ? ' documento está' : ' documentos estão') + ' na sua nuvem, com as anotações, o Digest e os projetos.' + (r.faltam ? ' ' + r.faltam + (r.faltam === 1 ? ' arquivo não está neste aparelho nem na nuvem.' : ' arquivos não estão neste aparelho nem na nuvem.') + ' Sincronize também o aparelho que os tem.' : '')); };
+  const ligar = () => faz(async () => {
+    if (!await soEste('drcloud')) return;
+    const r = await PA.escolherPasta('drcloud', diz); if (!r) return; if (r.msg) { diz(r.msg); return; }
+    await desligarOutros('drcloud'); await vai();
+  });
+  const pinta = () => {
+    const p = PA.statusPasta(), on = p.state !== 'off' && p.meio === 'drcloud', B = (cls, txt, f) => h('button.' + cls, { type: 'button', disabled: ocupado, onclick: f }, txt);
+    clear(info); clear(btns); clear(auto);
+    info.append(h('p', h('b', on ? 'Ligado' : 'Desligado'), on ? ' · última sincronização: ' + fmt(p.last) : ''), on && ['error', 'login'].includes(p.state) && p.msg ? h('p.muted', p.msg) : '');
+    if (!PA.DC.existe) { btns.append(h('p.muted', 'Atualize o app para usar o Dr Cloud.')); return; }
+    if (!on || p.state === 'login') btns.append(B('pbtn', 'Usar o Dr Cloud', ligar));
+    if (!on) return;
+    btns.append(B(p.state === 'login' ? 'sbtn' : 'pbtn', 'Sincronizar agora', () => faz(() => vai())), B('sbtn', 'Enviar tudo de novo', () => faz(() => vai(true))),
+      B('dbtn', 'Parar de usar', () => faz(async () => { if (await confirmBox('Parar de usar o Dr Cloud', 'Nada é apagado: os dados continuam neste aparelho e na nuvem.', 'Parar', true)) { await PA.pararPasta(); diz(''); } })));
+    const c = h('input', { type: 'checkbox', checked: p.auto, onchange: () => PA.automaticoPasta(c.checked) });
+    auto.append(h('label.check', c, h('span', 'Sincronizar sozinho, sem eu tocar')));
+  };
+  let visto = false; const solta = S.on('pasta', () => { if (info.isConnected) { visto = true; if (!ocupado) pinta(); } else if (visto) solta(); });
+  pinta();
+  return h('section', h('h3', 'Dr Cloud'), h('p.muted', 'A sua nuvem, guardada nos seus celulares servidores e cifrada. O Glaux só enxerga os próprios dados e a lista de arquivos, para você pôr vídeos nas notas.'), info, btns, auto, out,
+    h('details', h('summary', 'Como preparar'), h('ol', isAndroidApp ? [h('li', '📱 Instale o Dr Cloud neste aparelho e entre na sua nuvem.'), h('li', '📱 Volte aqui e toque em “Usar o Dr Cloud”.')]
+      : [h('li', '💻 Abra o programa Dr Cloud neste computador e entre na sua nuvem.'), h('li', '🌐 Clique aqui em “Usar o Dr Cloud”. Se o navegador perguntar se o site pode acessar apps neste dispositivo, permita.'), h('li', '💻 Na janela do Dr Cloud, confira o código e clique em “Permitir”.')], h('li', 'Repita em cada aparelho.'))));
+}
+
+// Google Drive
+function drivePane(inp, f) {
   const info = h('div.syncinfo');
   const out = h('p.muted');
   const btns = h('div.btnrow');
@@ -511,8 +564,9 @@ function syncPane(inp, f) {
       stt.msg && stt.state !== 'idle' ? h('p.muted', stt.msg) : '');
     const go = async () => {
       if (f.syncClientId) await S.setSettings({ syncClientId: f.syncClientId.value.trim() });
+      if (!await soEste('drive')) return;
       out.textContent = 'Conectando…';
-      try { const r = await SY.enableSync(); out.textContent = 'Pronto: ' + r.up + ' envio(s), ' + r.down + ' recebimento(s), ' + r.files + ' arquivo(s).'; }
+      try { const r = await SY.enableSync(); await desligarOutros('drive'); out.textContent = 'Pronto: ' + r.up + ' envio(s), ' + r.down + ' recebimento(s), ' + r.files + ' arquivo(s).'; }
       catch (e) { out.textContent = e.message; }
       render();
     };
@@ -527,11 +581,10 @@ function syncPane(inp, f) {
     info, btns, out,
     isAndroidApp ? h('p.muted', 'No app Android o login usa a conta Google do tablet. O ID do cliente abaixo é usado só na versão web.') : null,
     inp('syncClientId', 'ID do cliente OAuth do Google (versão web) — veja o Guia, “Sincronização”', 'text', '1234…apps.googleusercontent.com'),
-    h('p.muted', 'A sincronização é automática: ao abrir o app, ao voltar para ele, ao sair e alguns segundos depois de cada mudança. Na versão web, o Google pede um toque em “Sincronizar” a cada hora, mais ou menos (o login expira).'),
-    pastaPane());
+    h('p.muted', 'A sincronização é automática: ao abrir o app, ao voltar para ele, ao sair e alguns segundos depois de cada mudança. Na versão web, o Google pede um toque em “Sincronizar” a cada hora, mais ou menos (o login expira).'));
 }
 
-// Pasta do Syncthing: reserva para quando o Google Drive não estiver disponível
+// Pasta do Syncthing
 function pastaPane() {
   const info = h('div.syncinfo'), out = h('p.muted', { role: 'status' }), btns = h('div.btnrow'), auto = h('div');
   const fmt = t => t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
@@ -543,13 +596,15 @@ function pastaPane() {
     out.textContent = 'Pronto: ' + r.docs + (r.docs === 1 ? ' documento está' : ' documentos estão') + ' na pasta, com as anotações, o Digest e os projetos.' + (r.faltam ? ' Atenção: ' + r.faltam + (r.faltam === 1 ? ' arquivo não foi, porque não está neste aparelho.' : ' arquivos não foram, porque não estão neste aparelho.') + ' Repita o envio no aparelho que os tem.' : '') + ' Agora espere o Syncthing copiar.';
   });
   const escolher = () => faz(async () => {
+    if (!await soEste('syncthing')) return;
     const r = await PA.escolherPasta(); if (!r) return; if (r.msg) { out.textContent = r.msg; return; }
+    await desligarOutros('syncthing');
     out.textContent = 'Pasta escolhida: ' + r.nome + '.' + (r.marca ? '' : ' Não vi a marca do Syncthing nela. Confira no Syncthing se esta pasta está compartilhada.') + ' Toque em “Enviar tudo para a pasta”.';
   });
   const pinta = () => {
-    const p = PA.statusPasta(), on = p.state !== 'off', B = (cls, txt, f) => h('button.' + cls, { type: 'button', disabled: ocupado, onclick: f }, txt);
+    const p = PA.statusPasta(), on = p.state !== 'off' && p.meio !== 'drcloud', B = (cls, txt, f) => h('button.' + cls, { type: 'button', disabled: ocupado, onclick: f }, txt);
     clear(info); clear(btns); clear(auto);
-    info.append(h('p', h('b', on ? 'Pasta: ' + p.nome : 'Nenhuma pasta escolhida'), on ? ' · última sincronização: ' + fmt(p.last) : ''), ['error', 'login'].includes(p.state) && p.msg ? h('p.muted', p.msg) : '');
+    info.append(h('p', h('b', on ? 'Pasta: ' + p.nome : 'Nenhuma pasta escolhida'), on ? ' · última sincronização: ' + fmt(p.last) : ''), on && ['error', 'login'].includes(p.state) && p.msg ? h('p.muted', p.msg) : '');
     if (!PA.P.existe) { btns.append(h('p.muted', isAndroidApp ? 'Atualize o app para usar a pasta.' : SEM_PASTA)); return; }
     if (!on) { btns.append(B('pbtn', 'Escolher a pasta do Syncthing', escolher)); return; }
     btns.append(B('pbtn', 'Enviar tudo para a pasta', enviar),
@@ -563,7 +618,7 @@ function pastaPane() {
   const solta = S.on('pasta', () => { if (info.isConnected) { visto = true; if (!ocupado) pinta(); } else if (visto) solta(); });
   pinta();
   return h('section.pastasync', h('h3', 'Pasta do Syncthing (sem o Google)'),
-    h('p.muted', 'Reserva para quando o Google Drive falhar. O app grava tudo numa pasta deste aparelho, e o Syncthing copia a pasta para os outros. Pode ficar ligada junto com o Drive.'),
+    h('p.muted', 'O app grava tudo numa pasta deste aparelho, e o Syncthing copia a pasta para os outros. Não passa pelo Google.'),
     info, btns, auto, out,
     h('details', h('summary', 'Como preparar'), h('ol',
       h('li', 'No Syncthing, crie uma pasta nova, por exemplo “Glaux-Paperleaf”, e compartilhe com os seus aparelhos. Não use a pasta do reMarkable: a biblioteca inteira iria para ele.'),

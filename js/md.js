@@ -40,11 +40,18 @@ export function youtubeId(url) {
   return { id: m[1], t: sec };
 }
 
-// endereço de vídeo reconhecido: { tipo: 'yt', id, t } ou { tipo: 'od', url, dentro }.
+// vídeo ou áudio guardado no Dr Cloud: link com o número fixo do arquivo e, se houver, o segundo em que começa
+export const DRCLOUD = /^drcloud:a\?([0-9a-f]{32})(?:&t=(\d{1,6}))?$/;
+// linha só com um vídeo: o endereço puro ou ![título](endereço)
+export const LINHA_VIDEO = /^[ \t]*(?:!\[([^\]\n]*)\]\()?<?(https?:\/\/[^\s)>]+|drcloud:a\?[0-9a-f]{32}(?:&t=\d{1,6})?)>?\)?[ \t]*$/gm;
+
+// endereço de vídeo reconhecido: { tipo: 'yt', id, t }, { tipo: 'dc', id, t } ou { tipo: 'od', url, dentro }.
 // dentro: é endereço de incorporação (código <iframe> do OneDrive), o único que toca dentro de outra página
 export function videoDe(url) {
   const y = youtubeId(url);
   if (y) return { tipo: 'yt', id: y.id, t: y.t };
+  const c = DRCLOUD.exec(String(url || ''));
+  if (c) return { tipo: 'dc', id: c[1], t: +c[2] || 0 };
   let u; try { u = new URL(String(url || '')); } catch (e) { return null; }
   if (u.protocol !== 'https:' || u.username || !/(^|\.)(sharepoint\.com|onedrive\.live\.com|onedrive\.com|1drv\.ms)$/i.test(u.hostname)) return null;
   return { tipo: 'od', url: u.href, dentro: u.hash === '#incorporar' || /\/embed(\.aspx)?$/i.test(u.pathname) };
@@ -52,10 +59,11 @@ export function videoDe(url) {
 
 // trechos especiais do app (fora do código): vídeo, imagem, áudio, links internos, sumário
 function embedsIn(s) {
-  // linha só com o endereço do vídeo, YouTube ou OneDrive (ou ![título](endereço)): vira player
-  s = s.replace(/^[ \t]*(?:!\[([^\]\n]*)\]\()?<?(https?:\/\/[^\s)>]+)>?\)?[ \t]*$/gm, (m, tit, url) => {
+  // linha só com o endereço do vídeo, YouTube, OneDrive ou Dr Cloud (ou ![título](endereço)): vira player
+  s = s.replace(LINHA_VIDEO, (m, tit, url) => {
     const y = videoDe(url), t = encodeURIComponent(tit || '');
     if (!y) return m;
+    if (y.tipo === 'dc') return '\n<div class="dc" data-dc="' + y.id + '" data-t="' + y.t + '" data-title="' + t + '"></div>\n';
     return y.tipo === 'yt' ? '\n<div class="yt" data-yt="' + y.id + '" data-t="' + y.t + '" data-title="' + t + '"></div>\n' : '\n<div class="od" data-od="' + encodeURIComponent(url) + '" data-title="' + t + '"></div>\n';
   });
   s = s.replace(/^[ \t]*!\[([^\]\n]*)\]\(audio:([\w-]+)\)[ \t]*$/gm, (m, alt, id) => '\n<div class="aud" data-audio="' + id + '" data-title="' + escapeHtml(alt || 'Áudio') + '"></div>\n');
@@ -64,6 +72,7 @@ function embedsIn(s) {
   s = s.replace(/\]\(leitor:\/\/([\w-]+)\/([\w-]*)(?:\?y=(\d+))?\)/g, (m, d, k, y) => '](#go=' + d + '~' + (k || '') + '~' + (y || 0) + ')');
   s = s.replace(/\]\((paperleaf:\/\/[\w/?=&%.-]+)\)/g, (x, u) => '](#pl=' + encodeURIComponent(u) + ')');
   s = s.replace(/\]\(digest:([\w-]+)\)/g, '](#dg=$1)');
+  s = s.replace(/\]\((drcloud:a\?[0-9a-f]{32}(?:&t=\d{1,6})?)\)/g, (x, u) => '](#dc=' + encodeURIComponent(u) + ')');
   s = s.replace(/\]\(obsidian:\/\/([^)\s]+)\)/g, (x, r) => '](#ob=' + encodeURIComponent(r) + ')');
   s = s.replace(/\[\[#([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (m, t, label) => '[' + (label || t) + '](#' + slugify(t) + ')');
   s = s.replace(/^[ \t]*\[\[(?:sumario|sumário|toc)\]\][ \t]*$/gim, '\n<div class="toc-ph"></div>\n');
@@ -148,7 +157,7 @@ export function renderMarkdown(src, start = 0, labels = {}) {
   s = s.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
   s = restoreCode(s, code);
   let html = marked.parse(s);
-  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-od', 'data-t', 'data-audio', 'data-title', 'data-sim', 'data-code'] });
+  html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['checked', 'disabled', 'type', 'data-yt', 'data-od', 'data-dc', 'data-t', 'data-audio', 'data-title', 'data-sim', 'data-code'] });
   html = html.replace(/<p>KATEXPHD(\d+)X<\/p>/g, (_, i) => math[+i]).replace(/KATEXPH[DI](\d+)X/g, (_, i) => math[+i]);
   return html;
 }

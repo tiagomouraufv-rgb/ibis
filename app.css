@@ -995,3 +995,9 @@ html[data-form="phone"] .divide { display: none; }
 html[data-eink] .emblema, html[data-eink] .brand img { filter: grayscale(1) brightness(0); }
 :root[data-theme="dark"][data-eink] { --nav: var(--panel); --navink: var(--ink); --navmut: var(--ink); --navon: var(--accent-soft); --gold: var(--accent); }
 :root[data-theme="dark"][data-eink] .brand img { filter: grayscale(1) brightness(0) invert(1); }
+/* escolher um arquivo do Dr Cloud e tocar dentro da nota */
+.dcbox video { width: 100%; max-height: 80vh; aspect-ratio: 16 / 9; border-radius: 8px; display: block; background: #000; }
+.dclista { display: grid; max-height: 46vh; overflow: auto; margin-top: 8px; } .dctrilha { margin-top: 10px; flex-wrap: wrap; }
+.dcitem { display: flex; gap: 12px; align-items: center; width: 100%; min-height: 52px; padding: 8px 6px; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.dcitem:hover, .dcitem:focus-visible { background: rgba(209, 172, 60, .14); } .dcitem small { display: block; color: var(--muted); } .dctipo { flex: none; width: 26px; text-align: center; font-size: 18px; }
+.caminhos { flex-wrap: wrap; margin: 8px 0; }

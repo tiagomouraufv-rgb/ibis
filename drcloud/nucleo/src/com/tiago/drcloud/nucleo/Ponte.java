@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Ponte implements AutoCloseable {
     public static final int PORTA_PC = 8776;
-    static final String GLAUX = "Glaux", PAPERLEAF = "Paperleaf";
+    public static final String GLAUX = "Glaux", PAPERLEAF = "Paperleaf";
     private static final Set<String> APPS = new HashSet<>(Arrays.asList(GLAUX, PAPERLEAF));
     private static final long ESPERA = 3 * 60000L, FRESCO = 4000;
 
@@ -48,6 +49,8 @@ public final class Ponte implements AutoCloseable {
     private final List<JSONObject> ligados = new ArrayList<>();
     /** Passes que valem só enquanto o programa está aberto (Android): {resumo: id}. */
     private final Map<String, String> passes = new ConcurrentHashMap<>();
+    /** Android: o passe de cada app ligado, só na memória. */
+    private final Map<String, String> entregues = new HashMap<>();
     private final Map<String, Pedido> pedidos = new ConcurrentHashMap<>();
     private final Object vez = new Object();
     private long sincronizou;
@@ -99,9 +102,13 @@ public final class Ponte implements AutoCloseable {
         for (JSONObject x : ligados) if (x.getString("app").equals(app)) l = x;
         if (l == null && !novo) return null;
         if (l == null) l = liga(app, "");
-        String passe = Util.hex(Util.sorteia(24)), id = l.getString("id");
-        passes.values().removeIf(id::equals);
-        passes.put(resumo(passe), id);
+        // o mesmo passe para todas as janelas do app: um novo cortaria o vídeo que toca na outra
+        String id = l.getString("id"), passe = entregues.get(id);
+        if (passe == null) {
+            passe = Util.hex(Util.sorteia(24));
+            entregues.put(id, passe);
+            passes.put(resumo(passe), id);
+        }
         return "http://127.0.0.1:" + numero() + "/t/" + passe + "/";
     }
 
@@ -135,6 +142,7 @@ public final class Ponte implements AutoCloseable {
     synchronized void desliga(String id) throws IOException {
         ligados.removeIf(x -> x.getString("id").equals(id));
         passes.values().removeIf(id::equals);
+        entregues.remove(id);
         grava();
     }
 

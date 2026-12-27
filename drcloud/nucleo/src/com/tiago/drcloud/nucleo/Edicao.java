@@ -29,6 +29,8 @@ public final class Edicao {
     private final List<JSONObject> l = new ArrayList<>();
     private Thread vigia;
     private boolean fechada;
+    /** Cópias que outro app está escrevendo agora: só sobem quando ele fechar. */
+    private final java.util.Map<String, Integer> usando = new java.util.HashMap<>();
 
     /** Cada item: {k, id, base (versão aberta), nome, t, s (hora e tamanho já enviados), sha, salvo, erro, outro}. */
     public Edicao(File pasta, Cliente c) throws IOException {
@@ -54,10 +56,15 @@ public final class Edicao {
 
     /** Põe a cópia no lugar e devolve o arquivo para abrir. Se já estiver em edição aqui, é o mesmo. */
     public File comeca(String id, InputStream in, JSONObject f) throws IOException {
+        return comeca(id, in, f, false);
+    }
+
+    /** "solta": ninguém vai tocar em "Terminei"; ver {@link #usa}. */
+    public File comeca(String id, InputStream in, JSONObject f, boolean solta) throws IOException {
         synchronized (l) {
             for (JSONObject o : l) if (o.getString("id").equals(id) && arquivo(o).isFile()) return arquivo(o);
         }
-        JSONObject o = new JSONObject().put("k", Util.hex(Util.sorteia(6))).put("id", id).put("base", f.getString("arq")).put("nome", Util.nomeSeguro(f.getString("nome"))).put("sha", f.getString("sha"));
+        JSONObject o = new JSONObject().put("k", Util.hex(Util.sorteia(6))).put("id", id).put("base", f.getString("arq")).put("nome", Util.nomeSeguro(f.getString("nome"))).put("sha", f.getString("sha")).put("solta", solta);
         File a = arquivo(o);
         a.getParentFile().mkdirs();
         try (FileOutputStream s = new FileOutputStream(a)) {
@@ -134,6 +141,38 @@ public final class Edicao {
         if (vigia != null) vigia.interrupt();
     }
 
+    private boolean emUso(JSONObject o) {
+        synchronized (usando) {
+            return usando.containsKey(o.getString("k"));
+        }
+    }
+
+    /**
+     * Para quem abre e fecha o arquivo sozinho (o app Arquivos do Android). Ao fechar pela última vez, a versão nova sobe
+     * e a cópia sai daqui; sem servidor, ela fica e sobe assim que der. Quem já estava em edição na tela continua.
+     */
+    public void usa(File a, boolean abriu) {
+        String k = a.getParentFile().getName();
+        JSONObject o = null;
+        synchronized (l) {
+            for (JSONObject x : l) if (x.getString("k").equals(k)) o = x;
+        }
+        if (o == null) return;
+        synchronized (usando) {
+            int n = usando.getOrDefault(k, 0) + (abriu ? 1 : -1);
+            if (n > 0) usando.put(k, n);
+            else usando.remove(k);
+            if (n > 0) return;
+        }
+        if (o.optBoolean("solta")) solta(o);
+    }
+
+    private void solta(JSONObject o) {
+        try {
+            termina(o.getString("k"), false);
+        } catch (IOException fica) { }
+    }
+
     /** Sobe o que foi salvo desde a última vez. */
     public void confere() {
         if (!c.naNuvem()) {
@@ -145,7 +184,9 @@ public final class Edicao {
         synchronized (l) {
             agora = new ArrayList<>(l);
         }
-        for (JSONObject o : agora) if (mudou(o) && System.currentTimeMillis() - arquivo(o).lastModified() > QUIETO && System.currentTimeMillis() > o.optLong("espera")) sobe(o);
+        for (JSONObject o : agora) if (emUso(o)) continue;
+        else if (o.optBoolean("solta") && !mudou(o)) solta(o);
+        else if (mudou(o) && System.currentTimeMillis() - arquivo(o).lastModified() > QUIETO && System.currentTimeMillis() > o.optLong("espera")) sobe(o);
     }
 
     private synchronized boolean sobe(JSONObject o) {

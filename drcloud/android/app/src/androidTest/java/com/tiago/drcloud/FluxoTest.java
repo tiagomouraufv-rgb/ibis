@@ -10,6 +10,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -231,10 +232,12 @@ public class FluxoTest {
         espera("terminou", "!S.est.edicoes.length");
         js("A.vai('')");
 
+        documentos(id);
+
         // aparelho novo: alerta e corte
         Cliente x = outro("Tablet estranho");
         x.entra("drcloud:c?" + Util.letras(Central.de(c).cliente().convida().segredo) + "&127.0.0.1", PAR);
-        assertEquals(2, x.lista("", false, "").size());
+        assertEquals(3, x.lista("", false, "").size());
         js("A.ir('aparelhos')||atualizaTela(true)");
         ve("Não fui eu, desligar");
         captura("alerta");
@@ -258,6 +261,138 @@ public class FluxoTest {
         toca("Ajustes");
         ve("Fora de casa");
         captura("ajustes");
+    }
+
+    private String le(Uri d) throws Exception {
+        try (InputStream i = c.getContentResolver().openInputStream(d)) {
+            return new String(Util.tudo(i, 1 << 20), "UTF-8");
+        }
+    }
+
+    /** A nuvem no app Arquivos do Android: listar, abrir no meio, criar, salvar, renomear, mover, apagar e desligar. */
+    private void documentos(String video) throws Exception {
+        android.content.ContentResolver r = c.getContentResolver();
+        Uri raiz = DocumentsContract.buildDocumentUri(Documentos.QUEM, Documentos.RAIZ);
+        try (android.database.Cursor k = r.query(DocumentsContract.buildChildDocumentsUri(Documentos.QUEM, Documentos.RAIZ), null, null, null, null)) {
+            assertEquals(2, k.getCount());
+        }
+        byte[] v = video();
+        try (ParcelFileDescriptor p = r.openFileDescriptor(DocumentsContract.buildDocumentUri(Documentos.QUEM, video), "r"); FileInputStream i = new FileInputStream(p.getFileDescriptor())) {
+            assertEquals(v.length, p.getStatSize());
+            byte[] b = new byte[5000];
+            for (int de : new int[]{v.length / 2, 100, v.length - 5000, 70000}) {
+                i.getChannel().position(de);
+                assertEquals(5000, Util.enche(i, b, 0, 5000));
+                assertArrayEquals("trecho em " + de, java.util.Arrays.copyOfRange(v, de, de + 5000), b);
+            }
+        }
+        Uri pasta = DocumentsContract.createDocument(r, raiz, DocumentsContract.Document.MIME_TYPE_DIR, "Dados"), a = DocumentsContract.createDocument(r, pasta, "text/plain", "medida");
+        try (OutputStream o = r.openOutputStream(a, "wt")) {
+            o.write("λ = 532 nm".getBytes("UTF-8"));
+        }
+        for (int i = 0; i < 40 && !le(a).equals("λ = 532 nm"); i++) Thread.sleep(300);
+        assertEquals("λ = 532 nm", le(a));
+        DocumentsContract.renameDocument(r, a, "laser.txt");
+        DocumentsContract.moveDocument(r, a, pasta, raiz);
+        String id = DocumentsContract.getDocumentId(a);
+        assertEquals("laser.txt", Central.de(c).cliente().ve(id).getString("nome"));
+        assertEquals("", Central.de(c).cliente().ve(id).optString("pai"));
+        assertTrue(DocumentsContract.deleteDocument(r, a));
+        assertTrue(Central.de(c).cliente().ve(id).optLong("lixo") > 0);
+
+        // o app Arquivos de verdade
+        sh("am start -a android.intent.action.VIEW -t vnd.android.document/root -d content://" + Documentos.QUEM + "/root/" + Documentos.RAIZ);
+        boolean achou = u.wait(Until.hasObject(By.textStartsWith("aula")), 20000);
+        captura("app-arquivos");
+        assertTrue("a nuvem no app Arquivos", achou);
+        sh("am start -n " + c.getPackageName() + "/.MainActivity");
+        u.wait(Until.hasObject(By.pkg(c.getPackageName())), 10000);
+
+        // desligar em Ajustes some com ela
+        toca("Ajustes");
+        ve("No app Arquivos do Android");
+        captura("ajustes-arquivos");
+        js("A.noArquivos()");
+        for (int i = 0; i < 20 && Central.de(c).noArquivos(); i++) Thread.sleep(300);
+        try (android.database.Cursor k = r.query(DocumentsContract.buildRootsUri(Documentos.QUEM), null, null, null, null)) {
+            assertEquals(0, k.getCount());
+        }
+        assertThrows(java.io.FileNotFoundException.class, () -> r.openInputStream(DocumentsContract.buildDocumentUri(Documentos.QUEM, video)));
+        js("A.noArquivos()");
+        for (int i = 0; i < 20 && !Central.de(c).noArquivos(); i++) Thread.sleep(300);
+    }
+
+    private void toque(String texto) throws Exception {
+        android.util.Log.i("FluxoTest", "toque: " + texto);
+        for (int i = 0; i < 12; i++) try {
+            UiObject2 b = u.wait(Until.findObject(By.text(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL))), 4000);
+            if (b == null) b = u.findObject(By.desc(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL)));
+            if (b != null) {
+                b.click();
+                Thread.sleep(700);
+                return;
+            }
+        } catch (androidx.test.uiautomator.StaleObjectException deNovo) { }
+        captura("faltou");
+        fail("não achei \"" + texto + "\" para tocar");
+    }
+
+    private void aparece(String texto) throws Exception {
+        boolean sim = u.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL))), 60000);
+        if (!sim) captura("faltou");
+        assertTrue("não apareceu " + texto, sim);
+    }
+
+    /** O Glaux e o Paperleaf de verdade, instalados ao lado, ligados à nuvem pelos botões deles. */
+    @Test public void appsUsamANuvem() throws Exception {
+        Servico s = new Servico(pasta("servidor"), Identidade.nova(), "Fold 4", Farol.PORTA, Farol.PORTA, new Servico.Dono() {
+            @Override public void avisa(String a, String b) { }
+            @Override public void mudou() { }
+        });
+        abre();
+        toca("Usar a nuvem");
+        ve("Criar uma nuvem nova");
+        Cliente cli = Central.de(c).cliente();
+        cli.cria(MESTRA, PAR);
+        cli.incluiServidor("drcloud:c?" + s.abreJanela().codigo().replace("-", "").trim() + "&127.0.0.1", "");
+        byte[] v = video();
+        cli.envia(new ByteArrayInputStream(v), "aula.webm", "", v.length, null);
+
+        sh("am start -n com.tiago.leitorpesquisa/.MainActivity");
+        toque("Configurações");
+        toque("Sincronização");
+        toque("Dr Cloud");
+        captura("glaux-antes");
+        toque("Usar o Dr Cloud");
+        aparece("Pronto: \\d.*");
+        captura("glaux-ligado");
+        assertTrue("dados do Glaux na nuvem", cli.listaDoApp("Glaux").length() > 0);
+        toque("Fechar");
+        toque("Curso.*");
+        toque("Anexar vídeo.*");
+        toque("Inserir do Dr Cloud");
+        toque("aula.webm.*");
+        toque("Guardar");
+        captura("glaux-video");
+        toque("Assistir ao vídeo aqui");
+        Thread.sleep(4000);
+        captura("glaux-video-tocando");
+        assertFalse("o vídeo não tocou", u.hasObject(By.textStartsWith("Não tocou")));
+        assertFalse("o vídeo não abriu", u.hasObject(By.desc("Assistir ao vídeo aqui")));
+
+        sh("am start -n com.tiago.paperleaf/.MainActivity");
+        toque("Só neste aparelho|Sincronização");
+        toque("Dr Cloud");
+        toque("Usar o Dr Cloud");
+        aparece("Última sincronização.*");
+        captura("paperleaf-ligado");
+        assertTrue("dados do Paperleaf na nuvem", cli.listaDoApp("Paperleaf").length() > 0);
+        // desligado no Dr Cloud, o Glaux perde o acesso na hora
+        sh("am start -n " + c.getPackageName() + "/.MainActivity");
+        js("A.ir('ajustes')||atualizaTela(true)");
+        ve("Apps ligados à nuvem");
+        captura("apps-ligados");
+        s.close();
     }
 
     @Test public void guardaOsArquivos() throws Exception {

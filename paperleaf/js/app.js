@@ -16,7 +16,7 @@ import * as LK from './links.js';
 import * as Sim from './simu.js';
 import { ligarArrasto } from './arrastar.js';
 import { V } from './pages.js';
-import { config, VERSAO } from './config.js';
+import { config, VERSAO, CAMINHOS, emUso, verCaminho } from './config.js';
 import { procurar } from './update.js';
 import { receberEnvios, resumoEnvios } from './inbox.js';
 import { $, esc, norm, pl, say, debounce } from './util.js';
@@ -206,17 +206,28 @@ const T = {
   sync: async () => {
     const d = Drive.ligado(), p = Pasta.status.state !== 'off'; if (!d && !p) { ir('config'); return; }
     // o navegador só pergunta uma coisa por toque: a permissão da pasta vem antes do login do Google
-    if (p) { await Pasta.P.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true }); if (!d) { avisar(r); return; } const g = await Drive.sincronizar(true); if (g.ok && r.ok) avisar({ ok: true, recebidos: r.recebidos + g.recebidos }); else { if (V.view === 'config') render(); say(r.ok ? 'A pasta do Syncthing está em dia. Google Drive: ' + g.msg : g.ok ? 'O Google Drive está em dia. Pasta: ' + r.msg : 'Não sincronizou. Pasta: ' + r.msg + ' Google Drive: ' + g.msg, 8000); } return; }
+    if (p) { await Pasta.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true }), nc = Pasta.status.meio === 'drcloud' ? 'Dr Cloud' : 'Pasta'; if (!d) { avisar(r); return; } const g = await Drive.sincronizar(true); if (g.ok && r.ok) avisar({ ok: true, recebidos: r.recebidos + g.recebidos }); else { if (V.view === 'config') render(); say(r.ok ? (nc === 'Pasta' ? 'A pasta do Syncthing' : 'O Dr Cloud') + ' está em dia. Google Drive: ' + g.msg : g.ok ? 'O Google Drive está em dia. ' + nc + ': ' + r.msg : 'Não sincronizou. ' + nc + ': ' + r.msg + ' Google Drive: ' + g.msg, 8000); } return; }
     await assumir(); await sincronizar();
   },
-  pastaEscolher: async () => { const r = await Pasta.escolher(); if (!r) return; if (r.msg) { say(r.msg, 9000); return; } await assumir(); render(); say('Pasta escolhida: ' + r.nome + '.', 5000); },
-  pastaTudo: async () => { await Pasta.P.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true, tudo: true }); if (V.view === 'config') render(); say(r.ok ? 'Pronto: ' + pl(r.artigos, 'artigo está', 'artigos estão') + ' na pasta, com notas, figuras e áudios.' + (r.faltam ? ' ' + pl(r.faltam, 'arquivo não foi, porque não está', 'arquivos não foram, porque não estão') + ' neste aparelho.' : '') + ' Agora espere o Syncthing copiar.' : 'Não enviou: ' + r.msg, 9000); },
-  pastaAgora: async () => { await Pasta.P.permissao(true); await assumir(); avisar(await Pasta.sincronizar({ interativo: true })); },
-  pastaParar: () => D.confirmar('Parar de usar a pasta?', 'Nada é apagado: os dados continuam neste aparelho e os arquivos continuam na pasta.', 'Parar', async () => { await assumir(); await Pasta.parar(); render(); }), ligarDrive: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); await sincronizar(); }, trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
+  caminho: k => { verCaminho(k); render(); },
+  usarDrcloud: () => soEste('drcloud', async () => {
+    const diz = t => { const m = $('#pastam'); if (m) m.textContent = t; }; document.querySelectorAll('#pasta .bar button').forEach(b => { b.disabled = true; });
+    await assumir(); const r = await Pasta.escolher('drcloud', diz); if (r?.msg) { render(); const m = $('#pastam'); if (m) m.textContent = r.msg; say(r.msg, 9000); return; }
+    if (Drive.ligado()) await Drive.desligar(); render(); avisar(await Pasta.sincronizar({ interativo: true }));
+  }),
+  pastaEscolher: () => soEste('syncthing', async () => { const r = await Pasta.escolher(); if (!r) return; if (r.msg) { say(r.msg, 9000); return; } await assumir(); if (Drive.ligado()) await Drive.desligar(); render(); say('Pasta escolhida: ' + r.nome + '.', 5000); }),
+  pastaTudo: async () => { const dc = Pasta.status.meio === 'drcloud'; await Pasta.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true, tudo: true }); if (V.view === 'config') render(); say(r.ok ? 'Pronto: ' + pl(r.artigos, 'artigo está', 'artigos estão') + (dc ? ' na sua nuvem' : ' na pasta') + ', com notas, figuras e áudios.' + (r.faltam ? ' ' + pl(r.faltam, 'arquivo não foi, porque não está', 'arquivos não foram, porque não estão') + ' neste aparelho.' : '') + (dc ? '' : ' Agora espere o Syncthing copiar.') : 'Não enviou: ' + r.msg, 9000); },
+  pastaAgora: async () => { await Pasta.permissao(true); await assumir(); avisar(await Pasta.sincronizar({ interativo: true })); },
+  pastaParar: () => D.confirmar(Pasta.status.meio === 'drcloud' ? 'Parar de usar o Dr Cloud?' : 'Parar de usar a pasta?', 'Nada é apagado: os dados continuam neste aparelho e ' + (Pasta.status.meio === 'drcloud' ? 'na sua nuvem.' : 'os arquivos continuam na pasta.'), 'Parar', async () => { await assumir(); await Pasta.parar(); render(); }), ligarDrive: () => soEste('drive', async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); const r = await Drive.sincronizar(true); if (Drive.ligado() && Pasta.status.state !== 'off') await Pasta.parar(); avisar(r); }), trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
   // o vídeo começa a tocar no lugar da miniatura
   yt: (v, b) => { if (navigator.onLine === false) { say('O vídeo precisa de internet.'); return; } const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + v + '?autoplay=1&rel=0&playsinline=1' + (+b.dataset.t ? '&start=' + b.dataset.t : ''); f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.title = 'Vídeo do YouTube'; b.replaceWith(f); },
   atualizarApp: () => procurar(VERSAO),
 };
+// ao ligar um caminho, o outro sai de uso neste aparelho, depois de perguntar
+async function soEste(k, f) {
+  const o = emUso().filter(x => x !== k); if (!o.length) return f();
+  D.confirmar('Trocar para ' + CAMINHOS[k] + '?', 'Este aparelho deixa de usar: ' + o.map(x => CAMINHOS[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo. Para os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar', () => { setTimeout(() => Promise.resolve(f()).catch(e => say(e.message, 7000))); });
+}
 async function sincronizar() { avisar(await Drive.sincronizar(true)); }
 function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está aqui em Configurações.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
 const fecharMenus = () => document.querySelectorAll('.menu>div:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
@@ -236,7 +247,7 @@ M.addEventListener('change', async e => {
   const v = e.target.value.trim();
   if (e.target.id === 'oak') { await S.setCfg({ oaKey: v }); say(v ? 'Chave guardada neste aparelho.' : 'Chave apagada.'); }
   else if (e.target.id === 'cid') await S.setCfg({ clientId: v });
-  else if (e.target.id === 'pauto') { const v = e.target.checked; await assumir(); await Pasta.automatica(v); say(v ? 'A pasta sincroniza sozinha.' : 'A pasta só sincroniza quando você tocar.'); }
+  else if (e.target.id === 'pauto') { const v = e.target.checked; await assumir(); await Pasta.automatica(v); say(v ? 'Sincroniza sozinho.' : 'Só sincroniza quando você tocar.'); }
   else if (e.target.id === 'nome') { await S.setNome(v); say('Nome guardado.'); }
   else if (e.target.id === 'tm') { if (v) localStorage.setItem('paperleaf-tema', v); else localStorage.removeItem('paperleaf-tema'); aplicarTema(); }
 });
@@ -302,8 +313,8 @@ let sou = null;
 // o botão do alto mostra o Drive; se só a pasta está ligada, ou se o Drive parou e a pasta está em dia, mostra a pasta
 function resumo() {
   const d = Drive.status, p = Pasta.status, f = s => ({ state: s.state, msg: s.msg, last: s.last });
-  if (d.state === 'off' && p.state !== 'off') return { ...f(p), pasta: 1 };
-  return ['error', 'login'].includes(d.state) && p.state === 'idle' && p.last && p.auto ? { ...f(d), salvo: 1 } : f(d);
+  if (d.state === 'off' && p.state !== 'off') return { ...f(p), pasta: 1, dc: p.meio === 'drcloud' };
+  return ['error', 'login'].includes(d.state) && p.state === 'idle' && p.last && p.auto ? { ...f(d), salvo: 1, dc: p.meio === 'drcloud' } : f(d);
 }
 const mostrar = s => { sou = resumo(); if (s.state === 'idle') completar(); pintar(sou); J.mandar({ t: 'st', s: sou }); };
 Drive.onStatus(mostrar);
@@ -311,7 +322,7 @@ Pasta.onStatus(s => { mostrar(s); const m = $('#pastam'); if (m && s.state === '
 J.ouvir('st', m => { pintar(m.s); if (m.s.state === 'idle') window.dispatchEvent(new Event('pl-blobs')); }); J.ouvir('oi', () => { if (sou) J.mandar({ t: 'st', s: sou }); });
 function pintar(s) {
   const b = $('#sync'), h = s.last ? new Date(s.last).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
-  b.dataset.s = s.salvo ? 'login' : s.state; const t = s.salvo ? 'Drive parou; pasta em dia' : s.pasta && s.state === 'idle' ? (h ? 'Pasta em dia às ' + h : 'Pasta ligada') : s.pasta && s.state === 'login' ? 'Liberar a pasta' : { off: 'Só neste aparelho', idle: h ? 'Sincronizado às ' + h : 'Drive ligado', busy: 'Sincronizando…', login: 'Entrar no Google', error: 'Não sincronizou' }[s.state];
+  b.dataset.s = s.salvo ? 'login' : s.state; const t = s.dc && s.salvo ? 'Drive parou; Dr Cloud em dia' : s.dc && s.state === 'idle' ? (h ? 'Dr Cloud em dia às ' + h : 'Dr Cloud ligado') : s.dc && s.state === 'login' ? 'Ligar o Dr Cloud' : s.salvo ? 'Drive parou; pasta em dia' : s.pasta && s.state === 'idle' ? (h ? 'Pasta em dia às ' + h : 'Pasta ligada') : s.pasta && s.state === 'login' ? 'Liberar a pasta' : { off: 'Só neste aparelho', idle: h ? 'Sincronizado às ' + h : 'Drive ligado', busy: 'Sincronizando…', login: 'Entrar no Google', error: 'Não sincronizou' }[s.state];
   b.querySelector('span').textContent = t; b.title = s.msg || t; b.setAttribute('aria-label', t);
 }
 

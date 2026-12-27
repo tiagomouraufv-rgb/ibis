@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
     private WebViewAssetLoader assetLoader;
     private static final String CHAVE = java.util.UUID.randomUUID().toString();   // só as páginas do app conseguem ler (/chave/)
     private final Pasta pasta = new Pasta(this, this::jsCallback);
+    private final DrCloud drcloud = new DrCloud(this, this::jsCallback);
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private byte[] pendingSaveBytes;
@@ -1016,6 +1017,7 @@ public class MainActivity extends Activity {
     // ---------- pontes chamadas pelo app (JavaScript) ----------
     private class Bridge {
         // ---------- pasta do Syncthing (Pasta.java) ----------
+        @JavascriptInterface public void drcloudPega(String id, boolean novo, String k) { if (CHAVE.equals(k)) drcloud.pega(id, novo); }
         @JavascriptInterface public String pastaNome(String k) { return CHAVE.equals(k) ? pasta.nome() : ""; }
         @JavascriptInterface public void pastaEscolher(String id, String k) { if (CHAVE.equals(k)) pasta.escolher(id); }
         @JavascriptInterface public void pastaAceitar(String k) { if (CHAVE.equals(k)) pasta.aceitar(); }
@@ -1409,7 +1411,7 @@ public class MainActivity extends Activity {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (ActivityNotFoundException e) {
-            toast(url.startsWith("obsidian:") ? "O app do Obsidian não está instalado." : "Nenhum app abre este endereço.");
+            toast(url.startsWith("obsidian:") ? "O app do Obsidian não está instalado." : url.startsWith("drcloud:") ? "O Dr Cloud não está instalado neste aparelho." : "Nenhum app abre este endereço.");
         }
     }
 
@@ -1525,6 +1527,7 @@ public class MainActivity extends Activity {
         io.shutdown();
         closePage();
         pasta.fim();
+        drcloud.fim();
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }

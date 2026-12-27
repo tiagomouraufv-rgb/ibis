@@ -213,6 +213,7 @@ const T = {
       <div class="botoes">${a.situacao === 'nova' ? b('atualiza', 'Atualizar agora', 'pri') : b('procuraAtualizacao', 'Procurar atualização', '', /procurando|baixando|instalando/.test(a.situacao) ? 'disabled' : '')}</div></div>
       ${permissoes()}
       ${e.apps ? `<div class="cartao"><b>Apps ligados à nuvem</b>${e.apps.length ? e.apps.map(x => `<div class="linha" style="margin-top:10px"><div class="cresce">${E(x.app)}<br><small>desde ${dia(x.desde)}${x.visto ? ' · ' + faz(x.visto) : ''}</small></div>${b('desligaApp:' + x.id, 'Desligar')}</div>`).join('') : `<p class="m">Para usar, abra o Glaux ou o Paperleaf neste aparelho, vá em Configurações, Sincronização, e escolha Dr Cloud.</p>`}${S.inicio && S.inicio.sim !== undefined ? `<div class="linha" style="margin-top:14px"><div class="cresce">${S.inicio.sim ? 'O Dr Cloud abre junto com o Windows.' : 'O Dr Cloud só funciona depois que você o abre.'}</div>${b('inicio', S.inicio.sim ? 'Não abrir sozinho' : 'Abrir junto com o Windows')}</div>` : ''}</div>` : ''}
+      ${S.noArquivos ? `<div class="cartao"><b>No app Arquivos do Android</b><div class="linha"><div class="cresce"><p class="m">${S.noArquivos.sim ? 'A sua nuvem aparece como "Dr Cloud" no app Arquivos e no "Abrir" e "Salvar em" dos outros apps. Cada app só recebe o que você escolher. Apagar por lá manda para a lixeira.' : 'Desligado: a nuvem só abre por este app, pelo Glaux e pelo Paperleaf.'}</p></div>${b('noArquivos', S.noArquivos.sim ? 'Desligar' : 'Ligar')}</div></div>` : ''}
       <div class="cartao"><b>Fora de casa</b><p class="m">Ligue a Rede Mesh da NordVPN (ou o Tailscale) neste aparelho e nos servidores, com a mesma conta. Depois, abra o Dr Cloud uma vez em casa, com tudo ligado: ele guarda o endereço sozinho. Já está fora? Em Aparelhos, toque em Opções no servidor e em Digitar o endereço.</p></div>
       ${e.naNuvem ? `<div class="cartao"><b>Sair da nuvem</b><p class="m">Desliga este aparelho e apaga o que o app guarda nele. Os arquivos da nuvem continuam nos servidores.</p>${b('sair', 'Sair neste aparelho', 'risco')}</div>` : ''}</div>`;
   },
@@ -340,6 +341,7 @@ async function atualizaTela(forca) {
     if (S.arq) try { S.arq = await api('ve', { id: S.arq.id }); } catch (e) { S.arq = null; }
     if (S.tela === 'aparelhos' || S.tela === 'seguranca') S.apa = await api('aparelhos');
     if (S.tela === 'ajustes' && S.est.sistema === 'PC') S.inicio = await api('inicio');
+    if (S.tela === 'ajustes' && S.est.sistema === 'Android') S.noArquivos = await api('noArquivos');
     if (S.tela === 'backup' && !S.rest) S.hds = await api('hds');
     if (S.tela === 'seguranca' && (!S.reg || forca)) S.reg = await api('registro');
     for (const t of S.est.tarefas) if (t.acabou && !t.erro) { // deu certo: o aviso some sozinho
@@ -623,6 +625,7 @@ const A = {
     const c = await pergunta({ titulo: 'Trocar a senha mestra', campos: [{ n: 'atual', r: 'Senha mestra atual', t: 'password' }].concat(camposSenhas), sim: 'Trocar', fazendo: 'Trocando…', faz: v => { confereSenhas(v); return api('trocaSenhas', { atual: v.atual, mestra: v.mestra, pareamento: v.pareamento }); } });
     if (c) await mostraRecuperacao(c.recuperacao);
   },
+  noArquivos: () => api('noArquivos', { sim: !S.noArquivos.sim }),
   inicio: () => api('inicio', { sim: !S.inicio.sim }),
   async desligaApp(id) {
     const x = S.est.apps.find(y => y.id === id);

@@ -25,8 +25,8 @@ export function pintaSync(b) {
   const dr = SY.syncStatus(), pa = PA.statusPasta();
   // só a pasta ligada: o botão mostra a pasta. As duas: mostra o Drive, a não ser que ele falhe e a pasta esteja em dia
   const falhou = ['error', 'login'].includes(dr.state), so = dr.state === 'off' && pa.state !== 'off', salvo = falhou && pa.state === 'idle' && pa.last && pa.auto;
-  const st = so ? pa : dr;
-  const label = salvo ? 'Drive parou; pasta em dia' : so && st.state === 'idle' ? (st.last ? 'Sincronizado pela pasta' : 'Sincronizar pela pasta') : { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
+  const st = so ? pa : dr, dc = pa.meio === 'drcloud';
+  const label = salvo && dc ? 'Drive parou; Dr Cloud em dia' : so && dc && st.state === 'idle' ? (st.last ? 'Sincronizado com o Dr Cloud' : 'Sincronizar com o Dr Cloud') : salvo ? 'Drive parou; pasta em dia' : so && st.state === 'idle' ? (st.last ? 'Sincronizado pela pasta' : 'Sincronizar pela pasta') : { off: 'Sincronizar (desligada)', idle: 'Sincronizado', busy: 'Sincronizando…', error: 'Erro na sincronização', login: 'Toque para sincronizar' }[st.state] || 'Sincronizar';
   clear(b);
   b.dataset.state = salvo ? 'login' : st.state;
   b.title = st.msg || (st.last ? 'Última: ' + new Date(st.last).toLocaleString('pt-BR') : '');
@@ -37,10 +37,10 @@ export async function clicaSync() {
   if (!drive && !pasta) return openSettings('sync');
   let feito = false; const erros = [];
   // o navegador só pergunta uma coisa por toque: primeiro a permissão da pasta, que não abre janela quando já foi dada
-  if (pasta) try { await PA.sincronizarPasta({ interativo: true }); feito = true; } catch (e) { erros.push([e, 'Pasta: ']); }
+  if (pasta) try { await PA.sincronizarPasta({ interativo: true }); feito = true; } catch (e) { erros.push([e, PA.statusPasta().meio === 'drcloud' ? 'Dr Cloud: ' : 'Pasta: ']); }
   if (drive) try { const r = await SY.syncNow({ interactive: true }); if (r && !r.skipped) feito = true; } catch (e) { erros.push([e, pasta ? 'Google Drive: ' : '']); }
   if (!erros.length) { if (feito) toast('Sincronizado.'); return; }
-  toast((feito ? (drive && pasta && erros[0][1] === 'Google Drive: ' ? 'A pasta do Syncthing está em dia. ' : 'O Drive está em dia. ') : '') + erros.map(([e, t]) => t + e.message).join(' '), 7000);
+  toast((feito ? (drive && pasta && erros[0][1] === 'Google Drive: ' ? (PA.statusPasta().meio === 'drcloud' ? 'O Dr Cloud está em dia. ' : 'A pasta do Syncthing está em dia. ') : 'O Drive está em dia. ') : '') + erros.map(([e, t]) => t + e.message).join(' '), 7000);
   if (erros.some(([e]) => e.code === 'noclient')) openSettings('sync');
 }
 
@@ -205,7 +205,7 @@ export class Library {
       if (kind === 'video' && !list.length && this.area !== 'curso') continue;
       const col = h('section.libcol', h('h2.libcolh', icon(ic, 18), h('span', label), h('span.muted', String(list.length))));
       const sc = h('div.libcolscroll');
-      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'video' ? 'Nenhum vídeo. Use “Anexar vídeo” (OneDrive ou YouTube).' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
+      if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'video' ? 'Nenhum vídeo. Use “Anexar vídeo” (Dr Cloud, OneDrive ou YouTube).' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
       for (const d of list) sc.appendChild(this.row(d));
       col.appendChild(sc);
       cols.appendChild(col);
