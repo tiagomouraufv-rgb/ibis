@@ -322,9 +322,15 @@ public class FluxoTest {
         for (int i = 0; i < 20 && !Central.de(c).noArquivos(); i++) Thread.sleep(300);
     }
 
+    /** O Android às vezes entrega ao teste uma cópia velha da tela, sem o que a página acabou de mostrar. */
+    private void rele() {
+        if (android.os.Build.VERSION.SDK_INT >= 34) in.getUiAutomation().clearCache();
+    }
+
     private void toque(String texto) throws Exception {
         android.util.Log.i("FluxoTest", "toque: " + texto);
         for (int i = 0; i < 12; i++) try {
+            rele();
             UiObject2 b = u.wait(Until.findObject(By.text(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL))), 4000);
             if (b == null) b = u.findObject(By.desc(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL)));
             if (b != null) {
@@ -369,7 +375,11 @@ public class FluxoTest {
     }
 
     private void aparece(String texto) throws Exception {
-        boolean sim = u.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL))), 60000);
+        boolean sim = false;
+        for (int i = 0; i < 15 && !sim; i++) {
+            rele();
+            sim = u.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile(texto, java.util.regex.Pattern.DOTALL))), 4000);
+        }
         if (!sim) captura("faltou");
         assertTrue("não apareceu " + texto + (sim ? "" : ". Na tela: " + naTela()), sim);
     }
