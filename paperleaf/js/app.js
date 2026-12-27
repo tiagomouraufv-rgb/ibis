@@ -210,23 +210,23 @@ const T = {
     await assumir(); await sincronizar();
   },
   caminho: k => { verCaminho(k); render(); },
-  usarDrcloud: () => soEste('drcloud', async () => {
+  usarDrcloud: () => soEste('drcloud', async trocar => {
     const diz = t => { const m = $('#pastam'); if (m) m.textContent = t; }; document.querySelectorAll('#pasta .bar button').forEach(b => { b.disabled = true; });
     await assumir(); const r = await Pasta.escolher('drcloud', diz); if (r?.msg) { render(); const m = $('#pastam'); if (m) m.textContent = r.msg; say(r.msg, 9000); return; }
-    if (Drive.ligado()) await Drive.desligar(); render(); avisar(await Pasta.sincronizar({ interativo: true }));
+    if (trocar) await Drive.desligar(); render(); avisar(await Pasta.sincronizar({ interativo: true }));
   }),
-  pastaEscolher: () => soEste('syncthing', async () => { const r = await Pasta.escolher(); if (!r) return; if (r.msg) { say(r.msg, 9000); return; } await assumir(); if (Drive.ligado()) await Drive.desligar(); render(); say('Pasta escolhida: ' + r.nome + '.', 5000); }),
+  pastaEscolher: () => soEste('syncthing', async trocar => { const r = await Pasta.escolher(); if (!r) return; if (r.msg) { say(r.msg, 9000); return; } await assumir(); if (trocar && Drive.ligado()) await Drive.desligar(); render(); say('Pasta escolhida: ' + r.nome + '.', 5000); }),
   pastaTudo: async () => { const dc = Pasta.status.meio === 'drcloud'; await Pasta.permissao(true); await assumir(); const r = await Pasta.sincronizar({ interativo: true, tudo: true }); if (V.view === 'config') render(); say(r.ok ? 'Pronto: ' + pl(r.artigos, 'artigo está', 'artigos estão') + (dc ? ' na sua nuvem' : ' na pasta') + ', com notas, figuras e áudios.' + (r.faltam ? ' ' + pl(r.faltam, 'arquivo não foi, porque não está', 'arquivos não foram, porque não estão') + ' neste aparelho.' : '') + (dc ? '' : ' Agora espere o Syncthing copiar.') : 'Não enviou: ' + r.msg, 9000); },
   pastaAgora: async () => { await Pasta.permissao(true); await assumir(); avisar(await Pasta.sincronizar({ interativo: true })); },
-  pastaParar: () => D.confirmar(Pasta.status.meio === 'drcloud' ? 'Parar de usar o Dr Cloud?' : 'Parar de usar a pasta?', 'Nada é apagado: os dados continuam neste aparelho e ' + (Pasta.status.meio === 'drcloud' ? 'na sua nuvem.' : 'os arquivos continuam na pasta.'), 'Parar', async () => { await assumir(); await Pasta.parar(); render(); }), ligarDrive: () => soEste('drive', async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); const r = await Drive.sincronizar(true); if (Drive.ligado() && Pasta.status.state !== 'off') await Pasta.parar(); avisar(r); }), trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
+  pastaParar: () => D.confirmar(Pasta.status.meio === 'drcloud' ? 'Parar de usar o Dr Cloud?' : 'Parar de usar a pasta?', 'Nada é apagado: os dados continuam neste aparelho e ' + (Pasta.status.meio === 'drcloud' ? 'na sua nuvem.' : 'os arquivos continuam na pasta.'), 'Parar', async () => { await assumir(); await Pasta.parar(); render(); }), ligarDrive: () => soEste('drive', async trocar => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); const r = await Drive.sincronizar(true); if (trocar && Drive.ligado()) await Pasta.parar(); avisar(r); }), trocarConta: async () => { await assumir(); if ($('#cid')) await S.setCfg({ clientId: $('#cid').value.trim() }); avisar(await Drive.trocarConta()); }, desligarDrive: async () => { await assumir(); await Drive.desligar(); render(); say('Desligado neste aparelho. Nada foi apagado do Drive.'); },
   // o vídeo começa a tocar no lugar da miniatura
   yt: (v, b) => { if (navigator.onLine === false) { say('O vídeo precisa de internet.'); return; } const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + v + '?autoplay=1&rel=0&playsinline=1' + (+b.dataset.t ? '&start=' + b.dataset.t : ''); f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.title = 'Vídeo do YouTube'; b.replaceWith(f); },
   atualizarApp: () => procurar(VERSAO),
 };
 // ao ligar um caminho, o outro sai de uso neste aparelho, depois de perguntar
 async function soEste(k, f) {
-  const o = emUso().filter(x => x !== k); if (!o.length) return f();
-  D.confirmar('Trocar para ' + CAMINHOS[k] + '?', 'Este aparelho deixa de usar: ' + o.map(x => CAMINHOS[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo. Para os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar', () => { setTimeout(() => Promise.resolve(f()).catch(e => say(e.message, 7000))); });
+  const l = emUso(), o = l.filter(x => x !== k); if (!o.length || l.includes(k)) return f(false);      // entrar de novo no caminho em uso não mexe no outro
+  D.confirmar('Trocar para ' + CAMINHOS[k] + '?', 'Este aparelho deixa de usar: ' + o.map(x => CAMINHOS[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo. Para os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar', () => { setTimeout(() => Promise.resolve(f(true)).catch(e => say(e.message, 7000))); });
 }
 async function sincronizar() { avisar(await Drive.sincronizar(true)); }
 function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está aqui em Configurações.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }

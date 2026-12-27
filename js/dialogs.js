@@ -499,10 +499,11 @@ function rmPane() {
 // Aba Sincronização: um caminho por vez em cada aparelho
 const CAMINHOS = [['drive', 'Google Drive'], ['drcloud', 'Dr Cloud'], ['syncthing', 'Syncthing']], NOME_CAMINHO = Object.fromEntries(CAMINHOS);
 const emUso = () => { const p = PA.statusPasta(), l = []; if (SY.syncStatus().state !== 'off') l.push('drive'); if (p.state !== 'off') l.push(p.meio === 'drcloud' ? 'drcloud' : 'syncthing'); return l; };
-// antes de ligar um caminho, pergunta se pode desligar o outro neste aparelho
+// antes de ligar um caminho, pergunta se pode desligar o outro neste aparelho.
+// Entrar de novo num caminho que já estava em uso não mexe no outro. Devolve null (desistiu) ou se é para trocar
 async function soEste(c) {
-  const outros = emUso().filter(x => x !== c); if (!outros.length) return true;
-  return confirmBox('Trocar para ' + NOME_CAMINHO[c] + '?', 'Este aparelho deixa de usar: ' + outros.map(x => NOME_CAMINHO[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo.\n\nPara os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar');
+  const l = emUso(), outros = l.filter(x => x !== c); if (!outros.length || l.includes(c)) return { trocar: false };
+  return await confirmBox('Trocar para ' + NOME_CAMINHO[c] + '?', 'Este aparelho deixa de usar: ' + outros.map(x => NOME_CAMINHO[x]).join(' e ') + '. Nada é apagado: os dados continuam aqui e no caminho antigo.\n\nPara os aparelhos continuarem iguais, escolha o mesmo caminho em todos.', 'Trocar') ? { trocar: true } : null;
 }
 async function desligarOutros(c) { if (c !== 'drive' && SY.syncStatus().state !== 'off') await SY.disableSync(); if (c === 'drive' && PA.statusPasta().state !== 'off') await PA.pararPasta(); }
 function syncPane(inp, f) {
@@ -526,9 +527,9 @@ function drcloudPane() {
   const faz = async f => { if (ocupado) return; ocupado = true; pinta(); try { await f(); } catch (e) { diz(e.message); } ocupado = false; pinta(); };
   const vai = async tudo => { const r = await PA.sincronizarPasta({ interativo: true, tudo, diz }); diz('Pronto: ' + r.docs + (r.docs === 1 ? ' documento está' : ' documentos estão') + ' na sua nuvem, com as anotações, o Digest e os projetos.' + (r.faltam ? ' ' + r.faltam + (r.faltam === 1 ? ' arquivo não está neste aparelho nem na nuvem.' : ' arquivos não estão neste aparelho nem na nuvem.') + ' Sincronize também o aparelho que os tem.' : '')); };
   const ligar = () => faz(async () => {
-    if (!await soEste('drcloud')) return;
+    const e = await soEste('drcloud'); if (!e) return;
     const r = await PA.escolherPasta('drcloud', diz); if (!r) return; if (r.msg) { diz(r.msg); return; }
-    await desligarOutros('drcloud'); await vai();
+    if (e.trocar) await desligarOutros('drcloud'); await vai();
   });
   const pinta = () => {
     const p = PA.statusPasta(), on = p.state !== 'off' && p.meio === 'drcloud', B = (cls, txt, f) => h('button.' + cls, { type: 'button', disabled: ocupado, onclick: f }, txt);
@@ -564,9 +565,9 @@ function drivePane(inp, f) {
       stt.msg && stt.state !== 'idle' ? h('p.muted', stt.msg) : '');
     const go = async () => {
       if (f.syncClientId) await S.setSettings({ syncClientId: f.syncClientId.value.trim() });
-      if (!await soEste('drive')) return;
+      const e = await soEste('drive'); if (!e) return;
       out.textContent = 'Conectando…';
-      try { const r = await SY.enableSync(); await desligarOutros('drive'); out.textContent = 'Pronto: ' + r.up + ' envio(s), ' + r.down + ' recebimento(s), ' + r.files + ' arquivo(s).'; }
+      try { const r = await SY.enableSync(); if (e.trocar) await desligarOutros('drive'); out.textContent = 'Pronto: ' + r.up + ' envio(s), ' + r.down + ' recebimento(s), ' + r.files + ' arquivo(s).'; }
       catch (e) { out.textContent = e.message; }
       render();
     };
@@ -596,9 +597,9 @@ function pastaPane() {
     out.textContent = 'Pronto: ' + r.docs + (r.docs === 1 ? ' documento está' : ' documentos estão') + ' na pasta, com as anotações, o Digest e os projetos.' + (r.faltam ? ' Atenção: ' + r.faltam + (r.faltam === 1 ? ' arquivo não foi, porque não está neste aparelho.' : ' arquivos não foram, porque não estão neste aparelho.') + ' Repita o envio no aparelho que os tem.' : '') + ' Agora espere o Syncthing copiar.';
   });
   const escolher = () => faz(async () => {
-    if (!await soEste('syncthing')) return;
+    const e = await soEste('syncthing'); if (!e) return;
     const r = await PA.escolherPasta(); if (!r) return; if (r.msg) { out.textContent = r.msg; return; }
-    await desligarOutros('syncthing');
+    if (e.trocar) await desligarOutros('syncthing');
     out.textContent = 'Pasta escolhida: ' + r.nome + '.' + (r.marca ? '' : ' Não vi a marca do Syncthing nela. Confira no Syncthing se esta pasta está compartilhada.') + ' Toque em “Enviar tudo para a pasta”.';
   });
   const pinta = () => {
