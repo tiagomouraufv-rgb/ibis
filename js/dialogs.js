@@ -289,11 +289,11 @@ export async function openSectionBriefing(doc) {
 export async function openProjectsDialog(doc) {
   const area = S.naArea(doc, S.area()) ? S.area() : S.areaOf(doc), todos = await S.projects();
   const projs = todos.filter(p => S.areaOf(p) === area);
-  const set = new Set(doc.projects || []);
+  const set = new Set(doc.projects || []), curso = area === 'curso';
   const list = h('div');
   const render = () => {
     clear(list);
-    if (!projs.length) list.appendChild(h('p.muted', 'Nenhum projeto ainda. Crie um abaixo.'));
+    if (!projs.length) list.appendChild(h('p.muted', curso ? 'Nenhum tema ainda. Crie um abaixo.' : 'Nenhum projeto ainda. Crie um abaixo.'));
     for (const p of projs) {
       const i = h('input', { type: 'checkbox' }); i.checked = set.has(p.id);
       i.addEventListener('change', () => { if (i.checked) set.add(p.id); else set.delete(p.id); });
@@ -301,8 +301,8 @@ export async function openProjectsDialog(doc) {
     }
   };
   render();
-  const nn = h('input', { type: 'text', placeholder: 'Novo projeto (ex.: Artigo 2)' });
-  modal('Projetos de “' + S.docTitle(doc) + '”', h('div', list, h('div.inrow', nn, h('button.sbtn', { type: 'button', onclick: async () => {
+  const nn = h('input', { type: 'text', placeholder: curso ? 'Novo tema (ex.: Óptica Física)' : 'Novo projeto (ex.: Artigo 2)' });
+  modal((curso ? 'Temas de “' : 'Projetos de “') + S.docTitle(doc) + '”', h('div', list, h('div.inrow', nn, h('button.sbtn', { type: 'button', onclick: async () => {
     const n = nn.value.trim(); if (!n) return;
     const p = await S.saveProject({ name: n, area }); projs.push(p); set.add(p.id); nn.value = ''; render();
   } }, '+ Criar'))), [

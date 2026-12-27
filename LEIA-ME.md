@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.3.0
+# Glaux Alexandria 2.4.0
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,11 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Novo na 2.4.0:** no **Curso**, os projetos viraram **temas** e as pastas viraram **páginas** (Biblioteca e Pessoal continuam com projetos e pastas). Nada foi convertido nem copiado: é o mesmo conteúdo, com página inicial.
+  - **Tema:** capa, resumo, nota inicial, páginas em lista ou quadro, e abas com todo o material, as equações e as pendências das notas, o Digest e o “Para ler”.
+  - **Página:** situação, aula, etiquetas, resumo, quantas notas você quiser, post-its e os botões para anexar PDF, caderno, texto, HTML e vídeo, ou trazer algo que já está no Glaux.
+  - **Post-it** igual ao do Paperleaf: solto, arrastável, transparente quando tampa um texto. **LaTeX** em resumos, notas e post-its. Numa nota, a tecla `/` em linha vazia mostra o que inserir.
+  - Apagar uma página não apaga documentos, notas nem post-its: eles sobem para a página de cima.
 - **Novo na 2.3.0:** **Dr Cloud**, a sua nuvem nos seus celulares, como caminho da sincronização. Em Configurações ▸ Sincronização há uma chave com **Google Drive**, **Dr Cloud** e **Syncthing**: um por vez em cada aparelho, e trocar não apaga nada. No texto, o botão **Anexar vídeo** ganhou **Inserir do Dr Cloud**: o vídeo toca dentro da nota, direto da nuvem, sem baixar; outros arquivos entram como link. Precisa do Dr Cloud 0.4 neste aparelho.
 - **Novo na 2.2.0:** **etiquetas nos cadernos do reMarkable**: **Leitor** manda o caderno para a Biblioteca, **Curso** para o Curso e **Pessoal** para o Pessoal. O caderno enviado daqui já chega lá com a etiqueta da parte onde está; trocar a etiqueta lá, ou a parte aqui, muda dos dois lados. Editar o mesmo caderno nos dois aparelhos antes de sincronizar não apaga mais nada, e o caderno que volta fica na pasta em que estava no reMarkable. Precisa do `sync.sh` novo (`timarkable/remarkable`).
 - **Novo na 2.1.0:** **sincronizar por uma pasta do Syncthing**, sem o Google (Configurações ▸ Sincronização). O botão **Enviar tudo para a pasta** grava PDFs, cadernos, textos, vídeos, HTML, anotações, áudios, Digest e projetos; o Syncthing copia a pasta para os outros aparelhos, e cada um junta com o que tem. Pode ficar ligada junto com o Google Drive ou sozinha. Também corrige o **ícone** do app instalado pelo Chrome no computador, que ficava com o desenho antigo. Combina com o Paperleaf 1.8.0.

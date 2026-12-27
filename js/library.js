@@ -18,6 +18,7 @@ import { aoMudarIndice } from './plindex.js';
 import { NOME, MIME_DOC, trocador, levar, levarProjeto } from './partes.js';
 import { arrastaLinha } from './dnd.js';
 import { soBiblioteca } from './form.js';
+import { Temas } from './temas.js';
 
 
 // botão Sincronizar (biblioteca e tela inicial)
@@ -55,10 +56,11 @@ export class Library {
     this.area = 'biblioteca';
     this.mem = {};   // onde você estava em cada parte
     this.root = h('div.screen.library');
+    this.temas = new Temas(this);   // no Curso, projeto é tema e pasta é página
     Object.assign(this, VISTA());   // view: todos | projeto:<id> | gravacoes | lerdepois
     this.q = '';
     S.on('docs', () => { if (this.root.isConnected && !guardandoCapa) this.renderMain(); });
-    S.on('projects', () => { if (this.root.isConnected) this.render(); });
+    S.on('projects', () => { if (this.root.isConnected) { if (this.temas.ligado && this.main) { this.renderNav(); this.renderMain(); } else this.render(); } });
     S.on('readLater', () => { if (this.root.isConnected && (this.view === 'lerdepois' || this.ptab === 'ler')) this.renderMain(); });
     aoMudarIndice(() => { if (this.root.isConnected && !guardandoCapa) this.renderMain(); });
     for (const e of ['sync', 'pasta']) S.on(e, () => this.paintSync());
@@ -89,7 +91,7 @@ export class Library {
   }
 
   async renderNav() {
-    const n = this.nav; clear(n);
+    const projs = await this.projetos(), n = this.nav; clear(n);
     const item = (id, ic, label, extra) => h('button.navitem', { type: 'button', 'aria-pressed': String(this.view === id), onclick: () => { this.view = id; this.q = ''; n.classList.remove('open'); this.renderNav(); this.renderMain(); } }, icon(ic, 20), h('span.grow', label), extra || null);
     const so = soBiblioteca(), marca = h('img', { src: 'icons/glaux/' + (so ? 'logo-claro' : 'logo-escuro') + '.webp', alt: 'Glaux Alexandria', width: 900, height: 327 });
     n.append(so ? h('div.brand', marca) : h('button.brand', { type: 'button', title: 'Tela inicial', onclick: () => this.app.showInicio() }, marca));
@@ -98,35 +100,50 @@ export class Library {
       item('todos', 'library', NOME[this.area]),
       h('button.navitem', { type: 'button', onclick: () => this.app.showDigest() }, icon('digest', 20), h('span.grow', 'Digest')),
       item('gravacoes', 'mic', 'Gravações'),
-      item('lerdepois', 'bookmark', 'Ler depois'),
-      h('div.navhead', h('span', 'PROJETOS'), btn('plus', '', async () => { const name = await promptBox('Novo projeto', 'Nome do projeto', '', 'Criar'); if (name && name.trim()) { const p = await S.saveProject({ name: name.trim() }); this.view = 'projeto:' + p.id; this.render(); } }, { iconOnly: true, title: 'Novo projeto', cls: 'ibtn small' })));
-    for (const p of await this.projetos()) n.appendChild(item('projeto:' + p.id, 'folder', p.name));
+      item('lerdepois', 'bookmark', 'Ler depois'));
+    if (this.area === 'curso') this.temas.arvore(n, projs);
+    else n.append(h('div.navhead', h('span', 'PROJETOS'), btn('plus', '', async () => { const name = await promptBox('Novo projeto', 'Nome do projeto', '', 'Criar'); if (name && name.trim()) { const p = await S.saveProject({ name: name.trim() }); this.view = 'projeto:' + p.id; this.render(); } }, { iconOnly: true, title: 'Novo projeto', cls: 'ibtn small' })));
+    if (this.area !== 'curso') for (const p of projs) n.appendChild(item('projeto:' + p.id, 'folder', p.name));
     this.syncBtn = h('button.navitem.syncitem', { type: 'button', onclick: () => clicaSync() });
     this.paintSync();
     n.append(h('div.grow'), this.syncBtn, h('button.navitem', { type: 'button', onclick: () => openSettings() }, icon('gear', 20), h('span.grow', 'Configurações')));
   }
 
   async renderMain() {
-    const m = this.main; if (!m) return;
-    const vez = this.vez = (this.vez || 0) + 1, titulo = await this.title();
+    const m = this.main, t = this.temas; if (!m) return;
+    if (t.escrevendo && t.ligado && t.feita === t.chave) return;   // escrevendo uma nota: nada redesenha por cima
+    await t.fechar();
+    const vez = this.vez = (this.vez || 0) + 1;
+    if (t.ligado) return t.tela(m, vez);
+    const titulo = await this.title();
     if (vez !== this.vez || m !== this.main) return;   // já tem outro desenho mais novo a caminho
     clear(m);
+    const cab = await this.cabecalho(h('h1', titulo), true);
+    m.append(...cab.partes);
+    await this.renderBody(cab.body);
+  }
+
+  // cabeçalho de todas as telas: menu, título (ou caminho), novo, dividir e busca
+  async cabecalho(titulo, novo) {
     const search = h('input', { type: 'search', placeholder: 'Buscar em ' + NOME[this.area] + ': títulos, texto dos PDFs, notas, Digest…', value: this.q });
     const fileIn = h('input', { type: 'file', accept: 'application/pdf,.pdf,.djvu,.djv,image/vnd.djvu,image/x-djvu,.md,.markdown,.txt,text/markdown,text/plain,image/*,.html,.htm,text/html', multiple: true, style: { display: 'none' } });
     fileIn.addEventListener('change', () => this.app.importFiles([...fileIn.files], this.view.startsWith('projeto:') ? this.view.slice(8) : null));
-    m.append(h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), h('h1', titulo), h('div.grow'),
-      h('div.newgroup', { role: 'group', 'aria-label': 'Novo' },
+    const body = h('div.lbody');
+    const partes = [h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), titulo, novo ? h('div.grow') : null,
+      !novo ? null : h('div.newgroup', { role: 'group', 'aria-label': 'Novo' },
         h('button.ng', { type: 'button', title: 'Abrir PDF, DjVu ou .md', 'aria-label': 'Abrir PDF, DjVu ou .md', onclick: () => fileIn.click() }, icon('plus', 18), h('span', 'Abrir PDF, DjVu ou .md')),
         h('button.ng', { type: 'button', title: 'Novo texto', 'aria-label': 'Novo texto', onclick: () => this.newText() }, icon('text', 18), h('span', 'Novo texto')),
         h('button.ng', { type: 'button', title: 'Novo caderno', 'aria-label': 'Novo caderno', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno')),
         h('button.ng', { type: 'button', title: 'Abrir HTML', 'aria-label': 'Abrir HTML', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML')),
         this.area === 'curso' ? h('button.ng', { type: 'button', title: 'Anexar vídeo', 'aria-label': 'Anexar vídeo', onclick: () => this.newVideo() }, icon('video', 18), h('span', 'Anexar vídeo')) : null),
       this.app.split || soBiblioteca() ? null : h('button.sbtn.divide', { type: 'button', title: 'Dividir a tela', 'aria-label': 'Dividir a tela', onclick: () => this.app.dividirPartes(this.area) }, icon('split', 18)), fileIn),
-      h('div.lsearch', h('div.searchbox', icon('search', 18), search)));
-    const body = h('div.lbody');
-    m.appendChild(body);
-    search.addEventListener('input', debounce(() => { this.q = search.value; this.renderBody(body); }, 350));
-    await this.renderBody(body);
+      h('div.lsearch', h('div.searchbox', icon('search', 18), search)), body];
+    search.addEventListener('input', debounce(async () => {
+      this.q = search.value;
+      if (this.temas.ligado && this.q.trim().length < 2) { await this.temas.fechar(); clear(body); const f = await this.temas.desenhar(body, await this.temas.tema()); if (f) f(); return; }
+      this.renderBody(body);
+    }, 350));
+    return { partes, body };
   }
 
   async title() {
@@ -186,23 +203,27 @@ export class Library {
     for (const a of all) { annCount.set(a.docId, (annCount.get(a.docId) || 0) + 1); annEdit.set(a.docId, Math.max(annEdit.get(a.docId) || 0, a.updated || a.created || 0)); }
     this.annCount = annCount; this.annEdit = annEdit;
     if (proj) return this.renderProject(body, proj, docs);
-    if (!docs.length) {
+    const todos = docs.filter(d => !d.nota || this.area !== 'curso');
+    let temas = [];
+    if (this.area === 'curso') { temas = await this.projetos(); docs = await this.temas.inicio(body, docs, temas); }
+    if (!docs.length && !temas.length) {
       body.appendChild(h('div.empty', h('p', 'Nenhum documento ainda.'),
         h('p.muted', 'Toque em “Abrir PDF”, “Novo texto” ou “Novo caderno”. O seletor do Android mostra o tablet, o Google Drive e o OneDrive.')));
       return;
     }
     // continuar lendo: os últimos abertos
-    const recent = docs.filter(d => d.opened).sort((a, b) => b.opened - a.opened).slice(0, 4);
+    const recent = todos.filter(d => d.opened).sort((a, b) => b.opened - a.opened).slice(0, 4);
     if (recent.length) {
       body.appendChild(h('div.flabel', 'CONTINUAR'));
       body.appendChild(h('div.resume', recent.map(d => h('button.resumecard', { type: 'button', onclick: () => this.app.openDoc(d.id) },
         icon(kindIcon(d), 18), h('span.clamp', S.docTitle(d)), h('span.muted', resumeWhere(d))))));
     }
+    if (temas.length) { if (!docs.length) return; body.appendChild(h('div.t-cab', h('h2', 'Fora dos temas'))); }
     // biblioteca principal: três colunas (PDF, caderno, texto), em ordem alfabética
     const cols = h('div.libcols');
     for (const [kind, label, ic] of [['pdf', 'PDFs', 'doc'], ['notebook', 'Cadernos', 'notebook'], ['text', 'Textos', 'text'], ['video', 'Vídeos', 'video'], ['html', 'HTML', 'html']]) {
       const list = sortDocs(docs.filter(d => docKind(d) === kind), 'alfa');
-      if (kind === 'video' && !list.length && this.area !== 'curso') continue;
+      if (!list.length && (temas.length || (kind === 'video' && this.area !== 'curso'))) continue;
       const col = h('section.libcol', h('h2.libcolh', icon(ic, 18), h('span', label), h('span.muted', String(list.length))));
       const sc = h('div.libcolscroll');
       if (!list.length) sc.appendChild(h('p.muted.pad', kind === 'pdf' ? 'Nenhum PDF.' : kind === 'notebook' ? 'Nenhum caderno.' : kind === 'video' ? 'Nenhum vídeo. Use “Anexar vídeo” (Dr Cloud, OneDrive ou YouTube).' : kind === 'html' ? 'Nenhuma página. Use “Abrir HTML” para guardar simulações e páginas.' : 'Nenhum texto.'));
@@ -251,14 +272,16 @@ export class Library {
   // soltaram um documento aqui: numa pasta, no emblema de uma parte ou na lista
   async dropDoc(id, el) {
     const d = await S.getDoc(id); if (!d) return;
+    await this.temas.parar();
     const tile = el.closest('.foldertile'), parte = el.closest('.parte'), pid = this.view.startsWith('projeto:') ? this.view.slice(8) : '';
     if (parte) { const a = parte.dataset.parte; if (S.naArea(d, a) && a === S.areaOf(d)) toast('Já está em ' + NOME[a] + '.'); else levar(id, a); return; }
     if (S.naArea(d, this.area)) {
       if (tile) return this.moveDoc(id, pid, tile.dataset.folder);
+      if (this.temas.ligado) return this.moveDoc(id, pid, this.temas.fid);
       if (pid && !(d.projects || []).includes(pid)) { d.projects = (d.projects || []).concat([pid]); await S.saveDoc(d); toast('Adicionado ao projeto.'); return; }
       toast('Já aparece em ' + NOME[this.area] + '.'); return;
     }
-    levar(id, this.area, pid);
+    levar(id, this.area, pid, tile ? tile.dataset.folder : this.temas.ligado ? this.temas.fid : null);
   }
 
   async newVideo() {
@@ -350,6 +373,7 @@ export class Library {
       { icon: 'trash', label: 'Apagar pasta (o conteúdo sobe um nível)', danger: true, onclick: async () => {
         if (!(await confirmBox('Apagar pasta', 'Apagar a pasta “' + f.name + '”? Os documentos e subpastas dela passam para a pasta de cima. Nada é apagado da biblioteca.', 'Apagar pasta', true))) return;
         const up = f.parent || null;
+        proj['del_' + f.id] = Date.now();
         proj.folders = proj.folders.filter(x => x.id !== f.id).map(x => x.parent === f.id ? Object.assign({}, x, { parent: up }) : x);
         await S.saveProject(proj);
         for (const d of await S.allDocs()) if ((d.pfolders || {})[proj.id] === f.id) await this.moveDoc(d.id, proj.id, up, true);
@@ -364,7 +388,7 @@ export class Library {
     const folders = proj.folders || [];
     const banned = new Set();
     if (exclude) { banned.add(exclude); let grew = true; while (grew) { grew = false; for (const f of folders) if (f.parent && banned.has(f.parent) && !banned.has(f.id)) { banned.add(f.id); grew = true; } } }
-    const rows = [h('button.pickrow', { type: 'button', onclick: () => { m.close(); onPick(null); } }, icon('folder', 16), h('b', proj.name + ' (raiz)'))];
+    const rows = [h('button.pickrow', { type: 'button', onclick: () => { m.close(); onPick(null); } }, icon('folder', 16), h('b', proj.name + (this.area === 'curso' ? ' (página inicial)' : ' (raiz)')))];
     const walk = (parent, depth) => {
       for (const f of folders.filter(x => (x.parent || null) === parent).sort((a, b) => cmp(a.name, b.name))) {
         if (banned.has(f.id)) continue;
@@ -440,10 +464,10 @@ export class Library {
   async newHtml(e) {
     const r = e.currentTarget.getBoundingClientRect();   // antes de qualquer await: depois dele currentTarget é nulo
     const HL = await import('./htmllib.js');
-    const pid = this.view.startsWith('projeto:') ? this.view.slice(8) : null;
+    const pid = this.view.startsWith('projeto:') ? this.view.slice(8) : null, pasta = pid && this.folderOf === pid ? this.folder : null;
     popMenu(r.left, r.bottom + 6, [
-      { icon: 'upload', label: 'Escolher arquivo(s) .html…', onclick: async () => { const made = await HL.importHtmlFiles(await HL.pickHtmlFile(), pid); if (made.length) { toast(made.length + ' página(s) HTML guardada(s).'); this.renderMain(); if (made.length === 1) this.app.openDoc(made[0].id); } } },
-      { icon: 'plus', label: 'Colar o código HTML…', onclick: async () => { const d = await HL.pasteHtml(pid); if (d) { this.renderMain(); this.app.openDoc(d.id); } } },
+      { icon: 'upload', label: 'Escolher arquivo(s) .html…', onclick: async () => { const made = await HL.importHtmlFiles(await HL.pickHtmlFile(), pid, pasta); if (made.length) { toast(made.length + ' página(s) HTML guardada(s).'); this.renderMain(); if (made.length === 1) this.app.openDoc(made[0].id); } } },
+      { icon: 'plus', label: 'Colar o código HTML…', onclick: async () => { const d = await HL.pasteHtml(pid, pasta); if (d) { this.renderMain(); this.app.openDoc(d.id); } } },
     ]);
   }
 
@@ -494,6 +518,8 @@ export class Library {
   }
 
   async docMenu(d, x, y) {
+    await this.temas.parar();
+    const curso = this.area === 'curso';
     const supl = PL.menuSupl(this.app, await S.allDocs(), d);
     const HL = d.kind === 'html' ? await import('./htmllib.js') : null;
     const vid = d.kind === 'video';
@@ -504,9 +530,9 @@ export class Library {
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); } },
       { icon: 'pages', label: 'Abrir em nova janela', onclick: () => this.app.newWindow(d.id) },
       d.kind ? null : { icon: 'tag', label: 'Dados do artigo (DOI, ABNT, BibTeX)', onclick: () => openMetaDialog(d) },
-      { icon: 'folder', label: 'Projetos…', onclick: () => openProjectsDialog(d) },
+      { icon: 'folder', label: curso ? 'Temas…' : 'Projetos…', onclick: () => openProjectsDialog(d) },
       soBiblioteca() ? null : { icon: 'fwd', label: 'Levar para outra parte…', onclick: () => levar(d.id) },
-      this.view.startsWith('projeto:') ? { icon: 'folder', label: 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
+      this.view.startsWith('projeto:') ? { icon: 'folder', label: curso ? 'Mover para página…' : 'Mover para pasta…', onclick: async () => { const pid = this.view.slice(8); const proj = (await S.projects()).find(p => p.id === pid); if (proj) this.pickFolder(proj, 'Mover “' + S.docTitle(d) + '” para', null, f => this.moveDoc(d.id, pid, f)); } } : null,
       vid ? null : d.kind === 'text' ? { icon: 'upload', label: 'Exportar texto (Markdown / Obsidian / PDF)', onclick: () => TX.openTextExport(d) } : d.kind === 'notebook' ? { icon: 'upload', label: 'Exportar caderno (PDF / Obsidian)', onclick: () => openNotebookExport(d) } : { icon: 'upload', label: 'Exportar PDF anotado', onclick: () => openExportDialog(d) },
       ...supl,
       PL.isArticle(d) ? { icon: 'text', label: 'Criar nota .md deste artigo', onclick: () => PL.criarNota(this.app, d) } : null,
@@ -526,20 +552,20 @@ export class Library {
 
   async projectContext(proj) {
     const st = await S.settings();
-    const v = await promptBox('Contexto da IA — ' + proj.name, 'Descreva o projeto: tema, materiais, métodos, o que importa para você. As respostas da IA para os PDFs deste projeto usarão este texto. Deixe vazio para usar o contexto geral.', proj.aiContext || '', 'Salvar', true);
+    const v = await promptBox('Contexto da IA — ' + proj.name, 'Descreva o ' + (this.area === 'curso' ? 'tema: assunto' : 'projeto: tema') + ', materiais, métodos, o que importa para você. As respostas da IA para os PDFs daqui usarão este texto. Deixe vazio para usar o contexto geral.', proj.aiContext || '', 'Salvar', true);
     if (v === null) return;
     proj.aiContext = v.trim();
     await S.saveProject(proj);
-    toast(proj.aiContext ? 'Contexto do projeto salvo.' : 'O projeto usará o contexto geral.');
+    toast(proj.aiContext ? 'Contexto salvo.' : 'Vai valer o contexto geral.');
     void st;
   }
 
   async addToProject(pid) {
-    const docs = (await this.docs()).filter(d => !(d.projects || []).includes(pid));
-    if (!docs.length) { toast('Todos os documentos daqui já estão neste projeto.'); return; }
+    const docs = (await this.docs()).filter(d => !(d.projects || []).includes(pid) && !d.nota);
+    if (!docs.length) { toast('Todos os documentos daqui já estão ' + (this.area === 'curso' ? 'neste tema.' : 'neste projeto.')); return; }
     const { modal } = await import('./util.js');
     const sel = new Set();
-    modal('Adicionar ao projeto', h('div.picklist', docs.map(d => { const i = h('input', { type: 'checkbox' }); i.addEventListener('change', () => i.checked ? sel.add(d.id) : sel.delete(d.id)); return h('label.check', i, h('span', S.docTitle(d))); })), [
+    modal(this.area === 'curso' ? 'Adicionar ao tema' : 'Adicionar ao projeto', h('div.picklist', docs.map(d => { const i = h('input', { type: 'checkbox' }); i.addEventListener('change', () => i.checked ? sel.add(d.id) : sel.delete(d.id)); return h('label.check', i, h('span', S.docTitle(d))); })), [
       { label: 'Adicionar', primary: true, onclick: async c => { for (const d of docs) if (sel.has(d.id)) { d.projects = (d.projects || []).concat([pid]); await S.saveDoc(d); } c(); } },
     ]);
   }
@@ -566,7 +592,7 @@ export class Library {
     const sec = (t, n) => h('h2.sech', t + ' (' + n + ')');
     const byDoc = docs.filter(d => has(S.docTitle(d) + ' ' + (d.fileName || '') + ' ' + JSON.stringify(d.meta || {})));
     body.appendChild(sec('Documentos', byDoc.length));
-    for (const d of byDoc) body.appendChild(h('button.srow.big', { type: 'button', onclick: () => this.app.openDoc(d.id) }, icon('doc', 18), h('span.grow', S.docTitle(d))));
+    for (const d of byDoc) body.appendChild(h('button.srow.big', { type: 'button', onclick: () => this.temas.abrir(d, () => this.app.openDoc(d.id)) }, icon('doc', 18), h('span.grow', S.docTitle(d))));
     // texto dos PDFs
     const texts = await S.allTexts();
     const hits = [];
@@ -597,7 +623,7 @@ export class Library {
     body.appendChild(sec('Nos textos', tx.length));
     for (const r of tx.slice(0, 100)) {
       const s = Math.max(0, r.k - 50);
-      body.appendChild(h('button.srow.big', { type: 'button', onclick: () => this.app.openAt(r.d.id, r.key) }, icon('text', 18),
+      body.appendChild(h('button.srow.big', { type: 'button', onclick: () => this.temas.abrir(r.d, () => this.app.openAt(r.d.id, r.key)) }, icon('text', 18),
         h('div.grow', h('div.clamp', (s ? '…' : '') + r.p.slice(s, r.k), h('mark', r.p.slice(r.k, r.k + words[0].length)), r.p.slice(r.k + words[0].length, r.k + 120)), h('div.muted', S.docTitle(r.d)))));
     }
     const pending = docs.filter(d => !d.kind && !texts.some(t => t.docId === d.id)).length;

@@ -19,9 +19,10 @@ export function htmlTitle(html, fallback) {
   return (m && m[1].trim()) || fallback || 'Página HTML';
 }
 
-export async function createHtmlDoc(name, html, projectId) {
+export async function createHtmlDoc(name, html, projectId, pasta) {
   if (html.length > MAX) throw new Error('o arquivo passa de 8 MB');
   const doc = { id: uid('d'), kind: 'html', name: name || htmlTitle(html), added: Date.now(), opened: 0, lastKey: '', lastY: 0, meta: {}, projects: projectId ? [projectId] : [], bookmarks: [], blanks: [], margins: {}, briefing: '', html };
+  if (projectId && pasta) doc.pfolders = { [projectId]: pasta };
   await S.saveDoc(doc);
   return doc;
 }
@@ -33,17 +34,19 @@ async function readHtml(f) {
   catch (e) { return new TextDecoder('windows-1252').decode(buf); }
 }
 
-export async function importHtmlFiles(files, projectId) {
+export async function importHtmlFiles(files, projectId, pasta) {
   const out = [];
+  // página que já existia: entra também no projeto (ou na página do tema) de onde veio o pedido
+  const poe = async d => { if (projectId) { if (!(d.projects || []).includes(projectId)) d.projects = (d.projects || []).concat([projectId]); if (pasta) d.pfolders = Object.assign({}, d.pfolders, { [projectId]: pasta }); if (!S.naArea(d, S.area())) d.areas2 = (d.areas2 || []).concat([S.area()]); await S.saveDoc(d); } return d; };
   for (const f of files) {
     try {
       const html = await readHtml(f);
       const name = htmlTitle(html, f.name.replace(/\.(html?|xhtml)$/i, ''));
       const same = (await S.allDocs()).find(d => d.kind === 'html' && d.name === name);
-      if (same && same.html === html) { out.push(same); continue; }   // já está na biblioteca
+      if (same && same.html === html) { out.push(await poe(same)); continue; }   // já está na biblioteca
       if (same && await confirmBox('Já existe “' + name + '”', 'Trocar pela versão nova? Os dados e os arquivos da página continuam, e as notas que a usam passam a mostrar a nova. Se cancelar, ela entra como outra página.', 'Trocar')) {
-        const d = await S.getDoc(same.id); d.html = html; await S.saveDoc(d); out.push(d);
-      } else out.push(await createHtmlDoc(name, html, projectId));
+        const d = await S.getDoc(same.id); d.html = html; await S.saveDoc(d); out.push(await poe(d));
+      } else out.push(await createHtmlDoc(name, html, projectId, pasta));
       warn(html);
       inlineLibs(html).catch(() => {});   // já guarda as bibliotecas no aparelho
     } catch (e) { toast('Não foi possível importar ' + f.name + ': ' + e.message, 6000); }
@@ -68,12 +71,12 @@ export function pickHtmlFile() {
 }
 
 // código colado: pede o nome e o código
-export async function pasteHtml(projectId) {
+export async function pasteHtml(projectId, pasta) {
   const code = await promptBox('Colar código HTML', 'Cole aqui a página inteira (de <!DOCTYPE html> até </html>) ou só o trecho com <canvas>, <script> etc.', '', 'Continuar', true);
   if (!code || !code.trim()) return null;
   const name = await promptBox('Nome', 'Nome da página na biblioteca', htmlTitle(code, 'Simulação'), 'Criar');
   if (name === null) return null;
-  return createHtmlDoc(name.trim() || 'Simulação', code, projectId);
+  return createHtmlDoc(name.trim() || 'Simulação', code, projectId, pasta);
 }
 
 // ---------------- página isolada ----------------

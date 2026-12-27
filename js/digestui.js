@@ -136,7 +136,7 @@ export class DigestScreen {
       st = Object.assign({}, all, { items: all.items.filter(it => inProj.has(it.src.doc)) });
     }
     const psel = h('select.projsel', { 'aria-label': 'Filtrar por projeto', onchange: () => { this.project = psel.value; this.source = ''; this.areaPath = []; this.tagSel = []; this.render(); } },
-      h('option', { value: '' }, 'Todos os projetos'), projs.map(p => h('option', { value: p.id }, p.name + (S.areaOf(p) === 'biblioteca' ? '' : ' · ' + NOME[S.areaOf(p)]))));
+      h('option', { value: '' }, 'Todos os projetos e temas'), projs.map(p => h('option', { value: p.id }, p.name + (S.areaOf(p) === 'biblioteca' ? '' : ' · ' + NOME[S.areaOf(p)]))));
     psel.value = this.project;
     clear(this.root);
     const tabs = [['recentes', 'Recentes'], ['fontes', 'Fontes'], ['areas', 'Áreas'], ['tags', 'Tags'], ['revisar', 'Revisar']];

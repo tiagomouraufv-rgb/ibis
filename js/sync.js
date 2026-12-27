@@ -204,6 +204,18 @@ export async function neededFiles() {
 
 // ---------------- junção (merge) ----------------
 // documentos e projetos: cada campo fica com a versão mais recente (fts = horário de cada campo)
+// pastas de projeto e páginas de tema: duas criadas em aparelhos diferentes ficam as duas; em cada uma vale a mudança
+// mais nova (t). As que têm marca del_ foram apagadas de propósito. Pastas antigas, sem t, seguem a lista mais nova.
+function juntaPastas(p, listas) {
+  const por = new Map((p.folders || []).map(f => [f.id, f])); let novas = false;
+  for (const f of listas.flatMap(l => l || [])) {
+    const l = por.get(f.id);
+    if (l ? (f.t || 0) > (l.t || 0) : f.t) { por.set(f.id, f); if (!l) novas = true; }
+  }
+  const L = [...por.values()].filter(f => !p['del_' + f.id]);
+  return novas ? L.sort((a, b) => (a.id < b.id ? -1 : 1)) : L;
+}
+
 export function mergeFields(local, remote) {
   if (!local) return remote;
   if (!remote) return local;
@@ -223,6 +235,7 @@ export function mergeFields(local, remote) {
     out[k] = Object.assign({}, local[k]);
     for (const i in remote[k]) if (!out[k][i] || (remote[k][i].t || 0) > (out[k][i].t || 0)) out[k][i] = remote[k][i];
   }
+  if (local.folders || remote.folders) out.folders = juntaPastas(out, [local.folders, remote.folders]);
   out.fts = fts;
   out.updated = Math.max(local.updated || 0, remote.updated || 0);
   return out;

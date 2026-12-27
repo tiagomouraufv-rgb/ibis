@@ -208,6 +208,17 @@ export function toggleTask(src, idx) {
   return String(src).replace(/^(\s*[-*+]\s+\[)( |x|X)(\])/gm, (m, a, b, c) => { i++; return i === idx ? a + (b === ' ' ? 'x' : ' ') + c : m; });
 }
 
+// as pendências "- [ ]" de um texto (i: o número que toggleTask entende) e as equações em destaque dele
+export function tasks(src) {
+  const out = [], limpo = blankCode(String(src || '')); let i = -1;
+  String(src || '').replace(/^(\s*[-*+]\s+\[)( |x|X)(\])(.*)$/gm, (m, a, b, c, t, at) => { i++; if (t.trim() && limpo.startsWith(a.trimStart(), at + a.length - a.trimStart().length)) out.push({ i, feita: b !== ' ', texto: t.trim() }); return m; });
+  return out;
+}
+export function displays(src) {
+  const s = String(src || '');
+  return [...blankCode(s).matchAll(DISPLAY_RE)].map(m => s.slice(m.index, m.index + m[0].length)).filter(t => t.replace(/[$\s]/g, ''));
+}
+
 export function headings(src) {
   const out = [];
   const used = {};

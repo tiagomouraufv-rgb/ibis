@@ -66,6 +66,21 @@ export function blockRanges(md) {
   return out;
 }
 
+// link de uma nota: outro documento, Paperleaf, Dr Cloud, Digest, Obsidian ou a internet
+export function seguirLink(app, href, lado = 0) {
+  const g = parseGo(href);
+  if (g) {
+    const alvo = { docId: g.docId, pageKey: g.key || 'top', y: g.y };
+    if (app.split) app.openInOther(lado, alvo); else app.linkTarget(alvo).then(done => { if (!done) app.openAt(g.docId, g.key, g.y); });
+    return;
+  }
+  if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
+  if (/^#dc=/.test(href)) { import('./video.js').then(V => V.abrirDrCloud(decodeURIComponent(href.slice(4)))); return; }
+  if (/^#dg=/.test(href)) { app.showDigest(href.slice(4)); return; }
+  if (/^#ob=/.test(href)) { openUri('obsidian://' + decodeURIComponent(href.slice(4))); return; }
+  if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
+}
+
 export class TextScreen extends MdEditBase {
   constructor(app, side = 0) {
     super();
@@ -458,16 +473,9 @@ export class TextScreen extends MdEditBase {
     if (/^#h-/.test(href)) { this.scrollToKey(href.slice(1), true); return; }
     const g = parseGo(href);
     if (g) {
-      if (this.app.split) { this.app.openInOther(this.sideIdx, { docId: g.docId, pageKey: g.key || 'top', y: g.y }); return; }
-      if (g.docId === this.doc.id) { this.scrollToKey(g.key || 'top', true); return; }
-      this.app.linkTarget({ docId: g.docId, pageKey: g.key || 'top', y: g.y }).then(done => { if (!done) this.app.openAt(g.docId, g.key, g.y); });
-      return;
+      if (!this.app.split && g.docId === this.doc.id) { this.scrollToKey(g.key || 'top', true); return; }
     }
-    if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
-    if (/^#dc=/.test(href)) { import('./video.js').then(V => V.abrirDrCloud(decodeURIComponent(href.slice(4)))); return; }
-    if (/^#dg=/.test(href)) { this.app.showDigest(href.slice(4)); return; }
-    if (/^#ob=/.test(href)) { openUri('obsidian://' + decodeURIComponent(href.slice(4))); return; }
-    if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
+    seguirLink(this.app, href, this.sideIdx);
   }
 
   // ---------- tamanho das imagens: ![legenda|largura](img:ID) ----------

@@ -24,7 +24,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -69,7 +69,7 @@ class App {
         if (files.length) this.importFiles(files);
       });
     }
-    window.addEventListener('popstate', () => this.onPop());
+    window.addEventListener('popstate', e => this.onPop(e.state));
     if (soBiblioteca()) { history.replaceState({ screen: 'library' }, ''); await this.showLibrary(true); }
     else { history.replaceState({ screen: 'inicio' }, ''); this.showInicio(true); }
     this.indexAll();
@@ -210,6 +210,7 @@ class App {
     if (this.digestScreen.root.isConnected || this.videos[0].root.isConnected) { this.showLibrary(); return true; }
     if (this.libs[0].root.isConnected) {
       if (this.libs[0].nav && this.libs[0].nav.classList.contains('open')) { this.libs[0].nav.classList.remove('open'); return true; }
+      if (this.libs[0].temas.ligado) { this.libs[0].temas.subir(); return true; }
       if (!soBiblioteca()) { this.showInicio(); return true; }
     }
     return false;
@@ -455,7 +456,7 @@ class App {
     this.libs[0].setArea(S.area());
     this.mount(this.libs[0].root);
     await this.libs[0].render();
-    if (!initial && history.state && history.state.screen !== 'library') history.pushState({ screen: 'library' }, '');
+    if (!initial && history.state && history.state.screen !== 'library') history.pushState({ screen: 'library', tema: this.libs[0].temas.lugar }, '');
   }
 
   async showDigest(openId) {
@@ -495,27 +496,33 @@ class App {
 
   openAt(docId, pageKey, y) { return this.openDoc(docId, { key: pageKey || 'p1', y: y || 0 }); }
 
-  onPop() {
+  onPop(st) {
     // tela cheia de uma página HTML: o "voltar" só fecha ela
     if (HL && HL.closeHtmlView()) return;
     if (this.split) { this.exitSplit(this.side); return; }
     // botão "voltar" do Android: do leitor/Digest para a biblioteca
     if (this.reader.root.isConnected || this.digestScreen.root.isConnected || this.textScreen.root.isConnected || this.videos[0].root.isConnected) { this.libs[0].setArea(S.area()); this.mount(this.libs[0].root); this.libs[0].render(); return; }
-    if (this.libs[0].root.isConnected && !soBiblioteca()) this.showInicio(true);
+    const l = this.libs[0], t = l.root.isConnected && l.area === 'curso' && !soBiblioteca() && st && st.screen === 'library';
+    if (t && st.tema) { l.temas.ir(st.tema.pid, st.tema.fid, st.tema.aba, true); return; }
+    if (t && l.temas.ligado) { l.temas.irCurso(); return; }
+    if (l.root.isConnected && !soBiblioteca()) this.showInicio(true);
   }
 
   openSettings(tab) { return openSettings(tab); }
 
-  async importFiles(files, projectId) {
+  // projectId e pasta: onde os documentos entram. fica: só guarda, sem abrir (anexar numa página de tema)
+  async importFiles(files, projectId, pasta, fica) {
+    const abre = id => { if (!fica) this.openDoc(id); };
+    const poe = d => { d.projects = [projectId]; if (pasta) d.pfolders = { [projectId]: pasta }; };
     let n = 0, restored = 0, adobe = 0, last = null;
     // páginas HTML: vão para a coluna HTML da biblioteca
     const HLm = await import('./htmllib.js');
     const htmls = [...files].filter(f => HLm.isHtmlFile(f));
     if (htmls.length) {
-      const made = await HLm.importHtmlFiles(htmls, projectId);
+      const made = await HLm.importHtmlFiles(htmls, projectId, pasta);
       if (made.length) toast(made.length + ' página(s) HTML guardada(s).');
       files = [...files].filter(f => !htmls.includes(f));
-      if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) this.openDoc(made[0].id); return; }
+      if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) abre(made[0].id); return; }
     }
     // Markdown (.md) e texto (.txt): viram "textos" do app; imagens escolhidas junto viram as figuras deles
     const MI = await import('./mdimport.js');
@@ -524,14 +531,14 @@ class App {
       const imgs = [...files].filter(f => MI.isImgFile(f));
       let res = [];
       try { res = await MI.importMarkdownFiles(mds, imgs); } catch (e) { console.error(e); toast('Erro ao importar o texto: ' + e.message, 6000); }
-      for (const r of res) if (projectId) { r.doc.projects = [projectId]; await S.saveDoc(r.doc, { noUndo: true }); }
+      for (const r of res) if (projectId) { poe(r.doc); await S.saveDoc(r.doc, { noUndo: true }); }
       const miss = res.flatMap(r => r.missing);
       if (res.length) toast(res.length + ' texto(s) importado(s)' + (miss.length ? ' · ' + miss.length + ' imagem(ns) não encontrada(s): escolha o .md junto com as imagens, ou insira depois' : '') + '.', miss.length ? 8000 : 4000);
       files = [...files].filter(f => !mds.includes(f) && !MI.isImgFile(f));
       if (!files.length) {
         await this.refreshLinkIndex();
         if (this.library.root.isConnected) this.library.renderMain();
-        if (res.length === 1) this.openDoc(res[0].doc.id);
+        if (res.length === 1) abre(res[0].doc.id);
         return;
       }
     }
@@ -547,7 +554,7 @@ class App {
           const pages = test.numPages; await test.destroy();
           const name = /\.(djvu|djv)$/i.test(f.name) ? f.name : f.name + '.djvu';
           const doc = await S.addDocFromBytes(name, bytes, { format: 'djvu', pages });
-          if (projectId) { doc.projects = [projectId]; await S.saveDoc(doc, { noUndo: true }); }
+          if (projectId) { poe(doc); await S.saveDoc(doc, { noUndo: true }); }
           n++; last = doc;
         } catch (e) { console.error(e); toast('Não foi possível abrir ' + f.name + ': ' + e.message, 7000); }
         continue;
@@ -581,7 +588,7 @@ class App {
           }
         }
         const doc = await importPdfBytes(f.name, bytes);
-        if (projectId) { doc.projects = [projectId]; await S.saveDoc(doc); }
+        if (projectId) { poe(doc); await S.saveDoc(doc); }
         restored += doc.restored || 0; adobe += doc.adobe || 0; n++; last = doc;
       } catch (e) { console.error(e); toast('Erro ao importar ' + f.name + ': ' + e.message, 5000); }
     }
@@ -589,7 +596,7 @@ class App {
     await this.refreshLinkIndex();
     if (this.library.root.isConnected) this.library.renderMain();
     this.indexAll();
-    if (n === 1 && last) this.openDoc(last.id);
+    if (n === 1 && last) abre(last.id);
   }
 
   // texto de todas as páginas, para a busca geral (roda aos poucos, em segundo plano)
