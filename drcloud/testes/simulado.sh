@@ -21,7 +21,7 @@ for t in $(for i in 1 2 3 4 5 6 7 8; do echo appsUsamANuvem; done); do # DIAGNOS
   for a in com.tiago.leitorpesquisa com.tiago.paperleaf; do adb shell pm clear $a > /dev/null; done
   adb shell pm clear $P > /dev/null
   timeout 420 adb shell am instrument -w -e prefixo $t -e class "$P.FluxoTest#$t" $P.test/androidx.test.runner.AndroidJUnitRunner > r.txt 2>&1
-  grep -q '^OK (1 test)' r.txt || { for q in 1 2; do adb exec-out screencap -p > /tmp/q.png; echo "FOTO$q"; base64 -w 3000 /tmp/q.png | sed "s/^/F$q:/"; adb shell uiautomator dump /sdcard/q.xml > /dev/null 2>&1; echo "XML$q $(adb shell cat /sdcard/q.xml | grep -oP 'text="\K[^"]+' | tr '\n' '/' | cut -c1-900)"; sleep 5; done; adb logcat -d | grep -iE 'chromium|cr_|leitorpesquisa|freez|DrCloud' | tail -80 | cut -c1-300 | sed 's/^/LOG:/'; adb exec-out screencap -p > ../telas/$t-fim.png; falhou "$t falhou." "$(cat r.txt; adb logcat -d -s DrCloud:V AndroidRuntime:E chromium:I | tail -25)"; }
+  grep -q '^OK (1 test)' r.txt || { adb exec-out screencap -p > ../telas/$t-fim.png; falhou "$t falhou." "$(cat r.txt; adb logcat -d -s DrCloud:V AndroidRuntime:E chromium:I | tail -25)"; }
   if grep -q 'antigo demais\|AssumptionViolated' r.txt || adb logcat -d -s TestRunner:V | grep -q "assumption failed: $t"; then echo "::warning::$t não rodou neste simulador: WebView antigo demais."; else echo "$t: certo"; fi
 done
 # atualização: a primeira pede confirmação, a segunda vai sozinha (Android 12 ou mais novo); o servidor tem de voltar sozinho
