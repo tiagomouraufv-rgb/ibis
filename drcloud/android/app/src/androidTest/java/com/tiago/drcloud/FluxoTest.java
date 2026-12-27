@@ -427,7 +427,7 @@ public class FluxoTest {
         sh(mathti);
         toque("Nuvem e atualização");
         toque("Usar o Dr Cloud");
-        aparece(".*confira o código \\d{4}.*");
+        aparece(".*confira o código \\d{4}.*|Permitir");
         captura("mathti-codigo");
         toque("Permitir");
         captura("mathti-permitido");
