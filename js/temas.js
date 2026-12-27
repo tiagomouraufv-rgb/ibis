@@ -1,6 +1,6 @@
 // Temas do Curso: cada projeto do Curso é um tema, com página inicial, e cada pasta é uma página.
 // Nada foi convertido: é o mesmo registro de projeto, com campos a mais. Biblioteca e Pessoal continuam com projetos e pastas.
-//   tema:   resumo, capa, nota (texto que é a nota inicial)
+//   tema:   resumo, capa e capaImg (capas.js), nota (texto que é a nota inicial)
 //   página: pg_<id>_resumo, _est (0 a preparar, 1 em preparo, 2 pronta), _aula, _et (etiquetas), _ord
 //   pit_<id>: post-it (temapits.js) · del_<id>: página apagada (para ela não voltar de outro aparelho)
 // Cada campo tem o seu horário na sincronização: mexer em duas páginas em dois aparelhos não perde nada.
@@ -18,6 +18,7 @@ import { vaultZip } from './obsidian.js';
 import { pickDocument } from './picker.js';
 import { levarProjeto, indexar } from './partes.js';
 import { Pits, listaPits } from './temapits.js';
+import { capaDe, escolherCapa } from './capas.js';
 
 export const SITUACAO = ['A preparar', 'Em preparo', 'Pronta'];
 const MIME_PAG = 'application/x-glaux-pagina';
@@ -39,17 +40,6 @@ const abaixo = (p, id) => [id, ...paginas(p, id).flatMap(f => abaixo(p, f.id))];
 const caminho = (p, id) => { const c = []; let f = (p.folders || []).find(x => x.id === id); while (f && c.length < 40) { c.unshift(f); const c1 = deCima(p, f); f = p.folders.find(x => x.id === c1); } return c; };
 const paginaDe = (p, d) => { const f = (d.pfolders || {})[p.id]; return f && (p.folders || []).some(x => x.id === f) ? f : null; };
 const curta = (t, cls = 't-md') => h('div.' + cls, { html: renderMarkdown(t || '') });
-
-// ---------- capas: desenhos em linha dourada ----------
-const semente = s => [...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0);
-function capa(p) {
-  const k = (p.capa ?? semente(p.id)) % 4; let g = '';
-  if (k === 0) { for (const y of [95, 165]) for (let r = 14; r < 560; r += 17) g += `<circle cx="420" cy="${y}" r="${r}" opacity="${(1 - r / 620).toFixed(2)}"/>`; g += '<path d="M420 0V84M420 106V154M420 176V260" stroke-width="7"/>'; }
-  else if (k === 1) { for (let i = 0; i < 9; i++) g += `<ellipse cx="560" cy="130" rx="${60 + i * 26}" ry="${24 + i * 11}" transform="rotate(${-24 + i * 6} 560 130)" opacity="${(1 - i * .09).toFixed(2)}"/>`; g += '<circle cx="560" cy="130" r="15" fill="#D1AC3C"/>'; }
-  else if (k === 2) { for (let x = 0; x < 11; x++) for (let y = 0; y < 6; y++) { const a = 330 + x * 46 + y * 20, b = 16 + y * 46; g += `<circle cx="${a}" cy="${b}" r="6" fill="#D1AC3C"/><path d="M${a} ${b}h46M${a} ${b}l20 46"/>`; } }
-  else for (let i = 0; i < 16; i++) g += `<path d="M300 ${10 + i * 16}q80 ${-46 + i * 3} 160 0t160 0t180 0" opacity="${(.3 + i * .04).toFixed(2)}"/>`;
-  return h('div.t-capa', { 'aria-hidden': 'true', html: `<svg viewBox="0 0 800 260" preserveAspectRatio="xMaxYMid slice"><g fill="none" stroke="#D1AC3C" stroke-width="1.6">${g}</g></svg>` });
-}
 
 // árvore aberta ou fechada: vale para este aparelho
 const ramos = { ler() { try { return new Set(JSON.parse(localStorage.getItem('glaux-ramos') || '[]')); } catch (e) { return new Set(); } }, por(s) { try { localStorage.setItem('glaux-ramos', JSON.stringify([...s])); } catch (e) {} } };
@@ -106,8 +96,12 @@ export class Temas {
 
   async novoTema() {
     const nome = h('input', { type: 'text', placeholder: 'Ex.: Óptica Física' }), res = h('textarea', { rows: 3, placeholder: 'Do que trata, em uma ou duas frases (opcional)' });
-    const criar = async c => { if (!nome.value.trim()) { nome.focus(); return; } c(); const p = await S.saveProject({ name: nome.value.trim(), area: 'curso', resumo: res.value.trim() }); await this.ir(p.id); };
-    const m = modal('Novo tema', h('div', h('label.field', h('span', 'Nome'), nome), h('label.field', h('span', 'Resumo'), res)), [{ label: 'Cancelar' }, { label: 'Criar', primary: true, onclick: criar }]);
+    // a capa acompanha o título enquanto você digita, até você escolher uma
+    let capa = {}; const ver = () => ({ name: nome.value, resumo: res.value, ...capa }), vista = h('button.t-novacapa', { type: 'button', onclick: () => escolherCapa(ver(), o => { capa = o; pinta(); }) });
+    const pinta = () => clear(vista).append(capaDe(ver()), h('span', icon('image', 18), 'Escolher outra capa'));
+    nome.addEventListener('input', pinta); res.addEventListener('input', pinta); pinta();
+    const criar = async c => { if (!nome.value.trim()) { nome.focus(); return; } c(); const p = await S.saveProject({ name: nome.value.trim(), area: 'curso', resumo: res.value.trim(), ...capa }); await this.ir(p.id); };
+    const m = modal('Novo tema', h('div', h('label.field', h('span', 'Nome'), nome), h('label.field', h('span', 'Resumo'), res), vista), [{ label: 'Cancelar' }, { label: 'Criar', primary: true, onclick: criar }]);
     nome.addEventListener('keydown', e => { if (e.key === 'Enter') criar(m.close); });
   }
 
@@ -120,7 +114,7 @@ export class Temas {
     if (!temas.length) body.append(h('p.muted', 'Um tema reúne, numa página inicial, o resumo, uma nota e as páginas com o material de cada assunto.'));
     body.append(h('div.t-temas', temas.map(p => {
       const n = docs.filter(d => !d.nota && (d.projects || []).includes(p.id)).length;
-      return h('button.t-tema', { type: 'button', 'data-tema': p.id, onclick: () => this.ir(p.id) }, capa(p),
+      return h('button.t-tema', { type: 'button', 'data-tema': p.id, onclick: () => this.ir(p.id) }, capaDe(p),
         h('div', h('b', p.name), p.resumo ? h('div.muted.clamp', { html: renderMarkdown(p.resumo) }) : null, h('span.muted', pl((p.folders || []).length, 'página', 'páginas') + ', ' + pl(n, 'material', 'materiais'))));
     })));
     return docs.filter(d => !(d.projects || []).some(x => ids.has(x)));
@@ -181,10 +175,10 @@ export class Temas {
     const dig = dgFilter(await S.digest(), {}, 'recentes').filter(it => ids.has(it.src.doc));
     const ler = (await S.readLater()).filter(x => (x.projects || []).includes(p.id)).sort((a, b) => a.added - b.added);
     const mat = docs.filter(d => !d.nota);
-    pal.append(h('header.t-hero', { 'data-s': 'topo' }, capa(p), h('div.t-herotx', h('h1', p.name),
+    pal.append(h('header.t-hero', { 'data-s': 'topo' }, capaDe(p), h('div.t-herotx', h('h1', p.name),
       p.resumo ? curta(p.resumo, 't-resumo') : h('div.t-resumo', h('p', 'Sem resumo ainda.')),
       h('div.btnrow', h('button.t-hb', { type: 'button', onclick: () => this.resumo() }, icon('pen', 18), 'Editar resumo'),
-        h('button.t-hb', { type: 'button', onclick: () => this.muda(q => { q.capa = ((q.capa ?? semente(q.id)) + 1) % 4; }) }, 'Trocar capa'),
+        h('button.t-hb', { type: 'button', onclick: () => this.trocarCapa(p) }, icon('image', 18), 'Capa'),
         h('button.t-hb', { type: 'button', 'aria-label': 'Opções do tema', onclick: e => this.menuTema(p, docs, e) }, icon('more', 20))))));
     const abas = [['docs', 'Início'], ['material', `Material (${mat.length})`], ['eq', `Equações (${eqs.length})`], ['pend', `Pendências (${pend.filter(x => !x[0].feita).length})`], ['digest', `Digest (${dig.length})`], ['ler', `Para ler (${ler.length})`]];
     if (!abas.some(a => a[0] === lib.ptab)) lib.ptab = 'docs';
@@ -330,6 +324,7 @@ export class Temas {
     const lib = this.lib, r = e.currentTarget.getBoundingClientRect();
     popMenu(r.left, r.bottom + 4, [
       { icon: 'note', label: 'Renomear tema', onclick: async () => { const n = await promptBox('Renomear tema', 'Nome', p.name, 'Salvar'); if (n && n.trim()) await this.muda(q => { q.name = n.trim(); }); } },
+      { icon: 'image', label: 'Trocar a capa…', onclick: () => this.trocarCapa(p) },
       { icon: 'plus', label: 'Adicionar daqui do Curso…', onclick: () => lib.addToProject(p.id) },
       { icon: 'ai', label: p.aiContext ? 'Contexto da IA ✓' : 'Contexto da IA…', onclick: () => lib.projectContext(p) },
       { icon: 'ai', label: 'Resumo do tema (IA)', onclick: () => openBriefing(docs, 'Tema ' + p.name, { ctx: p.aiContext }) },
@@ -343,6 +338,7 @@ export class Temas {
     ]);
   }
 
+  trocarCapa(p) { escolherCapa(p, o => this.muda(q => { delete q.capa; Object.assign(q, o); }, p.id)); }
   async resumo(f) {
     const p = await this.tema(), atual = (f ? campo(p, f.id, 'resumo') : p.resumo) || '';
     const t = await promptBox(f ? 'Resumo da página' : 'Resumo do tema', f ? 'Aceita LaTeX entre $.' : 'Aparece na capa e no cartão do tema. Aceita LaTeX entre $.', atual, 'Salvar', true);
