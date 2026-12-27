@@ -334,7 +334,29 @@ public class FluxoTest {
             }
         } catch (androidx.test.uiautomator.StaleObjectException deNovo) { }
         captura("faltou");
-        fail("não achei \"" + texto + "\" para tocar. Na tela: " + naTela());
+        fail("não achei \"" + texto + "\" para tocar. " + parados() + " Na tela: " + naTela());
+    }
+
+    /** O que cada parte do Dr Cloud estava fazendo: o servidor de teste e o app rodam neste mesmo processo. */
+    private static String parados() {
+        StringBuilder s = new StringBuilder("Parados: ");
+        for (java.util.Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+            StringBuilder t = new StringBuilder();
+            int n = 0;
+            for (StackTraceElement x : e.getValue()) if (n < 6 && (n == 0 || x.getClassName().startsWith("com.tiago"))) { t.append(' ').append(x.getFileName()).append(':').append(x.getMethodName()).append(':').append(x.getLineNumber()); n++; }
+            if (n > 1) s.append('[').append(e.getKey().getName()).append(t).append("] ");
+        }
+        return s.toString();
+    }
+
+    /** Toca até aparecer o esperado: logo ao abrir, o botão já se vê mas ainda não responde. */
+    private void toqueAte(String texto, String esperado) throws Exception {
+        for (int i = 0; i < 5; i++) {
+            toque(texto);
+            if (u.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile(esperado))), 8000)) return;
+        }
+        captura("faltou");
+        fail("tocar em \"" + texto + "\" não abriu \"" + esperado + "\". Na tela: " + naTela());
     }
 
     private String naTela() throws Exception {
@@ -425,7 +447,7 @@ public class FluxoTest {
         cli.incluiServidor("drcloud:c?" + s.abreJanela().codigo().replace("-", "").trim() + "&127.0.0.1", "");
         String mathti = "am start -n com.tiago.folhadecalculo/.MainActivity";
         sh(mathti);
-        toque("Nuvem e atualização");
+        toqueAte("Nuvem e atualização", "Usar o Dr Cloud");
         toque("Usar o Dr Cloud");
         aparece(".*confira o código \\d{4}.*|Permitir");
         captura("mathti-codigo");
