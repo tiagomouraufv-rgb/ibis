@@ -47,6 +47,9 @@ const AULA = path.join(__dirname, 'aula.webm'), M = 'exemplo-de-mestra', P = 'ex
     // o outro aparelho recebe a nota, em tamanho de celular
     await G.evaluate(async () => { const s = await import('./js/pasta.js'); await s.sincronizarPasta(); });
     const G2 = await abre('glaux2', ORIGEM + '/index.html', 390, 800); await liga(G2, 'glaux-celular'); await G2.locator('.modal-head button').last().click(); await G2.locator('button', { hasText: 'Curso' }).first().click(); ok(/Texto \d/.test(await G2.innerText('.lbody')), 'a nota chegou ao outro aparelho'); await foto(G2, 'glaux-celular-curso');
+    // no celular os botões mostram só o ícone: o nome tem de existir para o leitor de tela
+    await G2.getByRole('button', { name: 'Anexar vídeo', exact: true }).click(); await bt(G2, 'Inserir do Dr Cloud'); await G2.click('.dcitem:has-text("aula.webm")'); await bt(G2, /^Guardar$/); await G2.getByRole('button', { name: 'Assistir ao vídeo aqui' }).click();
+    await G2.waitForFunction(() => { const v = document.querySelector('.dcbox video'); return v && v.currentTime > 0.3; }); await foto(G2, 'glaux-celular-video'); await G2.locator('[title="Voltar"]').first().click(); await G2.waitForSelector('.menubtn');
     await G2.locator('[title="Menu"], [aria-label="Menu"], .menubtn').first().click(); await G2.waitForTimeout(400); await ajustes(G2); await G2.locator('.caminhos button', { hasText: 'Syncthing' }).click(); await G2.locator('.modal button', { hasText: 'Escolher a pasta' }).click(); await bt(G2, /^Trocar$/); await G2.waitForSelector('.caminhos :text("Syncthing (em uso)")'); ok(!/Dr Cloud \(em uso\)/.test(await G2.innerText('.caminhos')), 'glaux: trocou'); await foto(G2, 'glaux-celular-trocou');
     marca('Glaux no 2º aparelho');
   }

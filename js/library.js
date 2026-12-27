@@ -116,11 +116,11 @@ export class Library {
     fileIn.addEventListener('change', () => this.app.importFiles([...fileIn.files], this.view.startsWith('projeto:') ? this.view.slice(8) : null));
     m.append(h('header.ltop', h('button.ibtn.menubtn', { type: 'button', 'aria-label': 'Menu', onclick: () => this.nav.classList.toggle('open') }, icon('menu', 22)), h('h1', titulo), h('div.grow'),
       h('div.newgroup', { role: 'group', 'aria-label': 'Novo' },
-        h('button.ng', { type: 'button', onclick: () => fileIn.click() }, icon('plus', 18), h('span', 'Abrir PDF, DjVu ou .md')),
-        h('button.ng', { type: 'button', onclick: () => this.newText() }, icon('text', 18), h('span', 'Novo texto')),
-        h('button.ng', { type: 'button', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno')),
-        h('button.ng', { type: 'button', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML')),
-        this.area === 'curso' ? h('button.ng', { type: 'button', onclick: () => this.newVideo() }, icon('video', 18), h('span', 'Anexar vídeo')) : null),
+        h('button.ng', { type: 'button', title: 'Abrir PDF, DjVu ou .md', 'aria-label': 'Abrir PDF, DjVu ou .md', onclick: () => fileIn.click() }, icon('plus', 18), h('span', 'Abrir PDF, DjVu ou .md')),
+        h('button.ng', { type: 'button', title: 'Novo texto', 'aria-label': 'Novo texto', onclick: () => this.newText() }, icon('text', 18), h('span', 'Novo texto')),
+        h('button.ng', { type: 'button', title: 'Novo caderno', 'aria-label': 'Novo caderno', onclick: () => this.newNotebook() }, icon('notebook', 18), h('span', 'Novo caderno')),
+        h('button.ng', { type: 'button', title: 'Abrir HTML', 'aria-label': 'Abrir HTML', onclick: e => this.newHtml(e) }, icon('html', 18), h('span', 'Abrir HTML')),
+        this.area === 'curso' ? h('button.ng', { type: 'button', title: 'Anexar vídeo', 'aria-label': 'Anexar vídeo', onclick: () => this.newVideo() }, icon('video', 18), h('span', 'Anexar vídeo')) : null),
       this.app.split || soBiblioteca() ? null : h('button.sbtn.divide', { type: 'button', title: 'Dividir a tela', 'aria-label': 'Dividir a tela', onclick: () => this.app.dividirPartes(this.area) }, icon('split', 18)), fileIn),
       h('div.lsearch', h('div.searchbox', icon('search', 18), search)));
     const body = h('div.lbody');
