@@ -457,7 +457,7 @@ public class FluxoTest {
         cli.incluiServidor("drcloud:c?" + s.abreJanela().codigo().replace("-", "").trim() + "&127.0.0.1", "");
         String mathti = "am start -n com.tiago.folhadecalculo/.MainActivity";
         sh(mathti);
-        toqueAte("Nuvem e atualização", "Usar o Dr Cloud");
+        toqueAte("Sincronização e atualização", "Usar o Dr Cloud");
         toque("Usar o Dr Cloud");
         aparece(".*confira o código \\d{4}.*|Permitir");
         captura("mathti-codigo");
