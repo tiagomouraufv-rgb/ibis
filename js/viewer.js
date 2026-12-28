@@ -373,11 +373,13 @@ export class Viewer {
         h('button.ibtn.small', { type: 'button', 'aria-label': 'Opções da página', onclick: e => this.app.pageMenu(this, p, e.clientX, e.clientY) }, icon('more', 18)));
       const pg = h('div.pg' + (p.kind === 'blank' ? '.blank' : '') + (p.kind === 'nb' ? '.nb.tpl-' + (p.tpl || 'blank') : ''));
       if (p.kind === 'nb' && p.tpl === 'cover') { pg.style.backgroundImage = 'url(' + coverUrl(this.doc, p) + ')'; pg.style.backgroundSize = '100% 100%'; }
+      if (p.grade) { pg.classList.add('rmgrade'); pg.style.setProperty('--g', p.grade[0]); pg.style.setProperty('--g0', p.grade[1]); }
       const mg = h('div.mg');
       const svg = sv('svg', { class: 'ov' });
       const live = sv('g', { class: 'live' });
       const tbl = h('div.tbl');
       const iml = h('div.iml');   // imagens (HTML, para GIFs animados)
+      if (p.corta) { svg.style.overflow = 'hidden'; iml.style.overflow = 'hidden'; }   // como no reMarkable
       const slot = h('div.slot', pg, mg, iml);
       slot.appendChild(svg);
       slot.appendChild(tbl);

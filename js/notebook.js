@@ -5,6 +5,7 @@ import { h, clear, btn, icon, toast, uid, safeName, popMenu } from './util.js';
 import { renderMarkdown, numberAll, markdownForObsidian, toggleTask } from './md.js';
 import { strokePath, strokeWidth } from './viewer.js';
 import { MdEditBase, inMathAt } from './mdedit.js';
+import { gradeRm, folhaCorta, folhaNova } from './rmnb.js';
 
 export const TEMPLATES = [['blank', 'Em branco'], ['lined', 'Pautada'], ['grid', 'Quadriculada'], ['dots', 'Pontilhada'], ['cornell', 'Cornell']];
 const A4 = { w: 595.28, h: 841.89 };
@@ -36,7 +37,7 @@ export function nbPageList(doc) {
   return (doc.pages || []).map((p, i) => {
     const cover = p.tpl === 'cover';
     if (!cover) n++;
-    return { key: 'n' + p.id, kind: 'nb', id: p.id, tpl: p.tpl, w: p.w, h: p.h, index: i, n: cover ? 0 : n, label: cover ? 'Capa' : String(n) };
+    return { key: 'n' + p.id, kind: 'nb', id: p.id, tpl: p.tpl, w: p.w, h: p.h, grade: gradeRm(doc, p), corta: folhaCorta(doc, p), index: i, n: cover ? 0 : n, label: cover ? 'Capa' : String(n) };
   });
 }
 export function nbPageLabel(doc, key) {
@@ -130,6 +131,7 @@ export async function addPage(doc, index, tpl) {
   const ref = doc.pages[Math.max(0, Math.min(doc.pages.length - 1, index))] || {};
   const p = newPage(tpl || (ref.tpl !== 'cover' && ref.tpl) || doc.tpl || 'lined', ref.w || A4.w, ref.h || A4.h);
   if (ref.rox !== undefined) p.rox = ref.rox;   // onde a folha começa no reMarkable
+  folhaNova(doc, p);
   doc.pages.splice(index + 1, 0, p);
   await S.saveDoc(doc);
   return p;
@@ -432,7 +434,7 @@ export async function rasterPage(doc, page, anns, opts = {}) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   ctx.scale(k, k); ctx.translate(-bb[0], -bb[1]);
-  if (opts.template) { if (page.tpl === 'cover') drawCover(ctx, page, doc); else drawTemplate(ctx, page); }
+  if (opts.template) { if (page.tpl === 'cover') drawCover(ctx, page, doc); else drawTemplate(ctx, page, gradeRm(doc, page)); }
   for (const a of items.filter(x => x.kind === 'img')) {
     try {
       const img = await loadImg(await fileUrl(a.fileId));
@@ -450,12 +452,13 @@ export async function rasterPage(doc, page, anns, opts = {}) {
   return c;
 }
 
-function drawTemplate(ctx, p) {
+function drawTemplate(ctx, p, grade) {
+  const [g, g0] = grade || [18, 0];
   ctx.save();
   ctx.strokeStyle = '#d6dbe0'; ctx.fillStyle = '#c4cad1'; ctx.lineWidth = 0.6;
   if (p.tpl === 'lined' || p.tpl === 'cornell') { for (let y = 72; y < p.h - 30; y += 24) { ctx.beginPath(); ctx.moveTo(p.tpl === 'cornell' ? 0 : 36, y); ctx.lineTo(p.w - 36, y); ctx.stroke(); } }
   if (p.tpl === 'cornell') { ctx.beginPath(); ctx.moveTo(p.w * 0.3, 40); ctx.lineTo(p.w * 0.3, p.h * 0.8); ctx.moveTo(0, p.h * 0.8); ctx.lineTo(p.w, p.h * 0.8); ctx.stroke(); }
-  if (p.tpl === 'grid') { for (let x = 0; x < p.w; x += 18) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, p.h); ctx.stroke(); } for (let y = 0; y < p.h; y += 18) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(p.w, y); ctx.stroke(); } }
+  if (p.tpl === 'grid') { for (let x = g0; x < p.w; x += g) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, p.h); ctx.stroke(); } for (let y = 0; y < p.h; y += g) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(p.w, y); ctx.stroke(); } }
   if (p.tpl === 'dots') { for (let x = 18; x < p.w; x += 18) for (let y = 18; y < p.h; y += 18) { ctx.beginPath(); ctx.arc(x, y, 0.9, 0, 6.3); ctx.fill(); } }
   ctx.restore();
 }
@@ -558,7 +561,7 @@ export async function notebookPdf(doc) {
     const line = (x1, y1, x2, y2) => page.drawLine({ start: { x: x1, y: H - y1 }, end: { x: x2, y: H - y2 }, thickness: 0.5, color: rgb(0.84, 0.86, 0.88) });
     if (p.tpl === 'lined' || p.tpl === 'cornell') for (let y = 72; y < p.h - 30; y += 24) line(p.tpl === 'cornell' ? 0 : 36, y, p.w - 36, y);
     if (p.tpl === 'cornell') { line(p.w * 0.3, 40, p.w * 0.3, p.h * 0.8); line(0, p.h * 0.8, p.w, p.h * 0.8); }
-    if (p.tpl === 'grid') { for (let x = 0; x < p.w; x += 18) line(x, 0, x, p.h); for (let y = 0; y < p.h; y += 18) line(0, y, p.w, y); }
+    if (p.tpl === 'grid') { const [g, g0] = gradeRm(doc, p) || [18, 0]; for (let x = g0; x < p.w; x += g) line(x, 0, x, p.h); for (let y = 0; y < p.h; y += g) line(0, y, p.w, y); }
     if (p.tpl === 'dots') for (let x = 18; x < p.w; x += 18) for (let y = 18; y < p.h; y += 18) page.drawCircle({ x, y: H - y, size: 0.8, color: rgb(0.77, 0.79, 0.82) });
     const mine = anns.filter(a => a.pageKey === 'n' + p.id);
     for (const a of mine.filter(x => x.kind === 'img')) {

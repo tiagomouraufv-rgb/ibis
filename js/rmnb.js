@@ -21,7 +21,8 @@ import { toast, confirmBox } from './util.js';
 
 const PW = 595.28, PH = 841.89;            // página do caderno do Leitor (A4, em pontos)
 const RW = 1404;                            // largura da página do reMarkable 2
-const RL = 1872;                            // largura dela com o caderno deitado (modo paisagem)
+const RL = 1872;                            // largura dela com o caderno deitado (modo paisagem): 24 quadrados, medido na foto dele
+const CEL = 78;                             // lado do quadrado do modelo quadriculado de lá
 export const K = RW / PW;                   // ponto do Leitor -> unidade do reMarkable (A4 ocupa a largura da tela)
 const HEADER = 'reMarkable .lines file, version=6          ';
 
@@ -667,36 +668,72 @@ function deslocada(a, dx) {
   return c;
 }
 
-// O que foi escrito no reMarkable à esquerda da folha: a página cresce para a esquerda e tudo o que está nela vai junto.
-// O tamanho e a posição no reMarkable não mudam (o começo da página, rox, recua o mesmo tanto).
-// Cresce em múltiplos de 18 pontos, para a escrita continuar no mesmo lugar do quadriculado.
-async function abreEsquerda(doc) {
-  const link = doc.rmNb, anns = await S.annots(doc.id), puts = [], passo = new Map();
-  for (const page of doc.pages || []) {
-    const rp = link.pages && link.pages[page.id];
-    if (!rp || page.tpl === 'cover') continue;
-    const mine = anns.filter(a => a.pageKey === 'n' + page.id);
-    let min = link.vista ? Math.min(0, (-RL / 2 - oxDe(link, page, rp)) / K) : 0;      // deitado: a folha inteira de lá
-    for (const a of mine) {
-      if (!/^rn/.test(a.id)) continue;             // só o que veio do reMarkable
-      if (a.kind === 'ink') for (const p of a.pts) min = Math.min(min, p[0]);
-      else if (a.kind === 'img') { const c = corners(a.x, a.y, a.w, a.h, a.rot); for (let k = 0; k < 8; k += 2) min = Math.min(min, c[k]); }
-      else if (a.kind === 'tbox') min = Math.min(min, a.x);
-    }
-    if (min > -1) continue;
-    const dx = Math.ceil((6 - min) / 18) * 18;
-    const ox = oxDe(link, page, rp) - dx * K;
-    page.rox = ox; link.ox = link.ox || {}; link.ox[rp] = ox;
-    page.w = Math.ceil((page.w || PW) + dx);
-    passo.set('n' + page.id, { dx, w: page.w, rox: ox });
-    for (const a of mine) puts.push(deslocada(a, dx));
-  }
+// começo e fim de uma anotação, na horizontal (null: não tem largura própria)
+function extensao(a) {
+  if (a.kind === 'ink') { let x0 = Infinity, x1 = -Infinity; for (const p of a.pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); } return [x0, x1]; }
+  if (a.kind === 'img') { const c = corners(a.x, a.y, a.w, a.h, a.rot), xs = [c[0], c[2], c[4], c[6]]; return [Math.min(...xs), Math.max(...xs)]; }
+  if (a.kind === 'tbox') return [a.x, a.x + a.w];
+  return null;
+}
+
+// grava a página com o começo e a largura novos; passo: página -> { dx, w, rox, por: Map(anotação -> dx só dela) }
+async function desloca(doc, passo, anns) {
   if (!passo.size) return false;
-  S.mapUndo(doc.id, a => passo.has(a.pageKey) ? deslocada(a, passo.get(a.pageKey).dx) : a,
+  const de = a => { const t = passo.get(a.pageKey); return t ? (t.por && t.por.has(a.id) ? t.por.get(a.id) : t.dx) : 0; };
+  const link = doc.rmNb; link.ox = link.ox || {};
+  for (const page of doc.pages) {
+    const t = passo.get('n' + page.id); if (!t) continue;
+    page.w = t.w; page.rox = t.rox;
+    const rp = link.pages && link.pages[page.id]; if (rp) link.ox[rp] = t.rox;
+  }
+  const puts = anns.filter(a => de(a)).map(a => deslocada(a, de(a)));
+  S.mapUndo(doc.id, a => de(a) ? deslocada(a, de(a)) : a,
     p => { const t = passo.get('n' + p.id); if (t) { p.w = t.w; p.rox = t.rox; } });
   await S.saveDoc(doc, { noUndo: true });
   if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
   return true;
+}
+
+// Deixa a folha do Glaux como a do reMarkable, sem mudar nada de lugar lá. Devolve { mudou, mexeu }
+// (mexeu: algum traço daqui saiu do lugar e precisa ir de novo para o reMarkable).
+async function acertaFolha(doc) { return doc.rmNb.vista ? folhaDeitada(doc) : { mudou: await abreEsquerda(doc), mexeu: false }; }
+
+// Caderno deitado: a folha vai de -936 a 936 e o que passa disso não aparece no reMarkable. A página do Glaux
+// fica com essa largura. O que foi feito no Glaux na faixa que sobrava, e cabe na folha, é trazido para dentro.
+async function folhaDeitada(doc) {
+  const link = doc.rmNb, anns = await S.annots(doc.id), passo = new Map();
+  let mexeu = false;
+  for (const page of doc.pages || []) {
+    if (page.tpl === 'cover') continue;
+    const dx = (oxDe(link, page, (link.pages || {})[page.id]) + RL / 2) / K, w = RL / K;
+    if (Math.abs(dx) < 0.01 && Math.abs(page.w - w) < 0.01) continue;
+    const por = new Map();
+    for (const a of anns) {
+      if (a.pageKey !== 'n' + page.id || /^rn/.test(a.id)) continue;
+      const e = extensao(a); if (!e) continue;
+      const m = a.kind === 'ink' ? (a.width || 1) : 0, x0 = e[0] + dx - m, x1 = e[1] + dx + m;
+      if (x1 - x0 > w || (x0 >= 0 && x1 <= w)) continue;
+      por.set(a.id, x0 < 0 ? dx - x0 : dx - (x1 - w)); mexeu = true;
+    }
+    passo.set('n' + page.id, { dx, w, rox: -RL / 2, por });
+  }
+  return { mudou: await desloca(doc, passo, anns), mexeu };
+}
+
+// Caderno em pé: o que foi escrito no reMarkable à esquerda da folha faz a página crescer para a esquerda, e tudo o
+// que está nela vai junto. Cresce de quadrado em quadrado, para a escrita continuar no mesmo lugar do quadriculado.
+async function abreEsquerda(doc) {
+  const link = doc.rmNb, anns = await S.annots(doc.id), passo = new Map();
+  for (const page of doc.pages || []) {
+    const rp = link.pages && link.pages[page.id];
+    if (!rp || page.tpl === 'cover') continue;
+    let min = 0;
+    for (const a of anns) if (a.pageKey === 'n' + page.id && /^rn/.test(a.id)) { const e = extensao(a); if (e) min = Math.min(min, e[0]); }
+    if (min > -1) continue;
+    const q = CEL / K, dx = Math.ceil((6 - min) / q) * q;
+    passo.set('n' + page.id, { dx, w: Math.ceil((page.w || PW) + dx), rox: oxDe(link, page, rp) - dx * K });
+  }
+  return desloca(doc, passo, anns);
 }
 
 // cadernos que já tinham chegado com escrita fora da folha (até a 2.5.0): conserta uma vez, ao abrir o app
@@ -709,8 +746,10 @@ async function conserta() {
     if (!d.rmNb) continue;
     try {
       const igual = d.rmNb.sentSig && (await signature(d)) === d.rmNb.sentSig;
-      if (!(await abreEsquerda(d))) continue;
-      if (igual) { d.rmNb.sentSig = await signature(d); await S.saveDoc(d, { noUndo: true }); }
+      const r = await acertaFolha(d);
+      if (!r.mudou) continue;
+      if (r.mexeu) { delete d.rmNb.sentSig; await S.saveDoc(d, { noUndo: true }); }
+      else if (igual) { d.rmNb.sentSig = await signature(d); await S.saveDoc(d, { noUndo: true }); }
       S.emit('docRemote', d);
     } catch (e) { console.warn(e); }
   }
@@ -734,7 +773,18 @@ export async function applyPack(o) {
   // a etiqueta mais nova diz a parte
   const tag = tags.map(t => ({ area: areaDaEtiqueta(t.name), at: +t.timestamp || 0 })).filter(t => t.area).sort((x, y) => y.at - x.at)[0];
   if (doc) doc = await seguirEtiqueta(doc, tag, tags, pageTags);
-  if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) { out.doc = doc; return out; }
+  if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) {
+    // já juntado por uma versão que não olhava a posição do caderno
+    if (vista && !doc.rmNb.vista) {
+      const igual = doc.rmNb.sentSig && (await signature(doc)) === doc.rmNb.sentSig;
+      doc.rmNb.vista = vista;
+      const r = await acertaFolha(doc);
+      if (r.mexeu) delete doc.rmNb.sentSig; else if (igual) doc.rmNb.sentSig = await signature(doc);
+      await S.saveDoc(doc, { noUndo: true });
+      S.emit('docRemote', doc);
+    }
+    out.doc = doc; return out;
+  }
   if (!doc) {
     doc = { id: 'rmnb' + hex32(o.id).slice(0, 16), area: tag ? tag.area : 'biblioteca', kind: 'notebook', name: name || o.name || 'Caderno do reMarkable', added: Date.now(), opened: 0,
       lastKey: '', lastY: 0, meta: {}, projects: [], bookmarks: [], blanks: [], margins: {}, briefing: '', pages: [], tpl: 'lined', coverColor: '',
@@ -788,16 +838,19 @@ export async function applyPack(o) {
     for (const l of parsed.lines) for (const p of l.pts) { maxY = Math.max(maxY, p[1]); minX = Math.min(minX, p[0] - 10); maxX = Math.max(maxX, p[0] + 10); }
     for (const im of parsed.images) for (let k = 0; k < 8; k += 2) { maxY = Math.max(maxY, im.q[k + 1]); minX = Math.min(minX, im.q[k]); maxX = Math.max(maxX, im.q[k]); }
     for (const pa of parsed.paras || []) if (pa.text.trim()) maxY = Math.max(maxY, pa.y + 80);
+    if (vista) { minX = -meia; maxX = meia; }     // deitado: a largura é fixa
     const needH = Math.max(PH, maxY / K + 30);
     if (!page) {
       // margem esquerda: o que passou da folha para a esquerda continua visível (a página do Leitor fica mais larga)
       link.ox[rp.id] = Math.floor(minX);
-      page = NB.newPage(RM_TPL(rp.tpl), Math.max(PW, Math.ceil((maxX - link.ox[rp.id]) / K)), needH);
+      page = NB.newPage(RM_TPL(rp.tpl), vista ? RL / K : Math.max(PW, Math.ceil((maxX - link.ox[rp.id]) / K)), needH);
+      page.rox = link.ox[rp.id];
       page.id = 'r' + hex32(o.id + '/' + rp.id).slice(0, 12);
       if (doc.pages.some(p => p.id === page.id)) page = doc.pages.find(p => p.id === page.id);
       else doc.pages.splice(prevIdx + 1, 0, page);
       link.pages[page.id] = rp.id;
-    } else {
+    } else if (vista) { if (page.h < needH) page.h = Math.ceil(needH); }   // a largura acerta no fim (folhaDeitada)
+    else {
       if (page.h < needH) page.h = Math.ceil(needH);
       const needW = (maxX - oxDe(link, page, rp.id)) / K;
       if ((page.w || PW) < needW) page.w = Math.ceil(needW);
@@ -893,10 +946,10 @@ export async function applyPack(o) {
   await S.saveDoc(doc, { noUndo: true });
   if (dels.length) await S.delAnnots(dels, { noUndo: true });
   if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
-  await abreEsquerda(doc);
+  const folha = await acertaFolha(doc);
   // o que acabou de vir não precisa voltar ao reMarkable
   // (menos quando há coisa daqui que ele ainda não tem)
-  if (atrasado || localNovo) delete link.sentSig; else link.sentSig = await signature(doc);
+  if (atrasado || localNovo || folha.mexeu) delete link.sentSig; else link.sentSig = await signature(doc);
   await S.saveDoc(doc, { noUndo: true });
   S.emit('docRemote', doc);       // caderno aberto na tela: mostra a folha com o tamanho novo
   out.doc = doc;
@@ -922,6 +975,16 @@ export async function signature(doc) {
 }
 
 // ---------------- ligar / desligar, enviar ----------------
+// o quadriculado das páginas ligadas ao reMarkable é o de lá: [lado do quadrado, começo], em pontos (null: caderno só daqui)
+export function gradeRm(doc, page) {
+  if (!isLinked(doc) || page.tpl !== 'grid') return null;
+  const ox = oxDe(doc.rmNb, page, (doc.rmNb.pages || {})[page.id]);
+  return [CEL / K, ((((-ox) % CEL) + CEL) % CEL) / K];
+}
+// caderno deitado: lá, o que passa da folha não aparece
+export function folhaCorta(doc, page) { return isLinked(doc) && !!doc.rmNb.vista && page.tpl !== 'cover'; }
+// página nova num caderno deitado: já nasce com a folha de lá
+export function folhaNova(doc, p) { if (doc.rmNb && doc.rmNb.vista) { p.w = RL / K; p.rox = -RL / 2; } }
 export function isLinked(doc) { return !!(doc && doc.kind === 'notebook' && doc.rmNb && !doc.rmNb.off); }
 
 export async function setLinked(doc, on) {

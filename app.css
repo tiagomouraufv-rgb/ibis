@@ -293,6 +293,7 @@ details.guide li { margin: 4px 0; }
 .pg.nb { background-color: #fff; }
 .pg.tpl-lined { background-image: linear-gradient(#d9dee3 calc(var(--scale-factor) * 0.6px), transparent 0); background-size: 100% calc(var(--scale-factor) * 24px); background-position: 0 calc(var(--scale-factor) * 72px); background-origin: content-box; }
 .pg.tpl-grid { background-image: linear-gradient(#e3e7eb calc(var(--scale-factor) * 0.6px), transparent 0), linear-gradient(90deg, #e3e7eb calc(var(--scale-factor) * 0.6px), transparent 0); background-size: calc(var(--scale-factor) * 18px) calc(var(--scale-factor) * 18px); }
+.pg.tpl-grid.rmgrade { background-size: calc(var(--scale-factor) * var(--g) * 1px) calc(var(--scale-factor) * var(--g) * 1px); background-position: calc(var(--scale-factor) * var(--g0) * 1px) 0; }
 .pg.tpl-dots { background-image: radial-gradient(#c4cad1 calc(var(--scale-factor) * 0.9px), transparent 0); background-size: calc(var(--scale-factor) * 18px) calc(var(--scale-factor) * 18px); }
 .pg.tpl-cornell { background-image: linear-gradient(90deg, transparent calc(30% - 1px), #d0d6dc 0, #d0d6dc 30%, transparent 0), linear-gradient(#d9dee3 calc(var(--scale-factor) * 0.6px), transparent 0); background-size: 100% 80%, 100% calc(var(--scale-factor) * 24px); background-repeat: no-repeat, repeat; background-position: 0 0, 0 calc(var(--scale-factor) * 72px); }
 .tbl { position: absolute; inset: 0; pointer-events: none; }
