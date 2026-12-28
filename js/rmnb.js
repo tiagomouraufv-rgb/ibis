@@ -21,6 +21,7 @@ import { toast, confirmBox } from './util.js';
 
 const PW = 595.28, PH = 841.89;            // página do caderno do Leitor (A4, em pontos)
 const RW = 1404;                            // largura da página do reMarkable 2
+const RL = 1872;                            // largura dela com o caderno deitado (modo paisagem)
 export const K = RW / PW;                   // ponto do Leitor -> unidade do reMarkable (A4 ocupa a largura da tela)
 const HEADER = 'reMarkable .lines file, version=6          ';
 
@@ -528,7 +529,7 @@ export async function buildPack(doc, anns, modified) {
   for (const p of doc.pages || []) {
     if (p.tpl === 'cover') continue;
     const rp = pagesMap[p.id] || (pagesMap[p.id] = uuidFrom(doc.id + '/pagina/' + p.id));
-    const ox = (link.ox && link.ox[rp] !== undefined) ? link.ox[rp] : -RW / 2;
+    const ox = oxDe(link, p, rp);
     const mine = anns.filter(a => a.pageKey === 'n' + p.id && EXPORTABLE(a));
     const pg = { lines: [], images: [], text: '' };
     const texts = [];
@@ -592,7 +593,7 @@ export async function buildPack(doc, anns, modified) {
   const area = S.areaOf(doc), tagAt = link.tagArea === area && link.tagAt ? link.tagAt : modified;
   const tags = (link.tags || []).concat([{ name: ETIQUETA[area], timestamp: tagAt }]);
   const pageTags = (link.pageTags || []).filter(t => pageEntries.some(e => e.id === t.pageId));
-  const content = '{\n    "cPages": {\n        "lastOpened": { "timestamp": "1:1", "value": ' + q(pageEntries[0].id) + ' },\n'
+  let content = '{\n    "cPages": {\n        "lastOpened": { "timestamp": "1:1", "value": ' + q(pageEntries[0].id) + ' },\n'
     + '        "original": { "timestamp": "0:0", "value": -1 },\n        "pages": [\n'
     + pageEntries.map(e => '            {\n                "id": ' + q(e.id) + ',\n                "idx": { "timestamp": "1:2", "value": ' + q(e.idx) + ' },\n                "template": { "timestamp": "1:1", "value": ' + q(e.tpl) + ' }\n            }').join(',\n')
     + '\n        ],\n        "uuids": [ { "first": ' + q(author) + ', "second": 1 } ]\n    },\n'
@@ -600,6 +601,7 @@ export async function buildPack(doc, anns, modified) {
     + '    "customZoomPageHeight": 1872,\n    "customZoomPageWidth": 1404,\n    "customZoomScale": 1,\n    "documentMetadata": {},\n    "extraMetadata": {},\n'
     + '    "fileType": "notebook",\n    "fontName": "",\n    "formatVersion": 2,\n    "lineHeight": -1,\n    "orientation": "portrait",\n'
     + '    "pageCount": ' + pageEntries.length + ',\n    "pageTags": ' + JSON.stringify(pageTags) + ',\n    "sizeInBytes": "0",\n    "tags": ' + JSON.stringify(tags) + ',\n    "textAlignment": "justify",\n    "textScale": 1,\n    "zoomMode": "bestFit"\n}\n';
+  if (link.vista) content = JSON.stringify(Object.assign(JSON.parse(content), link.vista), null, 4) + '\n';
   const meta = '{\n    "createdTime": ' + q(String(doc.added || modified)) + ',\n    "lastModified": ' + q(String(modified)) + ',\n    "lastOpened": ' + q(String(modified)) + ',\n'
     + '    "lastOpenedPage": 0,\n    "parent": "",\n    "pinned": false,\n    "type": "DocumentType",\n    "visibleName": ' + q(doc.name || 'Caderno') + '\n}\n';
   files.unshift([rmId + '.metadata', utf8enc(meta)]);
@@ -628,6 +630,7 @@ export function parsePack(text) {
   return o;
 }
 
+const VISTA = ['orientation', 'zoomMode', 'customZoomCenterX', 'customZoomCenterY', 'customZoomOrientation', 'customZoomPageHeight', 'customZoomPageWidth', 'customZoomScale'];
 function pageOrder(o) {
   const c = o.map.get(o.id + '.content');
   let content = {};
@@ -644,7 +647,73 @@ function pageOrder(o) {
   let name = '';
   try { name = JSON.parse(utf8dec(b64ToU8(o.map.get(o.id + '.metadata')))).visibleName || ''; } catch (e) { }
   const lista = v => Array.isArray(v) ? v.filter(t => t && t.name) : [];
-  return { pages: out, name, tags: lista(content.tags), pageTags: lista(content.pageTags) };
+  // caderno deitado: guarda como ele estava lá, para voltar igual
+  let vista = null;
+  if (content.orientation === 'landscape') { vista = {}; for (const k of VISTA) if (content[k] !== undefined) vista[k] = content[k]; }
+  return { pages: out, name, tags: lista(content.tags), pageTags: lista(content.pageTags), vista };
+}
+
+// x do reMarkable onde a página do Glaux começa. Fica na página (rox), junto da largura; link.ox é das versões antigas
+const oxDe = (link, page, rp) => page.rox !== undefined ? page.rox : link.ox && link.ox[rp] !== undefined ? link.ox[rp] : -RW / 2;
+
+// anotação deslocada para a direita (uma cópia)
+function deslocada(a, dx) {
+  const c = JSON.parse(JSON.stringify(a));
+  const r = v => Math.round(v * 100) / 100;
+  if (c.pts) c.pts.forEach(p => { p[0] = r(p[0] + dx); });
+  if (c.fill) c.fill.forEach(pl => pl.forEach(p => { p[0] = r(p[0] + dx); }));
+  if (c.rects) c.rects.forEach(q => { q[0] += dx; });
+  if (typeof c.x === 'number') c.x += dx;
+  return c;
+}
+
+// O que foi escrito no reMarkable à esquerda da folha: a página cresce para a esquerda e tudo o que está nela vai junto.
+// O tamanho e a posição no reMarkable não mudam (o começo da página, rox, recua o mesmo tanto).
+// Cresce em múltiplos de 18 pontos, para a escrita continuar no mesmo lugar do quadriculado.
+async function abreEsquerda(doc) {
+  const link = doc.rmNb, anns = await S.annots(doc.id), puts = [], passo = new Map();
+  for (const page of doc.pages || []) {
+    const rp = link.pages && link.pages[page.id];
+    if (!rp || page.tpl === 'cover') continue;
+    const mine = anns.filter(a => a.pageKey === 'n' + page.id);
+    let min = link.vista ? Math.min(0, (-RL / 2 - oxDe(link, page, rp)) / K) : 0;      // deitado: a folha inteira de lá
+    for (const a of mine) {
+      if (!/^rn/.test(a.id)) continue;             // só o que veio do reMarkable
+      if (a.kind === 'ink') for (const p of a.pts) min = Math.min(min, p[0]);
+      else if (a.kind === 'img') { const c = corners(a.x, a.y, a.w, a.h, a.rot); for (let k = 0; k < 8; k += 2) min = Math.min(min, c[k]); }
+      else if (a.kind === 'tbox') min = Math.min(min, a.x);
+    }
+    if (min > -1) continue;
+    const dx = Math.ceil((6 - min) / 18) * 18;
+    const ox = oxDe(link, page, rp) - dx * K;
+    page.rox = ox; link.ox = link.ox || {}; link.ox[rp] = ox;
+    page.w = Math.ceil((page.w || PW) + dx);
+    passo.set('n' + page.id, { dx, w: page.w, rox: ox });
+    for (const a of mine) puts.push(deslocada(a, dx));
+  }
+  if (!passo.size) return false;
+  S.mapUndo(doc.id, a => passo.has(a.pageKey) ? deslocada(a, passo.get(a.pageKey).dx) : a,
+    p => { const t = passo.get('n' + p.id); if (t) { p.w = t.w; p.rox = t.rox; } });
+  await S.saveDoc(doc, { noUndo: true });
+  if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
+  return true;
+}
+
+// cadernos que já tinham chegado com escrita fora da folha (até a 2.5.0): conserta uma vez, ao abrir o app
+export function consertaEsquerda() {
+  // uma janela por vez, para não deslocar duas vezes
+  return navigator.locks ? navigator.locks.request('glaux-esquerda', conserta) : conserta();
+}
+async function conserta() {
+  for (const d of await S.allDocs()) {
+    if (!d.rmNb) continue;
+    try {
+      const igual = d.rmNb.sentSig && (await signature(d)) === d.rmNb.sentSig;
+      if (!(await abreEsquerda(d))) continue;
+      if (igual) { d.rmNb.sentSig = await signature(d); await S.saveDoc(d, { noUndo: true }); }
+      S.emit('docRemote', d);
+    } catch (e) { console.warn(e); }
+  }
 }
 
 function lineToInk(l, docId, pageKey, idv, ox = -RW / 2) {
@@ -659,7 +728,7 @@ function lineToInk(l, docId, pageKey, idv, ox = -RW / 2) {
 // junta a versão do reMarkable ao caderno do Leitor (cria o caderno se for novo)
 export async function applyPack(o) {
   const NB = await import('./notebook.js');
-  const { pages: rmPages, name, tags, pageTags } = pageOrder(o);
+  const { pages: rmPages, name, tags, pageTags, vista } = pageOrder(o);
   let doc = (await S.allDocs()).find(d => d.rmNb && d.rmNb.rmId === o.id);
   const out = { doc: null, added: 0, removed: 0, created: false };
   // a etiqueta mais nova diz a parte
@@ -687,6 +756,8 @@ export async function applyPack(o) {
     link.pages = {}; link.items = {}; link.ox = {}; delete link.recv;
   }
   link.v = 2;
+  if (vista) link.vista = vista; else delete link.vista;
+  const meia = (vista ? RL : RW) / 2;
   // base: a nossa versão que o reMarkable tinha (só o script novo informa). atrasado: já mandamos outra depois
   const base = typeof o.base === 'number' ? o.base : null;
   const atrasado = base !== null && (link.sent || 0) > base;
@@ -713,14 +784,14 @@ export async function applyPack(o) {
       if (!parsed.lines.concat(parsed.images).some(i => !m[i.key] || novoAqui(m[i.key]))) continue;
     }
     // tamanho: a página do reMarkable pode crescer para baixo e para os lados
-    let maxY = 0, minX = -RW / 2, maxX = RW / 2;
+    let maxY = 0, minX = -meia, maxX = meia;
     for (const l of parsed.lines) for (const p of l.pts) { maxY = Math.max(maxY, p[1]); minX = Math.min(minX, p[0] - 10); maxX = Math.max(maxX, p[0] + 10); }
     for (const im of parsed.images) for (let k = 0; k < 8; k += 2) { maxY = Math.max(maxY, im.q[k + 1]); minX = Math.min(minX, im.q[k]); maxX = Math.max(maxX, im.q[k]); }
     for (const pa of parsed.paras || []) if (pa.text.trim()) maxY = Math.max(maxY, pa.y + 80);
     const needH = Math.max(PH, maxY / K + 30);
     if (!page) {
       // margem esquerda: o que passou da folha para a esquerda continua visível (a página do Leitor fica mais larga)
-      link.ox[rp.id] = Math.min(-RW / 2, Math.floor(minX));
+      link.ox[rp.id] = Math.floor(minX);
       page = NB.newPage(RM_TPL(rp.tpl), Math.max(PW, Math.ceil((maxX - link.ox[rp.id]) / K)), needH);
       page.id = 'r' + hex32(o.id + '/' + rp.id).slice(0, 12);
       if (doc.pages.some(p => p.id === page.id)) page = doc.pages.find(p => p.id === page.id);
@@ -728,11 +799,10 @@ export async function applyPack(o) {
       link.pages[page.id] = rp.id;
     } else {
       if (page.h < needH) page.h = Math.ceil(needH);
-      const ox0 = link.ox[rp.id] !== undefined ? link.ox[rp.id] : -RW / 2;
-      const needW = (maxX - ox0) / K;
+      const needW = (maxX - oxDe(link, page, rp.id)) / K;
       if ((page.w || PW) < needW) page.w = Math.ceil(needW);
     }
-    const ox = link.ox[rp.id] !== undefined ? link.ox[rp.id] : -RW / 2;
+    const ox = oxDe(link, page, rp.id);
     prevIdx = doc.pages.indexOf(page);
     seenPages.add(page.id);
     const pageKey = 'n' + page.id;
@@ -823,10 +893,12 @@ export async function applyPack(o) {
   await S.saveDoc(doc, { noUndo: true });
   if (dels.length) await S.delAnnots(dels, { noUndo: true });
   if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
+  await abreEsquerda(doc);
   // o que acabou de vir não precisa voltar ao reMarkable
   // (menos quando há coisa daqui que ele ainda não tem)
   if (atrasado || localNovo) delete link.sentSig; else link.sentSig = await signature(doc);
   await S.saveDoc(doc, { noUndo: true });
+  S.emit('docRemote', doc);       // caderno aberto na tela: mostra a folha com o tamanho novo
   out.doc = doc;
   return out;
 }
@@ -914,6 +986,7 @@ let autoStarted = false;
 export function startAutoExport() {
   if (autoStarted) return;
   autoStarted = true;
+  consertaEsquerda().catch(e => console.warn(e));
   const later = async id => {
     if (!id) return;
     clearTimeout(pending.get(id));

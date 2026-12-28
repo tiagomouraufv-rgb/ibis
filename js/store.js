@@ -177,7 +177,8 @@ async function rawDel(a) {
 
 export async function putAnnot(a, opts = {}) {
   const list = await annots(a.docId);
-  const before = list.find(x => x.id === a.id) || null;
+  // o traço da caneta já entra na lista antes de ser gravado (para aparecer na hora): sem "created", é novo
+  const before = (a.created && list.find(x => x.id === a.id)) || null;
   if (!a.id) a.id = uid('a');
   if (!a.created) a.created = Date.now();
   a.updated = Date.now();
@@ -218,6 +219,16 @@ async function applyStep(docId, step, dir) {
     else if (other) await rawDel(other);
   }
   emit('annots', { docId });
+}
+// a página cresceu para a esquerda: os passos guardados acompanham, para o desfazer não devolver nada ao lugar antigo
+export function mapUndo(docId, annFn, pageFn) {
+  const st = stacks.get(docId); if (!st) return;
+  const go = s => {
+    if (s.t === 'multi') s.steps.forEach(go);
+    else if (s.t === 'ann') s.group = (s.group || []).map(g => ({ before: g.before && annFn(g.before), after: g.after && annFn(g.after) }));
+    else for (const v of [s.before, s.after]) if (v && v.pages) v.pages.forEach(pageFn);
+  };
+  st.u.forEach(go); st.r.forEach(go);
 }
 export async function undo(docId) {
   docId = docId || lastUndoDoc;   // sem documento: o último que mudou

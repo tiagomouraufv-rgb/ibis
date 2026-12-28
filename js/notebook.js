@@ -129,6 +129,7 @@ export function coverUrl(doc, p, k = 1.6) {
 export async function addPage(doc, index, tpl) {
   const ref = doc.pages[Math.max(0, Math.min(doc.pages.length - 1, index))] || {};
   const p = newPage(tpl || (ref.tpl !== 'cover' && ref.tpl) || doc.tpl || 'lined', ref.w || A4.w, ref.h || A4.h);
+  if (ref.rox !== undefined) p.rox = ref.rox;   // onde a folha começa no reMarkable
   doc.pages.splice(index + 1, 0, p);
   await S.saveDoc(doc);
   return p;
@@ -137,6 +138,7 @@ export async function addPage(doc, index, tpl) {
 export async function duplicatePage(doc, index) {
   const src = doc.pages[index];
   const p = newPage(src.tpl, src.w, src.h);
+  if (src.rox !== undefined) p.rox = src.rox;
   doc.pages.splice(index + 1, 0, p);
   await S.saveDoc(doc);
   for (const a of (await S.annots(doc.id)).filter(x => x.pageKey === 'n' + src.id)) {

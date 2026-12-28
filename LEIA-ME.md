@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.5.0
+# Glaux Alexandria 2.5.1
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Corrigido na 2.5.1:** o que você escreve no reMarkable à esquerda da folha não fica mais para fora no Glaux: a página cresce para a esquerda, e o que já estava nela vai junto. Caderno **deitado** (modo paisagem) chega com a folha na largura dele e volta deitado. O botão **Desfazer** voltou a desfazer o traço da caneta. Os cadernos que chegaram assim se consertam sozinhos quando o app abre.
 - **Novo na 2.5.0:** **capas ilustradas** nos temas do Curso: 32 desenhos em linha dourada, dos grandes temas da Física às áreas de pesquisa (o gato vivo e morto na Quântica, as linhas de campo no Eletromagnetismo, a maçã na Mecânica). O título já sugere a capa. O botão **Capa** troca por outra ou por uma imagem sua.
 - **Novo na 2.4.0:** no **Curso**, os projetos viraram **temas** e as pastas viraram **páginas** (Biblioteca e Pessoal continuam com projetos e pastas). Nada foi convertido nem copiado: é o mesmo conteúdo, com página inicial.
   - **Tema:** capa, resumo, nota inicial, páginas em lista ou quadro, e abas com todo o material, as equações e as pendências das notas, o Digest e o “Para ler”.
