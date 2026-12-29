@@ -11,8 +11,7 @@ import java.util.PriorityQueue;
 /**
  * Lê uma página do reMarkable (arquivo .rm, versão 6) e devolve os traços e o texto digitado no
  * formato do app. Segue a mesma estrutura descrita pela biblioteca aberta rmscene (MIT).
- * Limitações desta versão: traços presos ao texto digitado (grupos "ancorados") vêm sem o
- * deslocamento do texto; as camadas são juntadas numa só.
+ * Traços presos ao texto digitado (grupos "ancorados") vêm com o deslocamento do texto.
  * Não depende do Android (dá para testar no computador).
  */
 final class RmReader {
@@ -35,6 +34,10 @@ final class RmReader {
     /** altura do parágrafo de cada caractere (como o rmc: 71 por linha normal, 150 título, ...) */
     private final HashMap<Id, Float> anchorY = new HashMap<>();
     private double textPosY = 234;
+    /** a página tem bloco de texto (pode estar vazio) */
+    private boolean hasText = false;
+    /** âncoras especiais: a escrita acima do texto e a de baixo dele */
+    private static final Id ANTES = new Id(0, 281474976710654L), DEPOIS = new Id(0, 281474976710655L);
     private final ArrayList<Model.Stroke> lines = new ArrayList<>();
     private final ArrayList<Id> imageParent = new ArrayList<>();
     private final ArrayList<Model.Image> images = new ArrayList<>();
@@ -91,7 +94,7 @@ final class RmReader {
             if (end > bb.limit() || len < 0) break;
             try {
                 if (type == 0x05) readLine(end, curV, r);
-                else if (type == 0x07) readRootText(end, chars, styles);
+                else if (type == 0x07) { hasText = true; readRootText(end, chars, styles); }
                 else if (type == 0x01) readTree();
                 else if (type == 0x02) readNode(end);
                 else if (type == 0x04) readGroupItem();
@@ -102,6 +105,13 @@ final class RmReader {
             }
             bb.position(end);
         }
+        // Âncoras especiais: quando a página ganha um bloco de texto, mesmo vazio, o reMarkable prende a escrita nelas.
+        // A de cima fica no fim do primeiro parágrafo e a de baixo no fim do último (buildText acerta quando há texto).
+        // Conferido num caderno real, com o texto vazio em estilo de título: 234 - 88 + 150 = 296 para as duas.
+        Integer st0 = styles.get(new Id(0, 0));
+        float vazio = hasText ? (float) textPosY - 88f + lineHeight(st0 == null ? Model.P_PLAIN : st0) : 100f;
+        anchorY.put(ANTES, vazio);
+        anchorY.put(DEPOIS, vazio);
         r.text = buildText(chars, styles, anchorY, (float) textPosY);
         buildLayers(r);
         return r;
@@ -538,13 +548,13 @@ final class RmReader {
         int boldStart = 0, italStart = 0;
         float ypos = posY - 88f;
         anchorY.put(new Id(0, 0), ypos);
-        anchorY.put(new Id(0, 281474976710654L), 100f);
-        anchorY.put(new Id(0, 281474976710655L), 100f);
+        boolean primeiro = true;
         for (Ch c : ordered) {
             if (!"\n".equals(c.c)) anchorY.put(c.id, ypos);
             else {
                 ypos += lineHeight(style);
                 anchorY.put(c.id, ypos);
+                if (primeiro) { anchorY.put(ANTES, ypos); primeiro = false; }
             }
             if (c.code != 0) {
                 int pos = out.length();
@@ -566,6 +576,9 @@ final class RmReader {
                 out.append(c.c);
             }
         }
+        ypos += lineHeight(style);
+        if (primeiro) anchorY.put(ANTES, ypos);
+        anchorY.put(DEPOIS, ypos);
         if (bold && out.length() > boldStart) rt.spans.add(new Model.Span(boldStart, out.length(), Model.S_BOLD, 1));
         if (ital && out.length() > italStart) rt.spans.add(new Model.Span(italStart, out.length(), Model.S_ITALIC, 1));
         if (style == 5) style = Model.P_BULLET;
