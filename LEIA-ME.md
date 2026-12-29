@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.5.4
+# Glaux Alexandria 2.6.0
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,10 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Novo na 2.6.0:** nos temas do Curso, a **barra do material** mostra o que há de cada tipo (Tudo, PDF, Caderno, Texto, HTML, Vídeo), e o **+** no fim dela adiciona mais daquele tipo, do aparelho ou do próprio Glaux.
+  - **Artigos e livros:** os PDFs se separam sozinhos pelo número de páginas. Até 80 é artigo; o botão ao lado muda o limite, e o ⋯ de um PDF troca à mão (“Isto é um livro”).
+  - **Pastas de artigos** em cada tema: criar, renomear, desfazer, mover pelo ⋯ ou arrastar com o mouse. Desfazer uma pasta não apaga artigos.
+  - **Página de PDF na nota:** nas notas dos temas e nos textos, o botão **Página de PDF** escolhe o artigo ou livro e a página, com a figura dela. Tocar no link abre o PDF ao lado, naquela página. No PDF, **Ligar esta página numa nota** faz o caminho contrário.
 - **Corrigido na 2.5.4:** depois de apagar no reMarkable e escrever de novo, nenhum traço falta nem sobra no Glaux (o reMarkable reaproveita os códigos dos traços apagados). O texto digitado no reMarkable volta para lá na mesma altura. O que foi feito no Glaux não fica mais sem ir quando chegam duas versões seguidas do reMarkable. Mudar no reMarkable a ordem das páginas ou o lugar de um traço vale também no Glaux. Figura que ainda não chegou a um aparelho não é mais apagada do reMarkable por ele.
 - **Corrigido na 2.5.3:** girar o caderno no reMarkable, ou tocar na ferramenta de texto dele, não desloca mais a escrita no Glaux, não alarga a folha e não troca o que já estava certo. Os cadernos que chegaram deslocados voltam ao lugar sozinhos, quando o app lê de novo a pasta do reMarkable.
 - **Corrigido na 2.5.2:** nos cadernos ligados ao reMarkable, a folha deitada tem exatamente a largura da de lá (24 quadrados) e o **quadriculado** tem o mesmo tamanho e começa no mesmo lugar. O que passa da borda não aparece, como lá. O que você tinha escrito no Glaux na faixa que sobrava foi trazido para dentro da folha.

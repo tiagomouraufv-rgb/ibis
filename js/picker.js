@@ -6,13 +6,13 @@ import { NOME, emblema } from './partes.js';
 import { soBiblioteca } from './form.js';
 
 const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
-const kindOf = d => ['notebook', 'text', 'video'].includes(d.kind) ? d.kind : 'pdf';
-const kindIcon = d => ({ notebook: 'notebook', text: 'text', video: 'video', pdf: 'doc' })[kindOf(d)];
-const kindName = d => ({ notebook: 'Caderno', text: 'Texto', video: 'Vídeo', pdf: 'PDF' })[kindOf(d)] + (soBiblioteca() ? '' : ' · ' + NOME[S.areaOf(d)]);
+const kindOf = d => ['notebook', 'text', 'video', 'html'].includes(d.kind) ? d.kind : 'pdf';
+const kindIcon = d => ({ notebook: 'notebook', text: 'text', video: 'video', html: 'html', pdf: 'doc' })[kindOf(d)];
+const kindName = d => ({ notebook: 'Caderno', text: 'Texto', video: 'Vídeo', html: 'HTML', pdf: 'PDF' })[kindOf(d)] + (soBiblioteca() ? '' : ' · ' + NOME[S.areaOf(d)]);
 
 export async function pickDocument(app, opts) {
-  const all = (await S.allDocs()).filter(d => d.id !== opts.exclude && (!soBiblioteca() || S.naArea(d, 'biblioteca')));
-  const recent = (await app.reader.recentDocs()).filter(d => d.id !== opts.exclude);
+  const all = (await S.allDocs()).filter(d => (!opts.so || opts.so(d)) && d.id !== opts.exclude && (!soBiblioteca() || S.naArea(d, 'biblioteca')));
+  const recent = (await app.reader.recentDocs()).filter(d => (!opts.so || opts.so(d)) && d.id !== opts.exclude);
   const areas = soBiblioteca() ? ['biblioteca'] : S.PARTES;
   const projects = (await S.projects()).filter(p => areas.includes(S.areaOf(p)));
   let tab = 'recentes', proj = projects[0] ? projects[0].id : '';
@@ -24,8 +24,8 @@ export async function pickDocument(app, opts) {
   const row = d => h('button.pickrow', { type: 'button', onclick: () => choose(d) }, icon(kindIcon(d), 16), h('b.clamp', S.docTitle(d)), h('span.muted', kindName(d)));
   const three = list => {
     const wrap = h('div.pick3');
-    for (const [k, l] of [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs'], ['video', 'Vídeos']]) {
-      if (k === 'video' && !list.some(d => kindOf(d) === k)) continue;
+    for (const [k, l] of [['text', 'Textos'], ['notebook', 'Cadernos'], ['pdf', 'PDFs'], ['video', 'Vídeos'], ['html', 'HTML']]) {
+      if ((opts.so || k === 'video' || k === 'html') && !list.some(d => kindOf(d) === k)) continue;
       const items = list.filter(d => kindOf(d) === k).sort((a, b) => collator.compare(S.docTitle(a), S.docTitle(b)));
       wrap.appendChild(h('div.pickcol', h('div.flabel', l + ' (' + items.length + ')'),
         items.length ? items.map(d => h('button.pickname', { type: 'button', title: S.docTitle(d), onclick: () => choose(d) }, S.docTitle(d))) : h('p.muted.small', '—')));

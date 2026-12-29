@@ -384,9 +384,10 @@ async function soundPcm(blob) {
 // Recebe os bytes de um PDF. Se for um PDF exportado pelo app (modo editável), remove as anotações
 // gravadas, as páginas em branco e as margens, e devolve os dados para recriar tudo editável.
 export async function importPdfBytes(name, bytes) {
-  let data = null, attachments = null;
+  let data = null, attachments = null, np = 0;
   try {
     const tmp = await pdfjs.getDocument(Object.assign({ data: bytes.slice() }, PDF_OPTS)).promise;
+    np = tmp.numPages;
     data = await embeddedData({ pdf: tmp });
     if (data && data.app === 'leitor-pesquisa') { try { attachments = await tmp.getAttachments(); } catch (e) {} }
     await tmp.destroy();
@@ -394,7 +395,7 @@ export async function importPdfBytes(name, bytes) {
   if (!data || data.app !== 'leitor-pesquisa') {
     // PDF comum: notas do Acrobat (e de outros programas) viram anotações do app
     const fr = await extractForeign(bytes).catch(e => { console.warn('notas de outros programas', e); return null; });
-    const doc = await S.addDocFromBytes(name, fr ? fr.bytes : bytes);
+    const doc = await S.addDocFromBytes(name, fr ? fr.bytes : bytes, np ? { np } : {});
     if (fr) { await putForeign(doc, fr.annots); doc.adobe = fr.count; }
     return doc;
   }

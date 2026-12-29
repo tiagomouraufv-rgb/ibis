@@ -25,6 +25,13 @@ export async function saveDoc(doc, opts = {}) {
   await stampFields('docs', doc); await db.put('docs', doc); emit('docs', doc); dirty(); return doc;
 }
 
+// número de páginas do PDF, contado em segundo plano. Não mexe em "updated": contar não é editar,
+// e um documento apagado em outro aparelho continua apagado
+export async function anotaPaginas(id, fileId, np) {
+  const d = await db.get('docs', id); if (!d || d.fileId !== fileId || d.np === np) return false;
+  d.np = np; d.fts = Object.assign({}, d.fts, { np: Date.now() }); await db.put('docs', d); return true;
+}
+
 // ---------- desfazer / refazer (uma pilha por documento, como nos outros apps) ----------
 // Cada passo guarda o "antes" e o "depois": anotações (traços, destaques, caixas, imagens…) ou
 // campos do documento (páginas do caderno, páginas em branco, margens, marcadores, texto).
@@ -72,6 +79,8 @@ export function quietly(on) { quiet += on ? 1 : -1; }
 export function dirty() { if (!quiet) emit('dirty'); }
 async function stampFields(store, rec) {
   const old = await db.get(store, rec.id);
+  // número de páginas do PDF: quem grava uma cópia antiga não o apaga; arquivo trocado, conta de novo
+  if (store === 'docs' && old && old.np) { if (old.fileId !== rec.fileId) { if (rec.np === old.np) delete rec.np; } else if (!rec.np) rec.np = old.np; }
   if (!old && !quiet && !rec.area && parte !== 'biblioteca') rec.area = parte;
   const now = Date.now();
   const fts = Object.assign({}, (old && old.fts) || rec.fts || {});

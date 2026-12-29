@@ -115,7 +115,7 @@ export class Viewer {
     let key = (at && at.key) || doc.lastKey || (this.pages[0] && this.pages[0].key);
     if (!this.slots.has(key)) key = this.pages[0] && this.pages[0].key;
     const y = at ? (at.y || 0) : (doc.lastY || 0);
-    requestAnimationFrame(() => this.goTo(key, y, { noHist: true, exact: !at }));
+    this.irLogo(key, y, !at);
     doc.opened = Date.now();
     S.saveDoc(doc);
   }
@@ -124,19 +124,29 @@ export class Viewer {
   async setCrop(on) {
     on = !!on && !!this.hd;
     if (on === !!this.cropBox) return;
-    const k = this.currentKey(), off = this.currentOffset();
+    let box = null;
     if (on) {
       const docId = this.doc.id;
-      const box = cropCache.get(docId) || await detectCrop(this.hd);
+      box = cropCache.get(docId) || await detectCrop(this.hd);
       if (!this.doc || this.doc.id !== docId) return;
       cropCache.set(docId, box);
-      this.cropBox = box;
-    } else this.cropBox = null;
+    }
+    // lida só agora: enquanto media as bordas, a página pode ter mudado
+    const { key: k, y: off, exact } = this.lugar();
+    this.cropBox = box;
     this.scale = this.fitScale() * this.zoom;
     for (const sl of this.slots.values()) { this.sizeSlot(sl); sl.rendered = 0; }
     this.renderVisible();
-    requestAnimationFrame(() => this.goTo(k, off, { noHist: true, exact: true }));
+    this.irLogo(k, off, exact);
   }
+
+  // Vai à página no próximo quadro. Até lá, lugar() responde o destino, e não a posição de agora:
+  // sem isso, cortar as bordas logo depois de abrir devolvia o PDF à primeira página.
+  irLogo(key, y, exact) {
+    const ir = this.indo = { key, y, exact };
+    requestAnimationFrame(() => { if (this.indo !== ir) return; this.indo = null; this.goTo(key, y, { noHist: true, exact }); });
+  }
+  lugar() { return this.indo || { key: this.currentKey(), y: this.currentOffset(), exact: true }; }
 
   // melhor ajuste: corta as bordas brancas do PDF e encaixa o texto na largura da tela (no modo artigo,
   // a coluna; no caderno, a página). Tocar de novo volta a mostrar a página inteira.
@@ -322,7 +332,7 @@ export class Viewer {
     if (!this.hd) return false;
     on = !!on;
     if (on === !!this.colMode) return true;
-    const k = this.currentKey();
+    const k = this.lugar().key;
     const docId = this.doc.id;
     if (on) {
       this.cropBefore = !!this.cropBox;
@@ -340,7 +350,7 @@ export class Viewer {
     this.colMode = on;
     this.pages = this.listPages();
     this.build();
-    requestAnimationFrame(() => this.goTo(k, 0, { noHist: true, exact: true }));
+    this.irLogo(k, 0, true);
     return true;
   }
   get isNb() { return isNotebook(this.doc); }
@@ -526,12 +536,12 @@ export class Viewer {
   }
 
   relayout(keepPos) {
-    const k = this.currentKey(), off = this.currentOffset();
+    const { key: k, y: off, exact } = this.lugar();
     this.lastWidth = this.scroller.clientWidth;
     this.scale = this.fitScale() * this.zoom;
     for (const s of this.slots.values()) { this.sizeSlot(s); s.rendered = 0; }
     this.renderVisible();
-    if (keepPos) this.goTo(k, off, { noHist: true, exact: true });
+    if (keepPos) this.goTo(k, off, { noHist: true, exact });
   }
 
   setZoom(z, focus) {

@@ -67,11 +67,12 @@ export function blockRanges(md) {
 }
 
 // link de uma nota: outro documento, Paperleaf, Dr Cloud, Digest, Obsidian ou a internet
-export function seguirLink(app, href, lado = 0) {
+export async function seguirLink(app, href, lado = 0) {
   const g = parseGo(href);
   if (g) {
     const alvo = { docId: g.docId, pageKey: g.key || 'top', y: g.y };
-    if (app.split) app.openInOther(lado, alvo); else app.linkTarget(alvo).then(done => { if (!done) app.openAt(g.docId, g.key, g.y); });
+    const d = await S.getDoc(g.docId);
+    if (app.split) app.openInOther(lado, alvo); else if (d && !d.kind) app.abreAoLado(alvo); else app.linkTarget(alvo).then(done => { if (!done) app.openAt(g.docId, g.key, g.y); });
     return;
   }
   if (/^#pl=/.test(href)) { abrirLink(decodeURIComponent(href.slice(4))); return; }
@@ -182,6 +183,7 @@ export class TextScreen extends MdEditBase {
     const b = (...a) => this.btn(...a);
     return h('div.fmtbar', { role: 'toolbar', 'aria-label': 'Formatação' },
       ...this.commonButtons(),
+      b('Página de PDF', 'Ligar uma página de um artigo ou livro', () => this.linkPagina()),
       b('Link', 'Link: seção deste texto, outro PDF, caderno ou texto, Digest, Obsidian ou site', e => this.linkMenu(e)),
       h('span.fsep'),
       b('Concluir', 'Concluir: guarda e esconde o teclado', () => this.commit(), '.done'));
@@ -459,6 +461,11 @@ export class TextScreen extends MdEditBase {
   }
 
   // ---------- links ----------
+  async linkPagina() {
+    const ta = this.ta, s = ta.selectionStart, e = ta.selectionEnd;
+    const md = await (await import('./material.js')).escolherPagina({ pids: this.doc.projects || [], texto: ta.value.slice(s, e) }); if (!md) return;
+    this.snapshot(); ta.focus(); ta.setSelectionRange(s, e); this.insert(md + (e > s ? '' : ' '));
+  }
   async linkMenu() {
     const ta = this.ta; const s = ta.selectionStart, e = ta.selectionEnd;
     const selText = ta.value.slice(s, e);

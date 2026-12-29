@@ -609,6 +609,8 @@ export class Reader {
     toast('Link copiado. Cole num texto, numa caixa de caderno ou numa nota do Paperleaf.');
   }
 
+  async ligarNota(v, key) { (await import('./material.js')).ligarNota(this.app, v.doc, key); }
+
   // mostrador de página: digitar o número (ou arrastar) e ir
   pageJump(anchor) {
     const v = this.active; if (!v || !v.doc) return;
@@ -890,6 +892,7 @@ export class Reader {
       body.appendChild(h('div.srow', h('button.grow.linkrow', { type: 'button', onclick: () => v.goTo(a.pageKey, a.rects[0][1], { flash: true }) }, h('div.clamp', (a.text ? '“' + a.text.slice(0, 60) + '” ' : '') + '→ ' + where), h('div.muted', pageLabel(a.pageKey, v.doc) + (a.fromMd ? ' · caixa de texto' : ''))),
         btn('fwd', '', () => a.fromMd ? this.jump(a.target, v) : this.followLink(v, a), { iconOnly: true, title: 'Seguir o link' })));
     }
+    if (!v.doc.kind) body.appendChild(h('button.sbtn.liganota', { type: 'button', onclick: () => { const k = v.currentKey(); if (/^p\d+$/.test(k)) this.ligarNota(v, k); else toast('Vá para uma página do PDF.'); } }, icon('link', 18), 'Ligar esta página numa nota'));
     this.renderIncoming(body, v, inc);
   }
 
@@ -916,6 +919,7 @@ export class Reader {
     popMenu(x, y, [
       { icon: 'bookmark', label: bm ? 'Remover marcador' : 'Marcar esta página', onclick: () => this.toggleBookmark(p.key, v) },
       { icon: 'link', label: 'Copiar link desta página (colar num texto ou caderno)', onclick: () => this.copyPageLink(v, p.key) },
+      p.kind === 'pdf' ? { icon: 'text', label: 'Ligar esta página numa nota…', onclick: () => this.ligarNota(v, p.key) } : null,
       { icon: 'blank', label: 'Inserir página em branco depois', onclick: () => this.insertBlank(v, p, false) },
       p.index === 0 ? { icon: 'blank', label: 'Inserir página em branco antes', onclick: () => this.insertBlank(v, p, true) } : null,
       { icon: 'margin', label: mg ? 'Fechar margem expandida' : 'Abrir margem expandida', onclick: () => { this.active = v; this.toggleMargin(p.key); } },

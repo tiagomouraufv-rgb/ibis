@@ -24,7 +24,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.5.4';
+const VERSION = '2.6.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -308,6 +308,12 @@ class App {
     }
     return false;
   }
+  // página de PDF citada numa nota: abre ao lado da nota. No celular e no e-ink, que não dividem a tela, abre aqui
+  async abreAoLado(target) {
+    if (await this.openElsewhere(target)) return;
+    if (isEink() || form.form === 'phone') return this.openAt(target.docId, target.pageKey, target.y || 0);
+    await this.openSplit(target.docId, { key: target.pageKey || 'p1', y: target.y || 0 });
+  }
   newWindow(docId) { if (!WIN.openNewWindow(docId)) toast('O navegador bloqueou a nova janela. Permita pop-ups para este site.'); }
 
   // ---------- tela dividida ----------
@@ -514,7 +520,7 @@ class App {
   async importFiles(files, projectId, pasta, fica) {
     const abre = id => { if (!fica) this.openDoc(id); };
     const poe = d => { d.projects = [projectId]; if (pasta) d.pfolders = { [projectId]: pasta }; };
-    let n = 0, restored = 0, adobe = 0, last = null;
+    let n = 0, restored = 0, adobe = 0, last = null; const feitos = [];   // devolve os PDFs e DjVus que entraram
     // páginas HTML: vão para a coluna HTML da biblioteca
     const HLm = await import('./htmllib.js');
     const htmls = [...files].filter(f => HLm.isHtmlFile(f));
@@ -555,7 +561,7 @@ class App {
           const name = /\.(djvu|djv)$/i.test(f.name) ? f.name : f.name + '.djvu';
           const doc = await S.addDocFromBytes(name, bytes, { format: 'djvu', pages });
           if (projectId) { poe(doc); await S.saveDoc(doc, { noUndo: true }); }
-          n++; last = doc;
+          n++; last = doc; feitos.push(doc);
         } catch (e) { console.error(e); toast('Não foi possível abrir ' + f.name + ': ' + e.message, 7000); }
         continue;
       }
@@ -589,7 +595,7 @@ class App {
         }
         const doc = await importPdfBytes(f.name, bytes);
         if (projectId) { poe(doc); await S.saveDoc(doc); }
-        restored += doc.restored || 0; adobe += doc.adobe || 0; n++; last = doc;
+        restored += doc.restored || 0; adobe += doc.adobe || 0; n++; last = doc; feitos.push(doc);
       } catch (e) { console.error(e); toast('Erro ao importar ' + f.name + ': ' + e.message, 5000); }
     }
     if (n) toast(n + ' documento(s) adicionado(s)' + (restored ? ' · ' + restored + ' anotações recuperadas do PDF' : '') + (adobe ? ' · ' + adobe + ' nota(s) do Adobe convertida(s)' : '') + '.', 4000);
@@ -597,6 +603,7 @@ class App {
     if (this.library.root.isConnected) this.library.renderMain();
     this.indexAll();
     if (n === 1 && last) abre(last.id);
+    return feitos;
   }
 
   // texto de todas as páginas, para a busca geral (roda aos poucos, em segundo plano)

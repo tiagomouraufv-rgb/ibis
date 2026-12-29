@@ -235,12 +235,12 @@ export class Library {
   }
 
   // linha compacta (biblioteca principal)
-  row(d) {
+  row(d, tipo) {
     const thumb = h('div.rowthumb');
     const n = (this.annCount && this.annCount.get(d.id)) || 0;
     const r = h('div.docrow', { 'data-id': d.id },
       h('button.docrowopen', { type: 'button', onclick: () => this.app.openDoc(d.id), 'aria-label': 'Abrir ' + S.docTitle(d) }, thumb,
-        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', metaLine(d) + (n ? ' · ' + n + ' anot.' : '') + this.tambem(d) + (PL.noPaperleaf(d) ? ' · no Paperleaf' : '')))),
+        h('span.docrowtxt', h('span.ctitle', (d.fav ? '★ ' : '') + S.docTitle(d)), h('span.cmeta', (tipo || metaLine(d)) + (n ? ' · ' + n + ' anot.' : '') + this.tambem(d) + (PL.noPaperleaf(d) ? ' · no Paperleaf' : '')))),
       h('button.ibtn.small', { type: 'button', 'aria-label': 'Opções', onclick: e => this.docMenu(d, e.clientX, e.clientY) }, icon('more', 18)));
     r.addEventListener('contextmenu', e => { e.preventDefault(); this.docMenu(d, e.clientX + 220, e.clientY); });
     this.dragCard(r, d);
@@ -276,7 +276,9 @@ export class Library {
     const tile = el.closest('.foldertile'), parte = el.closest('.parte'), pid = this.view.startsWith('projeto:') ? this.view.slice(8) : '';
     if (parte) { const a = parte.dataset.parte; if (S.naArea(d, a) && a === S.areaOf(d)) toast('Já está em ' + NOME[a] + '.'); else levar(id, a); return; }
     if (S.naArea(d, this.area)) {
+      if (tile && tile.dataset.art) return this.temas.mat.por(id, tile.dataset.art);
       if (tile) return this.moveDoc(id, pid, tile.dataset.folder);
+      if (this.temas.ligado && !this.temas.fid && (d.projects || []).includes(pid)) { toast('Já está neste tema.'); return; }   // a página inicial mostra também o que está nas páginas
       if (this.temas.ligado) return this.moveDoc(id, pid, this.temas.fid);
       if (pid && !(d.projects || []).includes(pid)) { d.projects = (d.projects || []).concat([pid]); await S.saveDoc(d); toast('Adicionado ao projeto.'); return; }
       toast('Já aparece em ' + NOME[this.area] + '.'); return;
@@ -513,7 +515,7 @@ export class Library {
       await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
       d.thumb = c.toDataURL('image/jpeg', 0.7);
       el.appendChild(h('img', { src: d.thumb, alt: '' }));
-      guardandoCapa = true; try { await S.saveDoc(d); } finally { guardandoCapa = false; }
+      guardandoCapa = true; try { const x = await S.getDoc(d.id); if (x) { x.thumb = d.thumb; if (!x.format) x.np = hd.pdf.numPages; await S.saveDoc(x); } } finally { guardandoCapa = false; }
     } catch (e) { el.appendChild(h('div.muted', 'PDF')); }
   }
 
@@ -525,6 +527,7 @@ export class Library {
     const vid = d.kind === 'video';
     popMenu(x - 220, y, [
       { icon: 'doc', label: 'Abrir', onclick: () => this.app.openDoc(d.id) },
+      ...this.temas.mat.menu(d),
       HL || vid ? null : { icon: 'share', label: 'Compartilhar… (menu do Android)', onclick: async () => (await import('./share.js')).shareDoc(d) },
       ...(HL ? HL.htmlDocItems(d, { reload: () => this.renderMain() }) : []),
       { icon: 'bookmark', label: d.fav ? 'Tirar dos favoritos' : 'Favoritar ★', onclick: async () => { d.fav = !d.fav; await S.saveDoc(d); } },

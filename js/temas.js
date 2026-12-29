@@ -15,8 +15,8 @@ import { createTextDoc, seguirLink } from './textdoc.js';
 import { storeImage, pickImageFile } from './notebook.js';
 import { openBriefing } from './dialogs.js';
 import { vaultZip } from './obsidian.js';
-import { pickDocument } from './picker.js';
-import { levarProjeto, indexar } from './partes.js';
+import { Material, contar, escolherPagina } from './material.js';
+import { levarProjeto } from './partes.js';
 import { Pits, listaPits } from './temapits.js';
 import { capaDe, escolherCapa } from './capas.js';
 
@@ -47,7 +47,7 @@ const vista = { get v() { try { return localStorage.getItem('glaux-vista') || 'l
 
 export class Temas {
   constructor(lib) {
-    this.lib = lib; this.ed = null; this.abertas = new Map(); this.topo = 0;
+    this.lib = lib; this.ed = null; this.abertas = new Map(); this.topo = 0; this.mat = new Material(this);
     // a mesma nota mudou fora daqui (nuvem, desfazer, tela cheia ao lado)
     const chegou = d => { if (d && this.ed && d.id === this.ed.id && !this.meu && !this.ed.sujo) this.ed.folha.receber(d.md || ''); };
     S.on('docRemote', chegou); S.on('docs', chegou);
@@ -153,6 +153,8 @@ export class Temas {
     const cont = new Map(), ed = new Map();
     for (const a of await S.allAnnots()) { cont.set(a.docId, (cont.get(a.docId) || 0) + 1); ed.set(a.docId, Math.max(ed.get(a.docId) || 0, a.updated || a.created || 0)); }
     lib.annCount = cont; lib.annEdit = ed;
+    this.mat.todos = docs.filter(d => !d.nota); this.temasTodos = await lib.projetos();
+    contar(docs, () => { if (this.ligado && lib.root.isConnected) this.mat.repintar(); });
     const pal = h('div.tema', { 'data-tema': p.id, 'data-pagina': f ? f.id : '' });
     const em = f ? f.id : '', pits = listaPits(p, em), temPits = f || lib.ptab === 'docs' || !lib.ptab;
     this.pits = new Pits(pal, { editar: id => this.postit(id), gravar: async (id, pos) => { const q = await this.tema(p.id); if (q && q['pit_' + id]) { q['pit_' + id] = Object.assign({}, q['pit_' + id], { pos }); await S.saveProject(q); } } });
@@ -188,15 +190,15 @@ export class Temas {
     else if (lib.ptab === 'pend') pal.append(h('section.t-folha', h('p.muted', pend.length ? 'Marcar aqui marca na nota.' : 'O que você escrever nas notas como pendência (- [ ]) aparece aqui.'), pend.map(([t, d]) => linhaDe(d, h('label.t-pend' + (t.feita ? '.feita' : ''), h('input', { type: 'checkbox', checked: t.feita, onchange: () => this.marcar(d.id, t.i) }), h('span', { html: renderMarkdown(t.texto).replace(/^<p>|<\/p>\s*$/g, '') }))))));
     else if (lib.ptab === 'digest') pal.append(dig.length ? h('div.dlist.pdigest', dig.map(it => lib.app.digestScreen.card(it))) : h('p.muted.pad', 'Nenhum trecho do Digest vem dos documentos deste tema ainda.'));
     else if (lib.ptab === 'ler') { if (ler.length) lib.renderReadLater(pal, ler, false); else pal.append(h('p.muted.pad', 'Nada aqui ainda. Num PDF deste tema, toque numa citação (o número da referência) e use “Ler depois”.')); }
-    else if (lib.ptab === 'material') pal.append(h('section', mat.length ? this.grade(mat, d => { const c = caminho(p, paginaDe(p, d)); return c.length ? c[c.length - 1].name : 'Página inicial'; }) : h('p.muted.pad', 'Nenhum material ainda.')));
+    else if (lib.ptab === 'material') pal.append(this.material(p, mat, 'Material do tema'));
     else {
-      const nota = docs.find(d => d.id === p.nota), soltas = docs.filter(d => d.nota && d.id !== p.nota && !paginaDe(p, d)), aqui = mat.filter(d => !paginaDe(p, d));
+      const nota = docs.find(d => d.id === p.nota), soltas = docs.filter(d => d.nota && d.id !== p.nota && !paginaDe(p, d));
       const ini = h('section.t-folha', { 'data-s': 'nota' }, h('div.t-cab', h('h2', 'Nota inicial'), this.botoesNota(nota, () => this.notaInicial())), nota ? this.miolo(nota) : h('p.muted', 'Página em branco. Toque em Editar para escrever.'));
       const pgs = h('section', { 'data-s': 'paginas' }, this.cabPaginas('Páginas', null), this.lista(p, null, docs));
       if (faixa) pal.append(faixa);
       if (vista.v === 'quadro') pal.append(pgs, ini); else pal.append(h('div.t-duas', ini, pgs));
       if (soltas.length) pal.append(h('section', { 'data-s': 'notas' }, h('div.t-cab', h('h2', 'Outras notas')), soltas.map(d => this.nota(d, false))));
-      pal.append(this.material(aqui, 'Material do tema'));
+      pal.append(this.material(p, mat, 'Material do tema'));
     }
   }
 
@@ -213,7 +215,7 @@ export class Temas {
       h('section.t-res', { 'data-s': 'resumo' }, h('div.t-cab', h('h2', 'Resumo'), btn('pen', '', () => this.resumo(f), { iconOnly: true, title: 'Editar resumo' })), res ? curta(res) : h('p.muted', 'Toque no lápis para escrever o resumo desta página.')),
       ...(faixa ? [faixa] : []),
       h('section', { 'data-s': 'notas' }, h('div.t-cab', h('h2', 'Notas'), h('button.sbtn', { type: 'button', onclick: () => this.novaNota() }, icon('plus', 18), 'Nova nota')), notas.length ? notas.map((d, k) => this.nota(d, k === 0)) : h('p.muted', 'Nenhuma nota ainda.')),
-      this.material(aqui.filter(d => !d.nota), 'Material'),
+      this.material(p, aqui.filter(d => !d.nota), 'Material'),
       h('section', { 'data-s': 'dentro' }, this.cabPaginas('Páginas dentro desta', f.id), this.lista(p, f.id, docs)),
       h('nav.t-pe', { 'aria-label': 'Página anterior e seguinte' }, a ? h('button.sbtn', { type: 'button', onclick: () => this.ir(p.id, a.id) }, icon('back', 18), a.name) : h('span'), s ? h('button.sbtn', { type: 'button', onclick: () => this.ir(p.id, s.id) }, s.name, icon('fwd', 18)) : null));
   }
@@ -347,17 +349,16 @@ export class Temas {
   async campoDe(f, k, t, rot, v) { const n = await promptBox(t, rot, v || '', 'Salvar'); if (n !== null) await this.muda(q => { q['pg_' + f.id + '_' + k] = n.trim(); }); }
 
   // ---------- material ----------
-  grade(L, onde) { return h('div.t-mat', L.slice().sort((a, b) => ordem.compare(S.docTitle(a), S.docTitle(b))).map(d => h('div.t-doc', this.lib.row(d), onde ? h('span.muted', 'em ' + onde(d)) : null))); }
-  material(L, t) {
-    const lib = this.lib, arq = h('input', { type: 'file', accept: 'application/pdf,.pdf,.djvu,.djv,image/vnd.djvu,image/x-djvu', multiple: true, style: { display: 'none' } });
-    arq.addEventListener('change', () => this.anexar([...arq.files]));
-    const b = (ic, n, fn) => h('button', { type: 'button', onclick: fn }, icon(ic, 20), h('span', n));
-    return h('section', { 'data-s': 'material' }, h('div.t-cab', h('h2', t)), arq,
-      h('div.t-anexar', { role: 'group', 'aria-label': 'Anexar' }, b('doc', 'PDF', () => arq.click()), b('notebook', 'Caderno', () => lib.newNotebook()), b('text', 'Texto', () => lib.newText()), b('html', 'HTML', e => lib.newHtml(e)), b('video', 'Vídeo', () => lib.newVideo()), b('library', 'Do Glaux', () => this.trazer())),
-      L.length ? this.grade(L) : null,
-      matchMedia('(pointer: fine)').matches ? h('div.t-solta', 'Arraste arquivos para cá, ou use os botões acima') : L.length ? null : h('p.muted', 'Nada anexado ainda.'));
+  // o material daqui: na página inicial, o do tema todo; numa página, só o dela
+  async materialDe(p) {
+    const docs = (await this.lib.docs()).filter(d => !d.nota && (d.projects || []).includes(p.id));
+    this.mat.todos = docs; return this.fid ? docs.filter(d => paginaDe(p, d) === this.fid) : docs;
   }
-  async anexar(files) { if (files.length) { await this.fechar(); await this.lib.app.importFiles(files, this.pid, this.fid, true); } }
+  material(p, L, t) {
+    const raiz = !this.fid;
+    return this.mat.desenhar(p, L, t, raiz ? d => { const c = caminho(p, paginaDe(p, d)); return c.length ? c[c.length - 1].name : ''; } : null, this.temasTodos);
+  }
+  anexar(files) { return this.mat.anexar(files); }
   // arquivos do computador soltos em qualquer ponto da página
   soltarArquivos(pal) {
     const tem = e => [...e.dataTransfer.types].includes('Files');
@@ -368,14 +369,6 @@ export class Temas {
       if (!tem(e) || e.target.closest('.cm-content')) return;   // figura solta dentro da nota é da nota
       e.preventDefault(); e.stopPropagation(); this.anexar([...e.dataTransfer.files]);
     });
-  }
-  async trazer() {
-    await this.fechar();
-    const pid = this.pid, fid = this.fid;
-    pickDocument(this.lib.app, { title: 'Trazer um documento do Glaux', onpick: async d => {
-      if (!S.naArea(d, 'curso')) await indexar(d.id, 'curso', pid, fid);
-      await this.lib.moveDoc(d.id, pid, fid, true); toast('“' + S.docTitle(d) + '” aparece aqui também, sem cópia.');
-    } });
   }
 
   // ---------- notas ----------
@@ -407,7 +400,7 @@ export class Temas {
     hydrate(el, { onLink: x => this.link(d, x), onTask: i => this.marcar(d.id, i) });
     return el;
   }
-  link(d, x) { if (/^#h-/.test(x)) { const t = this.lib.main.querySelector('#' + CSS.escape(x.slice(1))); if (t) t.scrollIntoView({ block: 'start' }); } else seguirLink(this.lib.app, x, this.lib.sideIdx); }
+  link(d, x) { if (/^#h-/.test(x)) { const t = this.lib.main.querySelector('#' + CSS.escape(x.slice(1))); if (t) t.scrollIntoView({ block: 'start' }); } else this.parar().then(() => seguirLink(this.lib.app, x, this.lib.sideIdx)); }
   nota(d, primeira) {
     const ed = this.pedido === d.id, aberta = ed || (this.abertas.get(d.id) ?? primeira), el = h('details.t-nota', { open: aberta, 'data-nota': d.id }, h('summary', h('span', S.docTitle(d))));
     const cx = h('div.t-cx', h('div.t-cab', h('span'), this.botoesNota(d, () => this.editar(d.id))), this.miolo(d));
@@ -436,7 +429,9 @@ export class Temas {
     const e = this.ed = { id: d.id }, papel = h('div.tdoc.md.t-papel');
     const poe = (a, b, x, cur) => { e.folha.trocar(a, b, x, cur); e.folha.v.focus(); };
     const bloco = (x, c) => { const t = e.folha.ta, a = t.selectionStart, v = t.value, q = a && v[a - 1] !== '\n' ? '\n\n' : ''; poe(a, t.selectionEnd, q + x, a + q.length + (c ?? x.length)); };
-    const INS = [['text', 'Título', () => e.folha.linha('### ')], ['sigma', 'Equação', () => bloco('$$\n\n$$\n', 3)], ['check', 'Pendência', () => e.folha.linha('- [ ] ')], ['list', 'Lista', () => e.folha.linha('- ')],
+    // o link entra onde o cursor estava
+    const pagina = async () => { const t = e.folha.ta, a = t.selectionStart, b = t.selectionEnd, md = await escolherPagina({ pids: [this.pid], texto: t.value.slice(a, b) }); if (md && this.ed === e) poe(a, b, md + (b > a ? '' : ' '), a + md.length + (b > a ? 0 : 1)); };
+    const INS = [['link', 'Página de PDF', pagina], ['text', 'Título', () => e.folha.linha('### ')], ['sigma', 'Equação', () => bloco('$$\n\n$$\n', 3)], ['check', 'Pendência', () => e.folha.linha('- [ ] ')], ['list', 'Lista', () => e.folha.linha('- ')],
       ['callout', 'Destaque', () => e.folha.linha('> ')], ['image', 'Figura', async () => { const f = await pickImageFile(); if (f) await figuras([f]); }]];
     const figuras = async L => { for (const f of L) try { bloco('![](img:' + (await storeImage(f)).fileId + ')\n\n'); } catch (er) { toast(er.message); } };
     const andar = async (f, nada) => { await this.grava(e); if (!(await S[f](d.id))) toast(nada, 1500); else S.breakUndo(d.id); };
