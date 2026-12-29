@@ -228,9 +228,12 @@ class Rd {
     return out;
   }
 }
+const ANCORAS = ['0:281474976710654', '0:281474976710655'];
+const ANC_ANTIGA = 100;                    // o que a versão 2.5.2 e as de antes usavam para as duas, sempre
 const get = (fs, idx, typ) => { const f = fs.find(x => x.idx === idx && (typ === undefined || x.typ === typ)); return f ? f.v : undefined; };
 
-export function readPage(u8) {
+// ancoras: alturas já medidas nesta página para as âncoras especiais (só valem com o texto vazio)
+export function readPage(u8, ancoras) {
   const out = { lines: [], images: [], text: '' };
   let head = ''; for (let i = 0; i < 33 && i < u8.length; i++) head += String.fromCharCode(u8[i]);
   if (!head.startsWith('reMarkable .lines file, version=6')) throw new Error('não é um arquivo .rm versão 6');
@@ -241,7 +244,7 @@ export function readPage(u8) {
   const groupOf = new Map();      // item de grupo (camada) -> nó
   const anchors = new Map();      // nó preso a um caractere do texto -> { id do caractere, x }
   const treeParent = new Map();
-  let textPos = [-468, 234];
+  let textPos = [-468, 234], temTexto = false;
   const styles = new Map();       // estilo do parágrafo (chave: caractere que abre o parágrafo)
   let p = 43;
   while (p + 8 <= u8.length) {
@@ -326,6 +329,7 @@ export function readPage(u8) {
         const fs = new Rd(u8, s, e).fields();
         const t = get(fs, 2, 0xC);
         if (!t) continue;
+        temTexto = true;
         const f2 = new Rd(u8, t.s, t.e).fields();
         const pos = get(fs, 3, 0xC);
         if (pos && pos.e - pos.s >= 16) textPos = [dv.getFloat64(pos.s, true), dv.getFloat64(pos.s + 8, true)];
@@ -374,7 +378,7 @@ export function readPage(u8) {
   out.text = chars.map(c => c.ch).join('');
   out.textPos = textPos;
   const LH = { 1: 71, 2: 150, 3: 70, 4: 35, 5: 35, 6: 35, 7: 35 };
-  const anchorY = new Map([['0:281474976710654', 100], ['0:281474976710655', 100]]);
+  const anchorY = new Map();
   out.paras = [];
   let ypos = textPos[1] - 88, startKey = '0:0', cur = [];
   const flush = () => {
@@ -389,29 +393,44 @@ export function readPage(u8) {
     else cur.push(c);
   }
   if (chars.length) flush();
+  // Âncoras especiais. Quando a página ganha um bloco de texto, mesmo vazio, o reMarkable prende a escrita nelas:
+  // a …654 (o que está acima do texto) fica no fim do primeiro parágrafo e a …655 (abaixo) no fim do último.
+  // Conferido num caderno real, com o texto vazio em estilo de título: 234 - 88 + 150 = 296 para as duas.
+  // Sem bloco de texto, vale o 100 do rmc.
+  for (const id of ANCORAS) anchorY.set(id, ANC_ANTIGA);
+  if (temTexto) {
+    const alt = st => LH[st] || 70, vazio = textPos[1] - 88 + alt(styles.get('0:0') || 1);
+    anchorY.set(ANCORAS[0], out.paras.length ? out.paras[0].y + alt(out.paras[0].style) : vazio);
+    anchorY.set(ANCORAS[1], out.paras.length ? ypos : vazio);
+  }
+  if (!chars.length && ancoras) for (const id of ANCORAS) if (ancoras[id] !== undefined) anchorY.set(id, ancoras[id]);
+  out.ancoras = Object.fromEntries(ANCORAS.map(id => [id, anchorY.get(id)]));
+  out.semTexto = !chars.length;
   // camada de cada item e o deslocamento dos grupos presos ao texto
   const nodeOf = par => groupOf.has(par) ? groupOf.get(par) : par;
   const info = par => {
-    let n = nodeOf(par), dx = 0, dy = 0, hid = false, guard = 0;
+    let n = nodeOf(par), dx = 0, dy = 0, hid = false, guard = 0, anc = null;
     while (n && guard++ < 30) {
       if (hidden.has(n)) hid = true;
       const an = anchors.get(n);
-      if (an) { dx += an.x; dy += anchorY.has(an.id) ? anchorY.get(an.id) : 0; }
+      if (an) { dx += an.x; dy += anchorY.has(an.id) ? anchorY.get(an.id) : 0; if (ANCORAS.includes(an.id)) anc = an.id; }
       const up = treeParent.get(n);
       if (!up || up === '0:1' || up === n) break;
       n = up;
     }
-    return { dx, dy, hid };
+    return { dx, dy, hid, anc };
   };
   out.lines = out.lines.filter(l => {
     const f = info(l.parent);
     if (f.hid) return false;
+    l.anc = f.anc;
     if (f.dx || f.dy) for (const p of l.pts) { p[0] += f.dx; p[1] += f.dy; }
     return true;
   });
   out.images = out.images.filter(im => {
     const f = info(im.parent);
     if (f.hid) return false;
+    im.anc = f.anc;
     if (f.dx || f.dy) for (let k = 0; k < 8; k += 2) { im.q[k] += f.dx; im.q[k + 1] += f.dy; }
     im.file = files.get(im.ref) || '';
     return !!im.file;
@@ -696,15 +715,44 @@ async function desloca(doc, passo, anns) {
 
 // Deixa a folha do Glaux como a do reMarkable, sem mudar nada de lugar lá. Devolve { mudou, mexeu }
 // (mexeu: algum traço daqui saiu do lugar e precisa ir de novo para o reMarkable).
-async function acertaFolha(doc) { return doc.rmNb.vista ? folhaDeitada(doc) : { mudou: await abreEsquerda(doc), mexeu: false }; }
+async function acertaFolha(doc) {
+  if (doc.rmNb.vista) return folhaDeitada(doc);
+  // em pé: a página que já é larga continua larga (girar no reMarkable não a estreita)
+  const larga = await folhaDeitada(doc, await passouDaFolha(doc));
+  return { mudou: (await abreEsquerda(doc)) || larga.mudou, mexeu: larga.mexeu };
+}
+
+// a página já tem a largura da folha deitada?
+const folhaLarga = page => page.rox === -RL / 2 && Math.abs(page.w - RL / K) < 0.01;
+
+// Páginas em pé com escrita do reMarkable fora de -702 a 702 mas dentro da folha deitada: foram escritas com ele
+// deitado e lá continuam com os mesmos 24 quadrados.
+async function passouDaFolha(doc) {
+  const link = doc.rmNb, anns = await S.annots(doc.id), out = new Set();
+  for (const page of doc.pages || []) {
+    const rp = link.pages && link.pages[page.id];
+    if (!rp || page.tpl === 'cover' || folhaLarga(page)) continue;
+    const ox = oxDe(link, page, rp);
+    let x0 = 0, x1 = 0, t0 = 0, t1 = 0;
+    for (const a of anns) {
+      if (a.pageKey !== 'n' + page.id) continue;
+      const e = extensao(a); if (!e) continue;
+      const i = e[0] * K + ox, f = e[1] * K + ox;
+      t0 = Math.min(t0, i); t1 = Math.max(t1, f);
+      if (/^rn/.test(a.id)) { x0 = Math.min(x0, i); x1 = Math.max(x1, f); }
+    }
+    if ((x0 < -RW / 2 - 10 || x1 > RW / 2 + 10) && t0 > -RL / 2 - 30 && t1 < RL / 2 + 30) out.add(page.id);
+  }
+  return out;
+}
 
 // Caderno deitado: a folha vai de -936 a 936 e o que passa disso não aparece no reMarkable. A página do Glaux
 // fica com essa largura. O que foi feito no Glaux na faixa que sobrava, e cabe na folha, é trazido para dentro.
-async function folhaDeitada(doc) {
+async function folhaDeitada(doc, so) {
   const link = doc.rmNb, anns = await S.annots(doc.id), passo = new Map();
   let mexeu = false;
   for (const page of doc.pages || []) {
-    if (page.tpl === 'cover') continue;
+    if (page.tpl === 'cover' || (so && !so.has(page.id))) continue;
     const dx = (oxDe(link, page, (link.pages || {})[page.id]) + RL / 2) / K, w = RL / K;
     if (Math.abs(dx) < 0.01 && Math.abs(page.w - w) < 0.01) continue;
     const por = new Map();
@@ -726,7 +774,7 @@ async function abreEsquerda(doc) {
   const link = doc.rmNb, anns = await S.annots(doc.id), passo = new Map();
   for (const page of doc.pages || []) {
     const rp = link.pages && link.pages[page.id];
-    if (!rp || page.tpl === 'cover') continue;
+    if (!rp || page.tpl === 'cover' || folhaLarga(page)) continue;
     let min = 0;
     for (const a of anns) if (a.pageKey === 'n' + page.id && /^rn/.test(a.id)) { const e = extensao(a); if (e) min = Math.min(min, e[0]); }
     if (min > -1) continue;
@@ -755,6 +803,96 @@ async function conserta() {
   }
 }
 
+// ---------------- o mesmo item com outro código, e as âncoras ----------------
+// diferença de altura entre dois traços com o mesmo desenho e o mesmo x (null: são traços diferentes)
+function mesmaForma(p, q) {
+  const n = p.length;
+  if (n !== q.length) return null;
+  const dy = p[0][1] - q[0][1], passo = Math.max(1, Math.floor(n / 16));
+  for (let i = 0; i < n; i += passo) if (Math.abs(p[i][0] - q[i][0]) > 1.5 || Math.abs(p[i][1] - q[i][1] - dy) > 1.5) return null;
+  return Math.abs(p[n - 1][0] - q[n - 1][0]) > 1.5 || Math.abs(p[n - 1][1] - q[n - 1][1] - dy) > 1.5 ? null : dy;
+}
+const tracosDe = (a, ox) => (a.fill ? fillToLines(a, ox) : [inkToLine(a, ox)]).map(l => l.pts);
+
+// O reMarkable às vezes refaz a página inteira com códigos novos (por exemplo, ao criar um bloco de texto).
+// Devolve código novo -> anotação daqui, para o que não mudou: assim ela não é apagada e criada de novo.
+// Se a página toda aparecer deslocada na vertical, a altura da âncora é que está errada: corrige pela escrita conhecida.
+function mesmosItens(parsed, sumidos, ox, rmId) {
+  const out = new Map(), novos = parsed.lines.filter(l => l.novo), porN = new Map();
+  for (const l of novos) { const n = l.pts.length; if (!porN.has(n)) porN.set(n, []); porN.get(n).push(l); }
+  const tintas = sumidos.filter(a => a.kind === 'ink' && a.pts && a.pts.length).map(a => ({ a, tr: tracosDe(a, ox) }));
+  let ajuste = null;
+  if (parsed.semTexto) for (const id of ANCORAS) {
+    const ds = [];
+    for (const { tr } of tintas) for (const p of tr) {
+      if (p.length < 6) continue;
+      let m = null;
+      for (const l of porN.get(p.length) || []) { if (l.anc !== id) continue; const d = mesmaForma(p, l.pts); if (d !== null && (m === null || Math.abs(d) < Math.abs(m))) m = d; }
+      if (m !== null) ds.push(m);
+    }
+    if (ds.length < 3) continue;
+    ds.sort((x, y) => x - y);
+    const med = ds[ds.length >> 1];
+    if (Math.abs(med) <= 2 || ds.filter(d => Math.abs(d - med) <= 2).length < ds.length * 0.8) continue;
+    for (const l of parsed.lines) if (l.anc === id) for (const p of l.pts) p[1] += med;
+    for (const im of parsed.images) if (im.anc === id) for (let k = 1; k < 8; k += 2) im.q[k] += med;
+    parsed.ancoras[id] += med;
+    ajuste = Object.assign(ajuste || {}, { [id]: parsed.ancoras[id] });
+  }
+  const usados = new Set();
+  for (const { a, tr } of tintas) {
+    const par = [];
+    for (const p of tr) {
+      const l = (porN.get(p.length) || []).find(l => !usados.has(l) && !par.includes(l) && Math.abs(mesmaForma(p, l.pts) ?? 99) <= 2);
+      if (!l) break;
+      par.push(l);
+    }
+    if (par.length === tr.length) for (const l of par) { usados.add(l); out.set(l.key, a.id); }
+  }
+  for (const a of sumidos) {
+    if (a.kind !== 'img' && a.kind !== 'tbox') continue;
+    const ref = hex32(a.id + '/' + (a.updated || 0) + '/' + rmId), c = toRmQ(corners(a.x, a.y, a.w, a.h || 0, a.rot), ox);
+    const im = parsed.images.find(im => im.novo && !out.has(im.key) && (a.kind === 'img' || im.ref === ref) && (a.kind === 'tbox' && a.rot ? true : [0, 1, 2, 3].every(k => Math.abs(im.q[k] - c[k]) <= 3)));
+    if (im) out.set(im.key, a.id);
+  }
+  return { iguais: out, ajuste };
+}
+
+// Itens que a 2.5.2 (e as de antes) trouxe com a altura errada da âncora: vão para o lugar certo. Só mexe no que
+// ainda está exatamente onde aquela versão pôs, então pode rodar de novo sem deslocar duas vezes.
+function subiuErrado(parsed, map, byId, ox) {
+  const puts = [];
+  for (const it of parsed.lines.concat(parsed.images)) {
+    const dif = it.anc ? parsed.ancoras[it.anc] - ANC_ANTIGA : 0, a = Math.abs(dif) > 1 && byId.get(map[it.key]);
+    if (!a || !/^rn/.test(a.id)) continue;
+    const dy = dif / K;
+    if (a.kind === 'ink' && it.pts) {
+      const p = it.pts[0], q = a.pts[0];
+      if (a.pts.length === it.pts.length && Math.abs((p[0] - ox) / K - q[0]) < 0.6 && Math.abs((p[1] - dif) / K - q[1]) < 0.6)
+        puts.push(Object.assign({}, a, { pts: a.pts.map(p => [p[0], Math.round((p[1] + dy) * 100) / 100].concat(p.slice(2))) }));
+    } else if (a.kind === 'img' && it.q) {
+      const cy = (it.q[1] + it.q[3] + it.q[5] + it.q[7]) / 4;
+      if (Math.abs((cy - dif) / K - (a.y + a.h / 2)) < 0.6) puts.push(Object.assign({}, a, { y: a.y + dy }));
+    }
+  }
+  return puts;
+}
+
+// pacote já juntado por uma versão que lia a altura errada: acerta o que está aqui
+async function acertaAlturas(doc, o, rmPages) {
+  const link = doc.rmNb, anns = await S.annots(doc.id), byId = new Map(anns.map(a => [a.id, a])), puts = [];
+  for (const rp of rmPages) {
+    const page = doc.pages.find(p => (link.pages || {})[p.id] === rp.id), b64 = o.map.get(o.id + '/' + rp.id + '.rm');
+    if (!page || !b64) continue;
+    let parsed; try { parsed = readPage(b64ToU8(b64), (link.anc || {})[rp.id]); } catch (e) { continue; }
+    const p = subiuErrado(parsed, (link.items || {})[rp.id] || {}, byId, oxDe(link, page, rp.id));
+    for (const a of p) { const f = a.kind === 'ink' ? Math.max(...a.pts.map(q => q[1])) : a.y + a.h; if (page.h < f + 30) page.h = Math.ceil(f + 30); }
+    puts.push(...p);
+  }
+  if (puts.length) { await S.saveDoc(doc, { noUndo: true }); await S.putAnnotsGroup(puts, { noUndo: true }); }
+  return puts.length > 0;
+}
+
 function lineToInk(l, docId, pageKey, idv, ox = -RW / 2) {
   const hl = MARKERS.has(l.tool);
   const pts = l.pts.map(p => [Math.round((p[0] - ox) / K * 100) / 100, Math.round(p[1] / K * 100) / 100, Math.round((p[3] || 0.5) * 100) / 100]);
@@ -775,10 +913,11 @@ export async function applyPack(o) {
   if (doc) doc = await seguirEtiqueta(doc, tag, tags, pageTags);
   if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) {
     // já juntado por uma versão que não olhava a posição do caderno
-    if (vista && !doc.rmNb.vista) {
-      const igual = doc.rmNb.sentSig && (await signature(doc)) === doc.rmNb.sentSig;
-      doc.rmNb.vista = vista;
-      const r = await acertaFolha(doc);
+    const igual = doc.rmNb.sentSig && (await signature(doc)) === doc.rmNb.sentSig;
+    const subiu = await acertaAlturas(doc, o, rmPages), virou = !!vista && !doc.rmNb.vista;
+    if (virou) doc.rmNb.vista = vista;
+    const r = await acertaFolha(doc);
+    if (subiu || virou || r.mudou) {
       if (r.mexeu) delete doc.rmNb.sentSig; else if (igual) doc.rmNb.sentSig = await signature(doc);
       await S.saveDoc(doc, { noUndo: true });
       S.emit('docRemote', doc);
@@ -825,7 +964,7 @@ export async function applyPack(o) {
   for (const rp of rmPages) {
     const b64 = o.map.get(o.id + '/' + rp.id + '.rm');
     let parsed = { lines: [], images: [], text: '' };
-    if (b64) { try { parsed = readPage(b64ToU8(b64)); } catch (e) { console.warn(e); } }
+    if (b64) { try { parsed = readPage(b64ToU8(b64), (link.anc || {})[rp.id]); } catch (e) { console.warn(e); } }
     let lp = rev.get(rp.id);
     let page = lp ? doc.pages.find(p => p.id === lp) : null;
     // página apagada aqui e sem nada novo lá: continua apagada
@@ -833,6 +972,21 @@ export async function applyPack(o) {
       const m = link.items[rp.id] || {};
       if (!parsed.lines.concat(parsed.images).some(i => !m[i.key] || novoAqui(m[i.key]))) continue;
     }
+    // o que só mudou de código lá continua sendo o mesmo daqui
+    let iguais = new Map(), certos = [];
+    if (page) {
+      const m = link.items[rp.id] || {}, tem = new Set(), oxp = oxDe(link, page, rp.id);
+      for (const i of parsed.lines.concat(parsed.images)) { tem.add(i.key); i.novo = !m[i.key] || novoAqui(m[i.key]); }
+      const vivos = new Set([...tem].map(k => m[k]));
+      const sumidos = [...new Set(Object.keys(m).filter(k => !tem.has(k) && !vivos.has(m[k])).map(k => m[k]))].map(k => byId.get(k)).filter(a => a && a.pageKey === 'n' + page.id && !a.rmText);
+      certos = subiuErrado(parsed, m, byId, oxp);
+      if (sumidos.length) {
+        const r = mesmosItens(parsed, sumidos, oxp, o.id);
+        iguais = r.iguais;
+        if (r.ajuste) { link.anc = link.anc || {}; link.anc[rp.id] = Object.assign({}, link.anc[rp.id], r.ajuste); }
+      }
+    }
+    puts.push(...certos);
     // tamanho: a página do reMarkable pode crescer para baixo e para os lados
     let maxY = 0, minX = -meia, maxX = meia;
     for (const l of parsed.lines) for (const p of l.pts) { maxY = Math.max(maxY, p[1]); minX = Math.min(minX, p[0] - 10); maxX = Math.max(maxX, p[0] + 10); }
@@ -852,7 +1006,7 @@ export async function applyPack(o) {
     } else if (vista) { if (page.h < needH) page.h = Math.ceil(needH); }   // a largura acerta no fim (folhaDeitada)
     else {
       if (page.h < needH) page.h = Math.ceil(needH);
-      const needW = (maxX - oxDe(link, page, rp.id)) / K;
+      const needW = folhaLarga(page) ? 0 : (maxX - oxDe(link, page, rp.id)) / K;
       if ((page.w || PW) < needW) page.w = Math.ceil(needW);
     }
     const ox = oxDe(link, page, rp.id);
@@ -864,6 +1018,7 @@ export async function applyPack(o) {
     // traços
     for (const l of parsed.lines) {
       present.add(l.key);
+      if (iguais.has(l.key)) { map[l.key] = iguais.get(l.key); continue; }
       if (map[l.key] && !novoAqui(map[l.key])) continue;
       const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + l.key + repetido(map[l.key]));
       map[l.key] = idv;
@@ -872,6 +1027,7 @@ export async function applyPack(o) {
     // figuras
     for (const im of parsed.images) {
       present.add(im.key);
+      if (iguais.has(im.key)) { map[im.key] = iguais.get(im.key); continue; }
       if (map[im.key] && !novoAqui(map[im.key])) continue;
       const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + im.key + repetido(map[im.key]));
       map[im.key] = idv;
@@ -982,7 +1138,7 @@ export function gradeRm(doc, page) {
   return [CEL / K, ((((-ox) % CEL) + CEL) % CEL) / K];
 }
 // caderno deitado: lá, o que passa da folha não aparece
-export function folhaCorta(doc, page) { return isLinked(doc) && !!doc.rmNb.vista && page.tpl !== 'cover'; }
+export function folhaCorta(doc, page) { return isLinked(doc) && (!!doc.rmNb.vista || folhaLarga(page)) && page.tpl !== 'cover'; }
 // página nova num caderno deitado: já nasce com a folha de lá
 export function folhaNova(doc, p) { if (doc.rmNb && doc.rmNb.vista) { p.w = RL / K; p.rox = -RL / 2; } }
 export function isLinked(doc) { return !!(doc && doc.kind === 'notebook' && doc.rmNb && !doc.rmNb.off); }
