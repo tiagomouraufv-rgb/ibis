@@ -134,7 +134,7 @@ export function writePage(pg, author) {
     }
   }));
   block(out, 0x01, 1, 1, b => { id(b, 1, 0, 11); id(b, 2, 0, 0); bool(b, 3, true); sub(b, 4, s => id(s, 1, 0, 1)); });
-  if (nLines) block(out, 0x07, 1, 1, b => rootText(b, chars, pg.styles || []));
+  if (nLines) block(out, 0x07, 1, 1, b => rootText(b, chars, pg.styles || [], pg.textPos, pg.textW));
   block(out, 0x02, 1, 2, b => { id(b, 1, 0, 1); lwwString(b, 2, 0, 0, ''); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
   block(out, 0x02, 1, 2, b => { id(b, 1, 0, 11); lwwString(b, 2, 0, 12, 'Layer 1'); sub(b, 3, s => { id(s, 1, 0, 0); bool(s, 2, true); }); });
   block(out, 0x04, 1, 1, b => { id(b, 1, 0, 1); id(b, 2, 0, 13); id(b, 3, 0, 0); id(b, 4, 0, 0); int4(b, 5, 0); sub(b, 6, s => { s.u8(2); id(s, 2, 0, 11); }); });
@@ -180,8 +180,8 @@ export function writePage(pg, author) {
   return out.out();
 }
 
-// texto digitado do reMarkable (um bloco por página, sem formatação), na posição padrão dele
-function rootText(b, chars, styles) {
+// texto digitado do reMarkable (um bloco por página, sem formatação)
+function rootText(b, chars, styles, pos = [-468, 234], larg = 936) {
   id(b, 1, 0, 0);
   sub(b, 2, s => {
     sub(s, 1, s1 => sub(s1, 1, s2 => {
@@ -202,8 +202,8 @@ function rootText(b, chars, styles) {
       }
     }));
   });
-  sub(b, 3, s => { s.f64(-468); s.f64(234); });
-  float4(b, 4, 936);
+  sub(b, 3, s => { s.f64(pos[0]); s.f64(pos[1]); });
+  float4(b, 4, larg);
 }
 
 // ---------------- leitura do .rm (traços, figuras, texto) ----------------
@@ -229,6 +229,7 @@ class Rd {
   }
 }
 const ANCORAS = ['0:281474976710654', '0:281474976710655'];
+const ALTURA = { 1: 71, 2: 150, 3: 70, 4: 35, 5: 35, 6: 35, 7: 35 };     // altura da linha de cada estilo de parágrafo
 const ANC_ANTIGA = 100;                    // o que a versão 2.5.2 e as de antes usavam para as duas, sempre
 const get = (fs, idx, typ) => { const f = fs.find(x => x.idx === idx && (typ === undefined || x.typ === typ)); return f ? f.v : undefined; };
 
@@ -333,6 +334,7 @@ export function readPage(u8, ancoras) {
         const f2 = new Rd(u8, t.s, t.e).fields();
         const pos = get(fs, 3, 0xC);
         if (pos && pos.e - pos.s >= 16) textPos = [dv.getFloat64(pos.s, true), dv.getFloat64(pos.s + 8, true)];
+        const lt = get(fs, 4, 4); if (lt && lt.f > 0) out.textW = lt.f;
         const sb = get(f2, 2, 0xC);
         if (sb) {
           try {
@@ -377,7 +379,7 @@ export function readPage(u8, ancoras) {
   const chars = orderText(textItems);
   out.text = chars.map(c => c.ch).join('');
   out.textPos = textPos;
-  const LH = { 1: 71, 2: 150, 3: 70, 4: 35, 5: 35, 6: 35, 7: 35 };
+  const LH = ALTURA;
   const anchorY = new Map();
   out.paras = [];
   let ypos = textPos[1] - 88, startKey = '0:0', cur = [];
@@ -542,7 +544,7 @@ export async function buildPack(doc, anns, modified) {
   const rmId = link.rmId, author = uuidFrom(doc.id + '/autor');
   const pagesMap = Object.assign({}, link.pages || {});
   const files = [];
-  const items = {}, fresh = Object.assign({}, link.fresh || {}), nextNum = Object.assign({}, link.next || {});
+  const items = {}, marcas = {}, fresh = Object.assign({}, link.fresh || {}), nextNum = Object.assign({}, link.next || {});
   const pageEntries = [];
   const num = NB.numbering ? NB.numbering(doc, anns) : null;
   let order = 0;
@@ -561,8 +563,12 @@ export async function buildPack(doc, anns, modified) {
         try {
           if (a.kind === 'img') png = await pngOf(await S.audioBlob(a.fileId));
           else { const r = await NB.rasterBox(NB.renderBoxHtml(a, num), a.w, 3); png = r.png; hh = r.h; }
-        } catch (e) { continue; }
-        if (!png) continue;
+        } catch (e) { png = null; }
+        if (!png) {
+          // a figura ainda não chegou a este aparelho: mandar sem ela a apagaria do reMarkable
+          if (a.kind === 'img' && Object.values((link.items && link.items[rp]) || {}).includes(a.id)) throw new Error('uma figura do caderno ainda não chegou a este aparelho. Sincronize pelo Drive e tente de novo.');
+          continue;
+        }
         const ref = hex32(a.id + '/' + (a.updated || 0) + '/' + rmId);
         const file = uuidFrom(ref) + '.png';
         files.push([rmId + '/' + rp + '/' + file, png]);
@@ -570,9 +576,7 @@ export async function buildPack(doc, anns, modified) {
       }
     }
     if (texts.length) {
-      texts.sort((x, y) => x.y - y.y);
-      pg.text = texts.map(a => a.md === a.rmMd && a.rmPlain !== undefined ? a.rmPlain : plainOf(a.md)).join('\n');
-      pg.styles = []; for (const a of texts) { const n = (a.md === a.rmMd && a.rmPlain !== undefined ? a.rmPlain : plainOf(a.md)).split('\n').length; for (let k = 0; k < n; k++) pg.styles.push(a.md === a.rmMd ? (a.rmStyle || 1) : 1); }
+      Object.assign(pg, blocoDeTexto(texts, (link.textos || {})[rp], ox));
     }
     // código fixo: o item que já tem um continua com ele; os novos ganham o próximo número livre
     const antes = (link.items && link.items[rp]) || {}, livres = {};
@@ -597,13 +601,17 @@ export async function buildPack(doc, anns, modified) {
     for (const [key, ann] of Object.entries(antes)) if (!key.startsWith('texto')) m[key] = ann;
     for (const it of pg.lines.concat(pg.images)) if (it.key) m[it.key] = it.ann;
     texts.forEach((a, i) => { m['texto:' + i] = a.id; });
-    m['texto#'] = textSig(readPage(bytes));
+    const lido = readPage(bytes);
+    m['texto#'] = textSig(lido);
+    const mk = marcas[rp] = Object.assign({}, (link.marcas || {})[rp]);
+    for (const it of lido.lines.concat(lido.images)) mk[it.key] = guardaMarca(mk[it.key], marca(it));
+    for (const k of Object.keys(mk)) if (!m[k]) delete mk[k];
     m['textos#'] = lembra(antes['textos#'], antes['texto#'], m['texto#']);
     items[rp] = m;
     pageEntries.push({ id: rp, idx: pageIdx(order++), tpl: NB_TPL[p.tpl] || 'Blank' });
   }
   // páginas apagadas aqui: guarda os códigos, para não voltarem com um pacote antigo do reMarkable
-  for (const [rp, m] of Object.entries(link.items || {})) if (!items[rp]) items[rp] = m;
+  for (const [rp, m] of Object.entries(link.items || {})) if (!items[rp]) { items[rp] = m; if (link.marcas && link.marcas[rp]) marcas[rp] = link.marcas[rp]; }
   if (!pageEntries.length) {         // caderno só com capa: uma página em branco
     const rp = uuidFrom(doc.id + '/pagina/vazia');
     files.push([rmId + '/' + rp + '.rm', writePage({}, author)]);
@@ -629,7 +637,25 @@ export async function buildPack(doc, anns, modified) {
   const lines = files.map(([path, u8], i) => (i ? ',' : '') + '[' + q(path) + ',"' + u8ToB64(u8) + '"]');
   const text = '{"app":"leitor-pesquisa","kind":"rm-notebook","v":1,"id":' + q(rmId) + ',"modified":' + modified + ',"name":' + q(doc.name || 'Caderno') + ',"origem":"leitor","recv":' + (link.recv || 0) + ',"files":[\n'
     + lines.join('\n') + '\n]}\n';
-  return { text, items, pages: pagesMap, fresh, next: nextNum, tagArea: area, tagAt };
+  return { text, items, marcas, pages: pagesMap, fresh, next: nextNum, tagArea: area, tagAt };
+}
+
+// As caixas do texto digitado no reMarkable, de volta a um bloco só. orig: o bloco como veio de lá. Se nada mudou aqui,
+// ele volta igual, com as linhas em branco que o põem na altura certa. Se mudou, a altura de cada caixa é refeita.
+function blocoDeTexto(caixas, orig, ox) {
+  caixas = caixas.slice().sort((x, y) => x.y - y.y);
+  const cheias = orig ? orig.paras.filter(p => p[0].trim()) : [];
+  const igual = (a, p) => a.md === a.rmMd && a.rmPlain === p[0] && Math.abs(a.y * K - Math.max(0, p[2] - 10)) < 2 && Math.abs(a.x * K + ox - orig.pos[0]) < 2;
+  if (orig && cheias.length === caixas.length && caixas.every((a, i) => igual(a, cheias[i])))
+    return { text: orig.paras.map(p => p[0]).join('\n'), styles: orig.paras.map(p => p[1]), textPos: orig.pos, textW: orig.w || 936 };
+  const linhas = [], styles = [], topo = caixas[0].y * K + 10;
+  let y = topo;
+  for (const a of caixas) {
+    const mesmo = a.md === a.rmMd && a.rmPlain !== undefined, ate = a.y * K + 10;
+    for (let n = Math.round((ate - y) / ALTURA[1]); n > 0; n--) { linhas.push(''); styles.push(1); y += ALTURA[1]; }
+    for (const l of (mesmo ? a.rmPlain : plainOf(a.md)).split('\n')) { const st = a.rmStyle && (mesmo || a.rmStyle === 2) ? a.rmStyle : 1; linhas.push(l); styles.push(st); y += ALTURA[st] || 70; }
+  }
+  return { text: linhas.join('\n'), styles, textPos: [caixas[0].x * K + ox, topo + 88], textW: Math.max(100, caixas[0].w * K) };
 }
 
 // assinatura do texto digitado de uma página, e as últimas que já conhecemos
@@ -803,6 +829,26 @@ async function conserta() {
   }
 }
 
+// ---------------- marca do conteúdo de um item ----------------
+// O reMarkable reaproveita códigos: apagada a página, o próximo traço pode ganhar o código de um que já existiu.
+// Por isso, ao lado de cada código fica uma marca do que ele era: quantos pontos, onde começa e a forma.
+function marca(it) {
+  if (it.q) return 'f.' + it.q.slice(0, 6).map(v => Math.round(v).toString(36)).join('.') + '.' + (it.file || '');
+  const p = it.pts, n = p.length, a = p[0], v = [n, a[0], a[1]];
+  for (const i of [n >> 2, n >> 1, n - 1]) v.push(p[i][0] - a[0], p[i][1] - a[1]);
+  return 't.' + v.map(x => Math.round(x).toString(36)).join('.');
+}
+function mesmaMarca(m, k) {
+  if (m === k) return true;
+  const a = m.split('.'), b = k.split('.');
+  if (a[0] !== b[0] || a.length !== b.length || a[0] === 'f' && a.slice(7).join() !== b.slice(7).join()) return false;
+  const f = a[0] === 'f' ? 7 : a.length;
+  if (a[0] === 't' && a[1] !== b[1]) return false;
+  for (let i = 1; i < f; i++) if (Math.abs(parseInt(a[i], 36) - parseInt(b[i], 36)) > 2) return false;
+  return true;
+}
+const guardaMarca = (l, m) => (l || []).filter(x => x !== m).concat(m).slice(-40);     // guarda todas as versões que ele ainda pode ter
+
 // ---------------- o mesmo item com outro código, e as âncoras ----------------
 // diferença de altura entre dois traços com o mesmo desenho e o mesmo x (null: são traços diferentes)
 function mesmaForma(p, q) {
@@ -817,7 +863,7 @@ const tracosDe = (a, ox) => (a.fill ? fillToLines(a, ox) : [inkToLine(a, ox)]).m
 // O reMarkable às vezes refaz a página inteira com códigos novos (por exemplo, ao criar um bloco de texto).
 // Devolve código novo -> anotação daqui, para o que não mudou: assim ela não é apagada e criada de novo.
 // Se a página toda aparecer deslocada na vertical, a altura da âncora é que está errada: corrige pela escrita conhecida.
-function mesmosItens(parsed, sumidos, ox, rmId) {
+function mesmosItens(parsed, sumidos, ox, rmId, velhos) {
   const out = new Map(), novos = parsed.lines.filter(l => l.novo), porN = new Map();
   for (const l of novos) { const n = l.pts.length; if (!porN.has(n)) porN.set(n, []); porN.get(n).push(l); }
   const tintas = sumidos.filter(a => a.kind === 'ink' && a.pts && a.pts.length).map(a => ({ a, tr: tracosDe(a, ox) }));
@@ -839,8 +885,14 @@ function mesmosItens(parsed, sumidos, ox, rmId) {
     parsed.ancoras[id] += med;
     ajuste = Object.assign(ajuste || {}, { [id]: parsed.ancoras[id] });
   }
-  const usados = new Set();
+  // pela marca de quando foi visto lá: vale mesmo que a anotação tenha sido mexida aqui nesse meio-tempo
+  const usados = new Set(), feitos = new Set(), livres = parsed.lines.concat(parsed.images).filter(i => i.novo);
+  for (const [annId, ms] of velhos) {
+    const it = livres.find(i => !usados.has(i) && ms.some(m => mesmaMarca(m, marca(i))));
+    if (it) { usados.add(it); feitos.add(annId); out.set(it.key, annId); }
+  }
   for (const { a, tr } of tintas) {
+    if (feitos.has(a.id)) continue;
     const par = [];
     for (const p of tr) {
       const l = (porN.get(p.length) || []).find(l => !usados.has(l) && !par.includes(l) && Math.abs(mesmaForma(p, l.pts) ?? 99) <= 2);
@@ -850,7 +902,7 @@ function mesmosItens(parsed, sumidos, ox, rmId) {
     if (par.length === tr.length) for (const l of par) { usados.add(l); out.set(l.key, a.id); }
   }
   for (const a of sumidos) {
-    if (a.kind !== 'img' && a.kind !== 'tbox') continue;
+    if ((a.kind !== 'img' && a.kind !== 'tbox') || feitos.has(a.id)) continue;
     const ref = hex32(a.id + '/' + (a.updated || 0) + '/' + rmId), c = toRmQ(corners(a.x, a.y, a.w, a.h || 0, a.rot), ox);
     const im = parsed.images.find(im => im.novo && !out.has(im.key) && (a.kind === 'img' || im.ref === ref) && (a.kind === 'tbox' && a.rot ? true : [0, 1, 2, 3].every(k => Math.abs(im.q[k] - c[k]) <= 3)));
     if (im) out.set(im.key, a.id);
@@ -911,7 +963,9 @@ export async function applyPack(o) {
   // a etiqueta mais nova diz a parte
   const tag = tags.map(t => ({ area: areaDaEtiqueta(t.name), at: +t.timestamp || 0 })).filter(t => t.area).sort((x, y) => y.at - x.at)[0];
   if (doc) doc = await seguirEtiqueta(doc, tag, tags, pageTags);
-  if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= 2) {
+  // (até a 2.5.3 os códigos reaproveitados se perdiam: junta de novo, uma vez, o último pacote. Só quando ele diz qual
+  // versão nossa tinha, para não tomar por apagado o que foi feito aqui depois.)
+  if (doc && doc.rmNb.recv === o.modified && (doc.rmNb.v || 1) >= (typeof o.base === 'number' ? 3 : 2)) {
     // já juntado por uma versão que não olhava a posição do caderno
     const igual = doc.rmNb.sentSig && (await signature(doc)) === doc.rmNb.sentSig;
     const subiu = await acertaAlturas(doc, o, rmPages), virou = !!vista && !doc.rmNb.vista;
@@ -944,23 +998,42 @@ export async function applyPack(o) {
     doc.pages = doc.pages.filter(p => !pg.has(p.id) || old.some(a => a.pageKey === 'n' + p.id && !mine.has(a.id)));
     link.pages = {}; link.items = {}; link.ox = {}; delete link.recv;
   }
-  link.v = 2;
+  link.v = 3;
+  link.marcas = link.marcas || {};
   if (vista) link.vista = vista; else delete link.vista;
   const meia = (vista ? RL : RW) / 2;
   // base: a nossa versão que o reMarkable tinha (só o script novo informa). atrasado: já mandamos outra depois
   const base = typeof o.base === 'number' ? o.base : null;
   const atrasado = base !== null && (link.sent || 0) > base;
-  const localNovo = !!link.sentSig && !out.created && (await signature(doc)) !== link.sentSig;
+  // (sem sentSig: já havia coisa daqui por mandar quando chegou o pacote anterior)
+  const localNovo = !out.created && (await signature(doc)) !== link.sentSig;
   const fresh = link.fresh = link.fresh || {};
-  // os dois lados podem dar o mesmo código a itens diferentes: se ele ainda não recebeu o nosso, o que veio é outro
-  const repetido = ann => ann ? '/' + o.modified : '';
   const novoAqui = k => base !== null && fresh[k] > base;   // o reMarkable ainda não recebeu: não foi apagado lá
+  // O item que veio com um código que já temos é o mesmo de antes? (os dois lados podem dar o mesmo código a itens
+  // diferentes, e o reMarkable reaproveita os dele)
+  const tumbas = await S.tombs();
+  const conhecido = (rpid, m, it, page) => {
+    const annId = m[it.key];
+    if (!annId || novoAqui(annId)) return false;
+    const ms = (link.marcas[rpid] || {})[it.key];
+    if (ms) return ms.some(x => mesmaMarca(x, marca(it)));
+    // sem marca (até a 2.5.3): compara com o que está aqui
+    const a = byId.get(annId);
+    if (!a) return tumbas[annId] !== undefined || !page;      // apagado aqui: continua apagado. Se nunca chegou, é novo
+    if (!page) return true;
+    if (a.kind === 'ink' ? !it.pts : !it.q) return false;
+    if (a.kind !== 'ink') return a.kind === 'tbox' || (a.updated || 0) > Math.max(link.sent || 0, (link.recvAt || 0) + 5000)
+      || Math.abs(it.q[0] - (a.x * K + oxDe(link, page, rpid))) < 5 && Math.abs(it.q[1] - a.y * K) < 5 || !!a.rot;
+    const ts = tracosDe(a, oxDe(link, page, rpid));
+    if (ts.some(t => mesmaForma(t, it.pts) !== null)) return true;
+    return (a.updated || 0) > Math.max(link.sent || 0, (link.recvAt || 0) + 5000);     // mudado aqui e ainda não enviado
+  };
   const rev = new Map(Object.entries(link.pages).map(([lp, rp]) => [rp, lp]));
   const anns = await S.annots(doc.id);
   const byId = new Map(anns.map(a => [a.id, a]));
   const puts = [], dels = [];
   const seenPages = new Set();
-  let prevIdx = -1;
+  let prevIdx = doc.pages.length && doc.pages[0].tpl === 'cover' ? 0 : -1;      // página nova de lá: nunca antes da capa
   for (const rp of rmPages) {
     const b64 = o.map.get(o.id + '/' + rp.id + '.rm');
     let parsed = { lines: [], images: [], text: '' };
@@ -970,18 +1043,26 @@ export async function applyPack(o) {
     // página apagada aqui e sem nada novo lá: continua apagada
     if (lp && !page && base !== null) {
       const m = link.items[rp.id] || {};
-      if (!parsed.lines.concat(parsed.images).some(i => !m[i.key] || novoAqui(m[i.key]))) continue;
+      if (!parsed.lines.concat(parsed.images).some(i => !conhecido(rp.id, m, i, null))
+        && (!parsed.text || !parsed.text.trim() || m['texto#'] === textSig(parsed))) continue;
     }
     // o que só mudou de código lá continua sendo o mesmo daqui
     let iguais = new Map(), certos = [];
+    const trocados = new Set();      // o código deles agora é de outro item
+    if (!page) for (const i of parsed.lines.concat(parsed.images)) i.novo = !conhecido(rp.id, link.items[rp.id] || {}, i, null);
     if (page) {
+      // primeiro, no lugar certo o que a 2.5.2 trouxe com a altura errada
+      certos = subiuErrado(parsed, link.items[rp.id] || {}, byId, oxDe(link, page, rp.id));
+      for (const a of certos) byId.set(a.id, a);
       const m = link.items[rp.id] || {}, tem = new Set(), oxp = oxDe(link, page, rp.id);
-      for (const i of parsed.lines.concat(parsed.images)) { tem.add(i.key); i.novo = !m[i.key] || novoAqui(m[i.key]); }
-      const vivos = new Set([...tem].map(k => m[k]));
-      const sumidos = [...new Set(Object.keys(m).filter(k => !tem.has(k) && !vivos.has(m[k])).map(k => m[k]))].map(k => byId.get(k)).filter(a => a && a.pageKey === 'n' + page.id && !a.rmText);
-      certos = subiuErrado(parsed, m, byId, oxp);
-      if (sumidos.length) {
-        const r = mesmosItens(parsed, sumidos, oxp, o.id);
+      for (const i of parsed.lines.concat(parsed.images)) { tem.add(i.key); i.novo = !conhecido(rp.id, m, i, page); if (i.novo && m[i.key]) trocados.add(m[i.key]); }
+      const vivos = new Set(parsed.lines.concat(parsed.images).filter(i => !i.novo).map(i => m[i.key]));
+      const sumidos = [...new Set(Object.values(m).filter(v => !vivos.has(v)))].map(k => byId.get(k)).filter(a => a && a.pageKey === 'n' + page.id && !a.rmText);
+      // códigos que não vieram, ou que agora são de outro item (também os do que já foi apagado aqui)
+      const mks = link.marcas[rp.id] || {}, novosK = new Set(parsed.lines.concat(parsed.images).filter(i => i.novo).map(i => i.key));
+      const velhos = Object.entries(m).filter(([k, v]) => mks[k] && !vivos.has(v) && (!tem.has(k) || novosK.has(k))).map(([k, v]) => [v, mks[k]]);
+      if (sumidos.length || velhos.length) {
+        const r = mesmosItens(parsed, sumidos, oxp, o.id, velhos);
         iguais = r.iguais;
         if (r.ajuste) { link.anc = link.anc || {}; link.anc[rp.id] = Object.assign({}, link.anc[rp.id], r.ajuste); }
       }
@@ -1019,8 +1100,8 @@ export async function applyPack(o) {
     for (const l of parsed.lines) {
       present.add(l.key);
       if (iguais.has(l.key)) { map[l.key] = iguais.get(l.key); continue; }
-      if (map[l.key] && !novoAqui(map[l.key])) continue;
-      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + l.key + repetido(map[l.key]));
+      if (map[l.key] && !l.novo) continue;
+      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + l.key + '/' + marca(l));
       map[l.key] = idv;
       if (!byId.has(idv)) { puts.push(lineToInk(l, doc.id, pageKey, idv, ox)); out.added++; }
     }
@@ -1028,12 +1109,12 @@ export async function applyPack(o) {
     for (const im of parsed.images) {
       present.add(im.key);
       if (iguais.has(im.key)) { map[im.key] = iguais.get(im.key); continue; }
-      if (map[im.key] && !novoAqui(map[im.key])) continue;
-      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + im.key + repetido(map[im.key]));
+      if (map[im.key] && !im.novo) continue;
+      const pb = o.map.get(o.id + '/' + rp.id + '/' + im.file);
+      if (!pb) { delete map[im.key]; continue; }     // a figura ainda não veio: fica para a próxima
+      const idv = 'rn' + hash(o.id + '/' + rp.id + '/' + im.key + '/' + marca(im));
       map[im.key] = idv;
       if (byId.has(idv)) continue;
-      const pb = o.map.get(o.id + '/' + rp.id + '/' + im.file);
-      if (!pb) continue;
       try {
         const st = await NB.storeImage(new Blob([b64ToU8(pb)], { type: 'image/png' }));
         const qq = im.q.map((v, i) => i % 2 === 0 ? (v - ox) / K : v / K);
@@ -1051,6 +1132,9 @@ export async function applyPack(o) {
     const tsig = textSig(parsed);
     const oldText = Object.keys(map).filter(k => k === 'texto' || k.startsWith('texto:'));
     // texto que o reMarkable já tinha (não mexeu nele): vale o daqui
+    link.textos = link.textos || {};
+    if (paras.length) { if (!(atrasado && link.textos[rp.id])) link.textos[rp.id] = { pos: parsed.textPos, w: parsed.textW, paras: parsed.paras.map(p => [p.text, p.style, Math.round(p.y * 10) / 10]) }; }
+    else if (!atrasado) delete link.textos[rp.id];
     const same = map['texto#'] === tsig || (atrasado && String(map['textos#'] || '').split(',').includes(tsig));
     if (same) oldText.forEach(k => present.add(k));
     else {
@@ -1061,7 +1145,7 @@ export async function applyPack(o) {
         present.add(key); map[key] = idv;
         const md = (MD_OF[pa.style] || (t => t))(pa.text);
         puts.push({ id: idv, kind: 'tbox', docId: doc.id, pageKey, x: ((parsed.textPos ? parsed.textPos[0] : -468) - ox) / K,
-          y: Math.max(0, pa.y - 10) / K, w: 936 / K, md, rmText: true, rmMd: md, rmPlain: pa.text, rmStyle: pa.style });
+          y: Math.max(0, pa.y - 10) / K, w: (parsed.textW || 936) / K, md, rmText: true, rmMd: md, rmPlain: pa.text, rmStyle: pa.style });
         out.added++;
       });
     }
@@ -1078,6 +1162,16 @@ export async function applyPack(o) {
       else if (a && atrasado) continue;
       delete map[key];
     }
+    for (const id of trocados) {
+      const a = byId.get(id);
+      if (!a || vivos.has(id) || novoAqui(id) || dels.includes(a)) continue;
+      dels.push(a); out.removed++;
+    }
+    // marcas do que veio agora; as nossas que ele ainda não recebeu continuam valendo
+    const mk = {}, antes = link.marcas[rp.id] || {};
+    for (const it of parsed.lines.concat(parsed.images)) if (map[it.key]) mk[it.key] = atrasado && !it.novo ? guardaMarca(antes[it.key], marca(it)) : [marca(it)];
+    for (const k of Object.keys(antes)) if (!mk[k] && map[k]) mk[k] = antes[k];
+    link.marcas[rp.id] = mk;
     link.items[rp.id] = map;
   }
   // páginas apagadas lá: somem daqui se só tinham o que foi para o reMarkable
@@ -1091,7 +1185,13 @@ export async function applyPack(o) {
     if (extra.length) continue;           // tem nota de voz, link etc.: fica
     for (const a of anns.filter(x => x.pageKey === 'n' + lp)) dels.push(a);
     doc.pages.splice(doc.pages.indexOf(page), 1);
-    delete link.pages[lp]; delete link.items[rp];
+    delete link.pages[lp]; delete link.items[rp]; delete link.marcas[rp];
+  }
+  // páginas mudadas de ordem lá (quando não há nada daqui por mandar)
+  if (!atrasado && !localNovo) {
+    const ordem = rmPages.map(r => doc.pages.find(p => link.pages[p.id] === r.id)).filter(Boolean), la = new Set(ordem);
+    let i = 0;
+    doc.pages = doc.pages.map(p => la.has(p) ? ordem[i++] : p);
   }
   if (!doc.pages.length) doc.pages.push(NB.newPage('lined'));
   if (name && link.origin === 'remarkable') doc.name = name;
@@ -1101,7 +1201,8 @@ export async function applyPack(o) {
   link.recvAt = Date.now();
   await S.saveDoc(doc, { noUndo: true });
   if (dels.length) await S.delAnnots(dels, { noUndo: true });
-  if (puts.length) await S.putAnnotsGroup(puts, { noUndo: true });
+  const some = new Set(dels.map(a => a.id)), fica = puts.filter(a => !some.has(a.id));
+  if (fica.length) await S.putAnnotsGroup(fica, { noUndo: true });
   const folha = await acertaFolha(doc);
   // o que acabou de vir não precisa voltar ao reMarkable
   // (menos quando há coisa daqui que ele ainda não tem)
@@ -1180,7 +1281,9 @@ export async function exportNotebook(docId, opts = {}) {
   if (!(await RS.rmSyncFolderName())) { if (opts.force) toast('Escolha antes a pasta do reMarkable (Configurações ▸ reMarkable).', 6000); return false; }
   const modified = Date.now();
   const anns = await S.annots(docId);
-  const pack = await buildPack(doc, anns, modified);
+  let pack;
+  try { pack = await buildPack(doc, anns, modified); }
+  catch (e) { console.warn(e); if (opts.force) toast('Não mandei o caderno ao reMarkable: ' + e.message, 7000); return false; }
   try {
     await RS.writeSyncFile('app-nb-' + doc.rmNb.rmId + '.json', pack.text, { interactive: !!opts.force });
   } catch (e) {
@@ -1190,6 +1293,7 @@ export async function exportNotebook(docId, opts = {}) {
   const fresh = await S.getDoc(docId);
   if (!fresh || !fresh.rmNb) return false;
   fresh.rmNb.items = pack.items;
+  fresh.rmNb.marcas = pack.marcas;
   fresh.rmNb.pages = pack.pages;
   for (const k of ['fresh', 'next', 'tagArea', 'tagAt']) fresh.rmNb[k] = pack[k];
   fresh.rmNb.sentSig = sig;

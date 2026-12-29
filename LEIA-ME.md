@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.5.3
+# Glaux Alexandria 2.5.4
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Corrigido na 2.5.4:** depois de apagar no reMarkable e escrever de novo, nenhum traço falta nem sobra no Glaux (o reMarkable reaproveita os códigos dos traços apagados). O texto digitado no reMarkable volta para lá na mesma altura. O que foi feito no Glaux não fica mais sem ir quando chegam duas versões seguidas do reMarkable. Mudar no reMarkable a ordem das páginas ou o lugar de um traço vale também no Glaux. Figura que ainda não chegou a um aparelho não é mais apagada do reMarkable por ele.
 - **Corrigido na 2.5.3:** girar o caderno no reMarkable, ou tocar na ferramenta de texto dele, não desloca mais a escrita no Glaux, não alarga a folha e não troca o que já estava certo. Os cadernos que chegaram deslocados voltam ao lugar sozinhos, quando o app lê de novo a pasta do reMarkable.
 - **Corrigido na 2.5.2:** nos cadernos ligados ao reMarkable, a folha deitada tem exatamente a largura da de lá (24 quadrados) e o **quadriculado** tem o mesmo tamanho e começa no mesmo lugar. O que passa da borda não aparece, como lá. O que você tinha escrito no Glaux na faixa que sobrava foi trazido para dentro da folha.
 - **Corrigido na 2.5.1:** o que você escreve no reMarkable à esquerda da folha não fica mais para fora no Glaux: a página cresce para a esquerda, e o que já estava nela vai junto. Caderno **deitado** (modo paisagem) chega com a folha na largura dele e volta deitado. O botão **Desfazer** voltou a desfazer o traço da caneta. Os cadernos que chegaram assim se consertam sozinhos quando o app abre.

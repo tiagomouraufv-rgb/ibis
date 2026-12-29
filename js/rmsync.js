@@ -406,8 +406,8 @@ export async function receiveFromRm(opts = {}) {
     const touched = new Set();
     for (const f of files) {
       const hsh = hash(f.text);
-      // cadernos: chave com versão (a 2.5.3 relê, para acertar a altura da escrita presa ao texto)
-      const seenKey = /^leitor-nb-/.test(f.name) ? 'v4:' + f.name : f.name;
+      // cadernos: chave com versão (a 2.5.4 relê, para trazer os traços que tinham código reaproveitado)
+      const seenKey = /^leitor-nb-/.test(f.name) ? 'v5:' + f.name : f.name;
       if (!opts.force && seenMap[seenKey] === hsh) continue;
       // caderno do reMarkable (etiqueta Leitor, Curso ou Pessoal, ou caderno que saiu daqui): junta ao caderno do app
       if (/^leitor-nb-/.test(f.name)) {
