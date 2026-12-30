@@ -152,6 +152,7 @@ export function blobsUsados() {
 // ---------- imagens e áudios ----------
 const recentes = new Set(), urls = new Map();
 export async function putBlob(blob, id = uid('b')) { recentes.add(id); await db.put('blobs', { id, blob }); urls.delete(id); return id; }
+export const comTexto = x => [...R.values()].filter(r => !r.del && !r.z && typeof r.md === 'string' && r.md.includes(x));
 export const getBlob = async id => (await db.get('blobs', id))?.blob || null;
 export async function blobUrl(id) {
   if (urls.has(id)) return urls.get(id);

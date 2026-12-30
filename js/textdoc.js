@@ -14,6 +14,8 @@ import { criarFolha } from './folha.js';
 import { blockKeys } from './inkpad.js';
 import { buildMathPal } from './mathpal.js';
 import * as NB from './notebook.js';
+import { novoDesenho, editarDesenho, desenhoDe, salvarGif } from './desenhonota.js';
+import { temAnimacao } from './desenhar.js';
 import { recordVoiceNote } from './audio.js';
 import { digestPanel } from './digestui.js';
 import { openExternal, openUri } from './platform.js';
@@ -156,6 +158,7 @@ export class TextScreen extends MdEditBase {
       rb('redo', 'Refazer', () => this.redo()),
       h('div.rsep'),
       rb('image', 'Figura: imagem, GIF ou simulação HTML', e => this.imageMenu(e)),
+      rb('desenho', 'Desenho: caneta, pincel, formas e imagens em tela cheia; vira figura', () => this.desenho()),
       rb('video', 'Anexar vídeo do Dr Cloud, do OneDrive ou do YouTube', () => this.addVideo()),
       rb('mic', 'Nota de voz', () => this.addAudio()),
       rb('callout', 'Caixa de nota (callout): Nota, Dica, Atenção, Pergunta, Exemplo…', e => { const r = e.currentTarget.getBoundingClientRect(); calloutMenu(r.right + 8, r.top, t => this.addBlock(calloutMd(t, '@'))); }),
@@ -412,9 +415,19 @@ export class TextScreen extends MdEditBase {
     popMenu(r.left, r.bottom + 4, [
       { icon: 'copy', label: 'Colar imagem copiada', onclick: async () => { const b = await NB.clipboardImage(); if (b) put(b); else toast('Nenhuma imagem copiada. Copie uma imagem (ou use Ctrl+V dentro do texto).'); } },
       { icon: 'image', label: 'Escolher arquivo (foto, figura, GIF)…', onclick: async () => put(await NB.pickImageFile()) },
+      { icon: 'desenho', label: 'Desenhar em tela cheia', onclick: () => this.desenho() },
       '-',
       ...simItems(r.left, r.bottom + 4, md => this.addSim(md)),
     ]);
+  }
+
+  async desenho() {
+    const t = this.doc.id, id = await novoDesenho(t, md => { if (!this.root.isConnected || this.doc?.id !== t) return false; this.poeBloco(md); return true; });
+    if (id) this.selectImage(id);
+  }
+  async editaDesenho(id) {
+    const t = this.doc.id; this.imgDeselect(); this.snapshot();
+    const n = await editarDesenho(t, id, () => this.root.isConnected && this.doc?.id === t && this.folha); if (n) { this.snapshot(); this.selectImage(n); }
   }
 
   async addVideo() {
@@ -505,12 +518,15 @@ export class TextScreen extends MdEditBase {
       const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); set(img.getBoundingClientRect().width); };
       handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up);
     });
+    // a barra não pode passar da tela: em figura encostada à direita, ela anda para a esquerda
+    const cabe = () => { bar.style.left = '0'; const b = bar.getBoundingClientRect(), m = this.flow.getBoundingClientRect(); bar.style.left = Math.min(0, Math.max(m.left + 4 - b.left, m.right - 8 - b.right)) + 'px'; };
     const bar = h('div.imgbar', [25, 50, 75, 100].map(p => h('button', { type: 'button', onclick: ev => { ev.stopPropagation(); set(full() * p / 100); } }, p + '%')),
       h('button', { type: 'button', title: 'Tamanho original', onclick: ev => { ev.stopPropagation(); this.setImgWidth(p, id, 0); } }, 'Original'),
       h('button.danger', { type: 'button', onclick: ev => { ev.stopPropagation(); const m = this.imgEm(p, id); this.imgDeselect(); if (m) { this.snapshot(); this.folha.tirar(m.a, m.b); this.snapshot(); } } }, 'Remover'));
+    desenhoDe(id).then(d => { if (!d || !wrap.isConnected) return; bar.prepend(h('button', { type: 'button', onclick: ev => { ev.stopPropagation(); this.editaDesenho(id); } }, 'Editar desenho'), temAnimacao(d) ? h('button', { type: 'button', onclick: ev => { ev.stopPropagation(); salvarGif(id); } }, 'GIF') : ''); cabe(); });
     wrap.append(handle, bar);
     this.article.appendChild(wrap);
-    place();
+    place(); cabe();
     this.imgSel = { wrap, id };
     setTimeout(() => {
       this.imgOff = ev => { if (!wrap.contains(ev.target) && ev.target !== img) this.imgDeselect(); };

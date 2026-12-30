@@ -103,6 +103,7 @@ const P = {
   swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   sigma: '<path d="M18 5H6l6 7-6 7h12"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 14h2M12 14h2M8 17h2M12 17h2M16 14v3"/>',
+  desenho: '<path d="M14 4l6 6-8.5 7.5-3-3z"/><path d="M8.5 14.5c-2.5 0-3 2-3 3.5S4.5 20 3 20c2 1.5 7.5 1.5 8.5-2.5"/>',
   shapes: '<circle cx="8" cy="8" r="4"/><rect x="12" y="12" width="8" height="8" rx="1"/><path d="M15 4l4 6h-8z"/>',
   article: '<path d="M5 3h14v18H5z"/><path d="M8 7h8M8 11h8M8 15h8M8 18h5"/>',
   columns: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16M6 8h3M6 11h3M6 14h3M15 8h3M15 11h3M15 14h3"/>',

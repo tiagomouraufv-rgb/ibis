@@ -11,12 +11,14 @@ import { janelaLink, mdDe, opcoesToc, listaLeitor, chaveDaPagina } from './links
 import { md, val, desenho, audio } from './pages.js';
 import { criarFolha } from './folha.js';
 import { SIMBOLOS } from './simbolos.js';
+import * as Des from './desenho.js';
 import { abrir, fim, tentar, listaTemas, estado, nav, mdTabela, cell, tok, mover, gravador, RELS } from './dialogs.js';
 
 const dlg = $('#dlg'), pop = $('#pop');
 const ic = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
   fig: ic('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5.5-5 3.5 3 3-2.5 4 3.5"/>'),
+  desenho: ic('<path d="M14 4l6 6-8.5 7.5-3-3z"/><path d="M8.5 14.5c-2.5 0-3 2-3 3.5S4.5 20 3 20c2 1.5 7.5 1.5 8.5-2.5"/>'),
   yt: ic('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/>'),
   tab: ic('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 14.7h18M9 4v16M15 4v16"/>'),
   link: ic('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
@@ -46,7 +48,7 @@ export function editor(n, sujoJa) {
   let latex = innerWidth > 900 && localStorage.getItem('paperleaf-latex') !== '0';
   abrir(`<div class="fcab"><button type="button" data-a="fechar">Fechar</button><span class="fnome">${{ nota: n.id ? 'Nota' : 'Nova nota', tema: 'Nota de revisão do tema', tec: 'Explicação da técnica', aux: 'Nota auxiliar', liv: 'Nota de livro' }[n.tipo]}</span>${n.id ? `<div class="menu"><button type="button" data-a="menu" aria-expanded="false">Mais</button><div hidden><button type="button" data-a="copiarLink" data-v="${n.id}">Copiar link desta página</button><button type="button" data-a="aoLado" data-v="${n.id}">Abrir ao lado</button><button type="button" data-a="novaJanela" data-v="${n.id}">Abrir em nova janela</button><button type="button" data-a="hist" data-v="${n.id}">Histórico de edições</button>${nota || dt ? `<button type="button" data-a="baixarMd" data-v="${n.id}">Baixar em .md</button><button type="button" data-a="apagar" data-v="${n.id}" class="dan">Apagar a nota</button>` : ''}</div></div>` : ''}<button type="button" class="pri" id="es">Salvar</button></div>
 <div class="fbar" role="toolbar" aria-label="Formatar o texto">${bt('des', IC.des, 'Desfazer (Ctrl+Z)')}${bt('ref', IC.ref, 'Refazer')}<i></i>${BT.map(g => g.map(x => bt(...x)).join('')).join('<i></i>')}<i></i>${bt('eq', '$x$', 'Fórmula no texto')}${bt('eqs', '$$', 'Fórmula separada')}${bt('num', '(n)', 'Numerar a equação em que está o cursor')}${bt('refe', 'ref', 'Citar uma equação')}<i></i>${bt('cx', IC.cx, 'Caixa de nota')}${bt('link', IC.link, 'Link para uma página, um PDF, um caderno ou um site')}</div>
-<div class="fesq" role="toolbar" aria-label="Inserir">${bt('fig', IC.fig + '<span>Figura</span>', 'Inserir uma figura ou um GIF deste aparelho')}${bt('aud', IC.aud + '<span>Áudio</span>', 'Gravar um áudio dentro da nota')}${bt('yt', IC.yt + '<span>YouTube</span>', 'Inserir um vídeo do YouTube')}${bt('tab', IC.tab + '<span>Tabela</span>', 'Criar uma tabela')}${bt('html', IC.html + '<span>HTML</span>', 'Inserir uma página HTML, como uma simulação')}${bt('latex', '<b class="sig">Σ</b><span>LaTeX</span>', 'Mostrar ou esconder os símbolos', 'fsig')}</div>
+<div class="fesq" role="toolbar" aria-label="Inserir">${bt('fig', IC.fig + '<span>Figura</span>', 'Inserir uma figura ou um GIF deste aparelho')}${bt('desenho', IC.desenho + '<span>Desenho</span>', 'Desenhar em tela cheia; vira uma figura da nota')}${bt('aud', IC.aud + '<span>Áudio</span>', 'Gravar um áudio dentro da nota')}${bt('yt', IC.yt + '<span>YouTube</span>', 'Inserir um vídeo do YouTube')}${bt('tab', IC.tab + '<span>Tabela</span>', 'Criar uma tabela')}${bt('html', IC.html + '<span>HTML</span>', 'Inserir uma página HTML, como uma simulação')}${bt('latex', '<b class="sig">Σ</b><span>LaTeX</span>', 'Mostrar ou esconder os símbolos', 'fsig')}</div>
 <div class="fpag" id="fpag"><div class="fcol"><input id="et" class="ftit" autocomplete="off" aria-label="${tit}" placeholder="${tit}" value="${esc(n.t)}">${nota ? '<details class="fdet" id="fdet"><summary id="fres"></summary><div id="fcam"></div></details>' : livro ? camposLivro(n.livro || {}) : ''}${old?.voz ? audio(old) : ''}${old?.q ? `<blockquote class="qt" style="margin:12px 0 0">“${rt(old.q)}”</blockquote>` : ''}<div id="fol" class="draft"></div></div></div>
 <aside class="fdir" id="fdir" aria-label="Símbolos de LaTeX"${latex ? '' : ' hidden'}><div class="fdh"><b>LaTeX</b><button type="button" data-c="sair" title="Leva o cursor para depois da fórmula (Tab)">Sair da fórmula</button></div>${SIMBOLOS.map(([t, L]) => `<h3>${t}</h3><div class="fsim">${L.map(([r, c]) => `<button type="button" data-s="${esc(c)}" title="${esc(c.replace('@', '…'))}">${esc(r)}</button>`).join('')}</div>`).join('')}</aside>
 <div class="fbai" role="toolbar" aria-label="Material dos artigos">${bt('dado', 'Dado-chave', 'Inserir dado-chave ' + soDeste)}${bt('gra', 'Gráficos ' + soDeste, 'Inserir um gráfico ' + soDeste)}${bt('gra2', 'Gráficos de outro artigo', 'Inserir um gráfico de outro artigo')}${bt('dado2', 'Dados-chave de outro artigo', 'Inserir dados-chave de outro artigo')}${bt('tre', 'Trechos', 'Inserir um trecho ' + soDeste)}</div>`,
@@ -62,7 +64,7 @@ export function editor(n, sujoJa) {
   }, 60);
   F = criarFolha($('#fol'), {
     texto: n.md, dica: 'Escreva aqui. # faz um título, **negrito**, $x$ uma fórmula.', nome: 'Texto', salvar: () => $('#es').click(), muda: () => { mexeu(); usou(); },
-    dado: () => chaves(daNota()), editarTabela: (t, fn) => tabela(lerTabela(t), fn), imagens: L => imagem(L[0]), link: u => nav.link(u),
+    dado: () => chaves(daNota()), editarTabela: (t, fn) => tabela(lerTabela(t), fn), imagens: L => imagem(L[0]), desenho: (b, fig) => Des.editar(b, fig, nav.escolher, aberta), link: u => nav.link(u),
   });
   if (livro) ligaLivro();
   if (nota) sobre(); if (n.sec) setTimeout(() => F?.secao(n.sec), 120);
@@ -75,7 +77,7 @@ export function editor(n, sujoJa) {
     des: () => F.desfazer(), ref: () => F.refazer(), h1: () => F.linha('# '), h2: () => F.linha('## '), h3: () => F.linha('### '),
     b: () => F.envolver('**', '**'), i: () => F.envolver('*', '*'), u: () => F.envolver('<u>', '</u>'), s: () => F.envolver('~~', '~~'), m: () => F.envolver('==', '=='), c: () => F.envolver('`', '`'),
     ul: () => F.linha('- '), ol: () => F.linha('1. '), tk: () => F.linha('- [ ] '), q: () => F.linha('> '), hr: () => F.inserir('---', true), eq: () => F.equacao(false), eqs: () => F.equacao(true), sair: () => F.sair(),
-    link, num: numerar, refe: citarEq, cx: caixaNota, aud: somAqui, html: paginaHtml, yt: video, tab: () => tabela(null, t => F.inserir(t, true)), fig: () => nav.escolher('image/*', false, L => imagem(L[0])),
+    link, num: numerar, refe: citarEq, cx: caixaNota, aud: somAqui, html: paginaHtml, yt: video, tab: () => tabela(null, t => F.inserir(t, true)), fig: () => nav.escolher('image/*', false, L => imagem(L[0])), desenho: () => Des.novo(nav.escolher, aberta),
     latex: () => { const d = $('#fdir'); d.hidden = !d.hidden; if (innerWidth > 900) localStorage.setItem('paperleaf-latex', d.hidden ? '0' : '1'); },
     dado: () => chaves(daNota()), gra: () => graficos(daNota(), 'Gráficos ' + (nota && daNota().length > 1 ? 'dos artigos desta nota' : soDeste)), tre: () => trechos(daNota()),
     gra2: () => outro ? arvore('Gráficos de outro artigo', 'fig') : say('Ainda não há outro artigo na biblioteca.'), dado2: () => outro ? arvore('Dados-chave de outro artigo', 'dado') : say('Ainda não há outro artigo na biblioteca.'),

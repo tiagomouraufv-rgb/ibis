@@ -1,4 +1,6 @@
 // Paperleaf: liga as telas, os toques, a busca, o Drive e o que chega do Leitor.
+import { voltarDesenho } from './desenhar.js';
+import * as Des from './desenho.js';
 import { publicar } from './indice.js';
 import * as S from './store.js';
 import * as OA from './oa.js';
@@ -66,6 +68,7 @@ async function desenhar(topo) {
 const render = () => desenhar(false);
 Post.ligar({ render });
 ligarArrasto(render);
+Vis.conectar(async (b, fig) => { if (await Des.editar(b, fig, escolher, E.aberta)) render(); });
 D.conectar({ ir, render, escolher, link: abrirLink, rascunho: J.rascunho, fechou: () => { if (velho) render(); } });
 
 // ---------- links ----------
@@ -85,7 +88,7 @@ const escolherPagina = (titulo, fn) => { D.abrir(`<h2>${titulo}</h2><div id="lkc
 // ---------- imagens e áudios guardados no aparelho ----------
 async function encher(el) {
   const id = el.dataset.b, u = await S.blobUrl(id); if (!el.isConnected || el.dataset.b !== id) return;
-  if (u) { el.src = u; el.removeAttribute('data-falta'); } else el.dataset.falta = '1';
+  if (u) { el.src = u; el.removeAttribute('data-falta'); if (el.tagName === 'IMG') Des.daVida(el, id).catch(e => console.warn('desenho', e)); } else el.dataset.falta = '1';
 }
 // na aba de gráficos do tema podem ser centenas: cada imagem só é carregada quando chega perto da tela
 const perto = new IntersectionObserver(L => L.forEach(e => { if (e.isIntersecting) { perto.unobserve(e.target); encher(e.target); } }), { rootMargin: '800px' });
@@ -232,6 +235,7 @@ async function sincronizar() { avisar(await Drive.sincronizar(true)); }
 function avisar(r) { if (r.cancelado) return; if (V.view === 'config') render(); say(r.ok ? (r.recebidos ? 'Sincronizado. ' + pl(r.recebidos, 'mudança recebida', 'mudanças recebidas') + '.' : 'Sincronizado.') : V.view === 'config' && r.msg ? 'Não sincronizou. O motivo está aqui em Configurações.' : 'Não sincronizou: ' + (r.msg || 'tente de novo.'), 6000); }
 const fecharMenus = () => document.querySelectorAll('.menu>div:not([hidden])').forEach(m => { m.hidden = true; m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
+  if (e.target.closest('a[download]')) return;      // o próprio app salvando um arquivo: deixa o navegador baixar
   const l = e.target.closest('a[href]'); if (l) { e.preventDefault(); abrirLink(l.getAttribute('href'), l); }
   const b = e.target.closest('button[data-a]'); if (!b || b.dataset.a !== 'menu') fecharMenus(); if (!b || b.disabled) return;
   if (b.closest('#res')) $('#res').hidden = true;
@@ -279,6 +283,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#res').
 
 // ---------- Android: botão voltar ----------
 window.__voltar = () => {
+  if (voltarDesenho()) return true;
   if (!$('#res').hidden) { $('#res').hidden = true; return true; }
   if (document.querySelector('.menu>div:not([hidden])')) { fecharMenus(); return true; }
   if (Sim.fecharTela() || Vis.fechar() || D.fechar()) return true;

@@ -1,4 +1,5 @@
 // Ponto de entrada: telas, importação, indexação para a busca, índice de links.
+import { voltarDesenho } from './desenhar.js';
 import * as S from './store.js';
 import { persistStorage } from './db.js';
 import { h, toast, modal } from './util.js';
@@ -24,7 +25,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -181,6 +182,7 @@ class App {
 
   // botão voltar do Android: fecha janelas, painéis e volta para a biblioteca. Retorna true se tratou.
   androidBack() {
+    if (voltarDesenho()) return true;
     const pop = document.querySelector('.popmenu, .refpop, .lookpop, .recentbar, .tablepick, .pagejump');
     if (pop) { pop.remove(); return true; }
     if (HL.htmlViewOpen()) {
@@ -503,6 +505,9 @@ class App {
   openAt(docId, pageKey, y) { return this.openDoc(docId, { key: pageKey || 'p1', y: y || 0 }); }
 
   onPop(st) {
+    // desenho aberto: o voltar do navegador fecha só ele
+    if (this.volt) { this.volt = false; return; }
+    if (voltarDesenho()) { this.volt = true; history.forward(); return; }
     // tela cheia de uma página HTML: o "voltar" só fecha ela
     if (HL && HL.closeHtmlView()) return;
     if (this.split) { this.exitSplit(this.side); return; }

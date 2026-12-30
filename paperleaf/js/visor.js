@@ -2,15 +2,18 @@
 import * as S from './store.js';
 import { $, esc } from './util.js';
 import { rt, pvw } from './md.js';
+import { temAnimacao } from './desenhar.js';
+import * as Des from './desenho.js';
 
 const box = $('#vis'), MAXK = 12;
-let L = [], i = 0, k = 1, x = 0, y = 0, bw = 0, bh = 0, link = false, pal, img;
+let L = [], i = 0, k = 1, x = 0, y = 0, bw = 0, bh = 0, link = false, pal, img, atual = null, editou = () => {};
+export const conectar = f => { editou = f; };   // f(imagem, gráfico): abre o desenho
 const P = new Map();                        // dedos na tela
 let gesto = null, toque = 0;
 
 const ic = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 function montar() {
-  box.innerHTML = `<div class="vcab"><span id="vq"></span><button type="button" data-z="menos" aria-label="Diminuir">${ic('M5 12h14')}</button><button type="button" data-z="um" id="vk" aria-label="Voltar ao tamanho da tela">100%</button><button type="button" data-z="mais" aria-label="Aumentar">${ic('M12 5v14M5 12h14')}</button><button type="button" data-z="fechar" aria-label="Fechar" autofocus>${ic('M6 6l12 12M18 6L6 18')}</button></div><div class="vpal"><img alt="" draggable="false"><p class="s" id="vsem" hidden>A imagem ainda não chegou a este aparelho. Sincronize e abra de novo.</p><button type="button" class="vseta" data-z="ant" aria-label="Gráfico anterior">${ic('M15 5l-7 7 7 7')}</button><button type="button" class="vseta" data-z="prox" aria-label="Próximo gráfico">${ic('M9 5l7 7-7 7')}</button></div><div class="vleg" id="vl" tabindex="0"></div>`;
+  box.innerHTML = `<div class="vcab"><span id="vq"></span><button type="button" class="vdes" data-z="desenho" hidden>Editar<span class="n"> desenho</span></button><button type="button" class="vgif" data-z="gif" hidden>GIF</button><button type="button" data-z="menos" aria-label="Diminuir">${ic('M5 12h14')}</button><button type="button" data-z="um" id="vk" aria-label="Voltar ao tamanho da tela">100%</button><button type="button" data-z="mais" aria-label="Aumentar">${ic('M12 5v14M5 12h14')}</button><button type="button" data-z="fechar" aria-label="Fechar" autofocus>${ic('M6 6l12 12M18 6L6 18')}</button></div><div class="vpal"><img alt="" draggable="false"><p class="s" id="vsem" hidden>A imagem ainda não chegou a este aparelho. Sincronize e abra de novo.</p><button type="button" class="vseta" data-z="ant" aria-label="Gráfico anterior">${ic('M15 5l-7 7 7 7')}</button><button type="button" class="vseta" data-z="prox" aria-label="Próximo gráfico">${ic('M9 5l7 7-7 7')}</button></div><div class="vleg" id="vl" tabindex="0"></div>`;
   pal = box.querySelector('.vpal'); img = pal.querySelector('img');
   img.onload = () => { img.style.visibility = ''; caber(); };
   pal.addEventListener('wheel', e => { e.preventDefault(); zoom(k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
@@ -37,6 +40,9 @@ async function mostrar() {
   box.querySelector('[data-z=ant]').hidden = i === 0; box.querySelector('[data-z=prox]').hidden = i === L.length - 1;
   k = 1; x = y = 0; bw = bh = 0; img.style.visibility = 'hidden'; img.alt = f ? f.n : it.l || 'Imagem';
   const u = b ? await S.blobUrl(b) : ''; if (L[i] !== it) return;
+  // figura feita no Desenho: dá para editar daqui
+  const bs = ['.vdes', '.vgif'].map(q => box.querySelector(q)); atual = { b, fig: f?.id }; bs.forEach(x => { x.hidden = true; });
+  if (u) Des.desenhoDe(b).then(d => { if (L[i] === it && d) { bs[0].hidden = false; bs[1].hidden = !temAnimacao(d); } });
   $('#vsem').hidden = !!u; if (u) img.src = u; else img.removeAttribute('src');
 }
 // tamanho em que a imagem inteira cabe na tela
@@ -79,6 +85,6 @@ function soltou(e) {
   if (!g.andou) { const t = Date.now(); if (t - toque < 350) { toque = 0; if (k > 1) { k = 1; x = y = 0; pinta(); } else zoom(2.5, e.clientX, e.clientY); } else toque = t; }
   else if (k === 1 && e.pointerType !== 'mouse' && Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) passo(dx < 0 ? 1 : -1);
 }
-const Z = { menos: () => zoom(k / 1.5), mais: () => zoom(k * 1.5), um: () => { k = 1; x = y = 0; pinta(); }, fechar, ant: () => passo(-1), prox: () => passo(1) };
+const Z = { desenho: () => { const a = atual; fechar(); editou(a.b, a.fig); }, gif: () => Des.salvarGif(atual.b), menos: () => zoom(k / 1.5), mais: () => zoom(k * 1.5), um: () => { k = 1; x = y = 0; pinta(); }, fechar, ant: () => passo(-1), prox: () => passo(1) };
 box.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (b) Z[b.dataset.z](); });
 box.addEventListener('keydown', e => { const f = { ArrowLeft: 'ant', ArrowRight: 'prox', '+': 'mais', '=': 'mais', '-': 'menos', 0: 'um' }[e.key]; if (f && !e.ctrlKey && !e.metaKey) { e.preventDefault(); Z[f](); } });

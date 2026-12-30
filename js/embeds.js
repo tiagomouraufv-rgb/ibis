@@ -7,6 +7,7 @@ import { openExternal } from './platform.js';
 import { decorateCallout } from './callouts.js';
 import { isEink, freezeIfGif } from './eink.js';
 import { hydrateSim } from './htmllib.js';
+import { daVida } from './desenhonota.js';
 
 
 export function ytPlayer(id, t, titulo) {
@@ -87,7 +88,7 @@ export function hydrate(el, ctx = {}) {
     img.removeAttribute('src'); img.classList.add('mdimg'); img.draggable = false;
     img.dataset.file = id;
     if (img.getAttribute('width')) { img.style.width = img.getAttribute('width') + 'px'; img.removeAttribute('width'); }
-    fileUrl(id).then(u => { if (u) { img.src = u; freezeIfGif(img); } else img.alt = '(imagem não encontrada)'; });
+    fileUrl(id).then(u => { if (u) { img.src = u; freezeIfGif(img); daVida(img, id).catch(e => console.warn('desenho', e)); } else img.alt = '(imagem não encontrada)'; });
   });
   // vídeo do YouTube: miniatura; toque para assistir aqui mesmo
   el.querySelectorAll('div.yt[data-yt]').forEach(d => {

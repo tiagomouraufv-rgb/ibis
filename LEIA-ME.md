@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.7.0
+# Glaux Alexandria 2.8.0
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,10 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Novo na 2.8.0:** **Desenho** em todas as notas .md (textos e notas dos temas). O botão abre a tela cheia com caneta, pincel, marcador, borracha, laço, formas prontas e as suas, texto com LaTeX entre `$` e imagens. **Pôr na nota** faz dele uma figura comum; tocar na figura ▸ **Editar desenho** abre os traços de novo.
+  - **Animar:** contorne um elemento com o laço. Se o contorno pegar mais de um, o app pergunta qual. Arraste para dar um **caminho**, ou escolha Girar, Oscilar, Pulsar, Aparecer ou Traço se desenha. **Desenhar tudo sozinho** refaz o desenho na ordem em que foi feito.
+  - A figura animada ganha um botão de tocar na nota e pode ser salva como **GIF**. No PDF, na impressão e no Boox ela fica parada.
+  - Se o app fechar no meio, o próximo toque em Desenho oferece recuperar. O desenho enviado ao Paperleaf continua editável lá.
 - **Novo na 2.7.0:** nos temas do Curso, as **pastas** valem para tudo: artigos, livros, cadernos, textos (.md), páginas HTML e vídeos. Cada tipo tem as suas, com **Nova pasta** logo abaixo da barra. O que é criado ou adicionado com uma pasta aberta já entra nela.
 - **Novo na 2.6.0:** nos temas do Curso, a **barra do material** mostra o que há de cada tipo (Tudo, PDF, Caderno, Texto, HTML, Vídeo), e o **+** no fim dela adiciona mais daquele tipo, do aparelho ou do próprio Glaux.
   - **Artigos e livros:** os PDFs se separam sozinhos pelo número de páginas. Até 80 é artigo; o botão ao lado muda o limite, e o ⋯ de um PDF troca à mão (“Isto é um livro”).

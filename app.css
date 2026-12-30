@@ -501,8 +501,8 @@ nav.toc a { text-decoration: none; color: #1F4E79; } .toclvl2 { padding-left: 1.
 .tdoc { position: relative; }
 .imgsel { position: absolute; outline: 2px solid #1F4E79; border-radius: 4px; pointer-events: none; z-index: 4; }
 .imghandle { position: absolute; right: -10px; bottom: -10px; width: 22px; height: 22px; border-radius: 6px; background: #1F4E79; border: 2px solid #fff; pointer-events: auto; cursor: nwse-resize; touch-action: none; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
-.imgbar { position: absolute; left: 0; top: -44px; display: flex; gap: 2px; background: #0B1B2B; border-radius: 10px; padding: 4px; pointer-events: auto; font-family: var(--font); }
-.imgbar button { border: none; background: transparent; color: #fff; padding: 6px 9px; border-radius: 7px; font-size: 13px; }
+.imgbar { max-width: calc(100vw - 12px); overflow-x: auto; position: absolute; left: 0; top: -44px; display: flex; gap: 2px; background: #0B1B2B; border-radius: 10px; padding: 4px; pointer-events: auto; font-family: var(--font); }
+.imgbar button { white-space: nowrap; border: none; background: transparent; color: #fff; padding: 6px 9px; border-radius: 7px; font-size: 13px; }
 .imgbar button.danger { color: #FF9AA0; }
 
 .seclist { max-height: 46vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }

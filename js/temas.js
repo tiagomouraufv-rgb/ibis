@@ -13,6 +13,7 @@ import { hydrate } from './embeds.js';
 import { criarFolha } from './folha.js';
 import { createTextDoc, seguirLink } from './textdoc.js';
 import { storeImage, pickImageFile } from './notebook.js';
+import { novoDesenho, menuFigura } from './desenhonota.js';
 import { openBriefing } from './dialogs.js';
 import { vaultZip } from './obsidian.js';
 import { Material, contar, escolherPagina } from './material.js';
@@ -398,6 +399,7 @@ export class Temas {
     if (!String(d.md || '').trim()) return h('p.muted', 'Página em branco. Toque em Editar para escrever.');
     const el = h('div.tdoc.md', { html: renderMarkdown(d.md) });
     hydrate(el, { onLink: x => this.link(d, x), onTask: i => this.marcar(d.id, i) });
+    el.addEventListener('click', x => { const img = x.target.closest('img.mdimg'); if (img && !x.target.closest('a')) menuFigura(d.id, img, null, true); });
     return el;
   }
   link(d, x) { if (/^#h-/.test(x)) { const t = this.lib.main.querySelector('#' + CSS.escape(x.slice(1))); if (t) t.scrollIntoView({ block: 'start' }); } else this.parar().then(() => seguirLink(this.lib.app, x, this.lib.sideIdx)); }
@@ -432,7 +434,7 @@ export class Temas {
     // o link entra onde o cursor estava
     const pagina = async () => { const t = e.folha.ta, a = t.selectionStart, b = t.selectionEnd, md = await escolherPagina({ pids: [this.pid], texto: t.value.slice(a, b) }); if (md && this.ed === e) poe(a, b, md + (b > a ? '' : ' '), a + md.length + (b > a ? 0 : 1)); };
     const INS = [['link', 'Página de PDF', pagina], ['text', 'Título', () => e.folha.linha('### ')], ['sigma', 'Equação', () => bloco('$$\n\n$$\n', 3)], ['check', 'Pendência', () => e.folha.linha('- [ ] ')], ['list', 'Lista', () => e.folha.linha('- ')],
-      ['callout', 'Destaque', () => e.folha.linha('> ')], ['image', 'Figura', async () => { const f = await pickImageFile(); if (f) await figuras([f]); }]];
+      ['callout', 'Destaque', () => e.folha.linha('> ')], ['image', 'Figura', async () => { const f = await pickImageFile(); if (f) await figuras([f]); }], ['desenho', 'Desenho', () => novoDesenho(d.id, md => { if (this.ed !== e) return false; bloco(md + '\n\n'); return true; })]];
     const figuras = async L => { for (const f of L) try { bloco('![](img:' + (await storeImage(f)).fileId + ')\n\n'); } catch (er) { toast(er.message); } };
     const andar = async (f, nada) => { await this.grava(e); if (!(await S[f](d.id))) toast(nada, 1500); else S.breakUndo(d.id); };
     let menu = null;
@@ -457,7 +459,7 @@ export class Temas {
     }, true);
     papel.addEventListener('focusout', () => setTimeout(() => { if (menu && !papel.contains(document.activeElement)) fecha(); }, 150));
     e.folha = criarFolha(papel, {
-      onLink: x => this.link(d, x), voltas: new Map(), onVolta() {}, toc: () => null, tabela: () => this.telaCheia(d.id), figura() {}, imagens: figuras,
+      onLink: x => this.link(d, x), voltas: new Map(), onVolta() {}, toc: () => null, tabela: () => this.telaCheia(d.id), figura: (a, img) => menuFigura(d.id, img, () => this.ed === e && e.folha), imagens: figuras,
       desfazer: () => andar('undo', 'Nada para desfazer.'), refazer: () => andar('redo', 'Nada para refazer.'), salvar: () => this.grava(e), mexeu() {},
       muda: calado => { if (calado || !e.folha) return; e.sujo = true; clearTimeout(e.t); e.t = setTimeout(() => this.grava(e), 700); barra(); },
     });

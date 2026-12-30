@@ -70,7 +70,7 @@ function montar(state, foco) {
     if (!cruza(a, b)) { if (toca(a, b)) fora.push([a, b]); else peca('tabela', a, b, md(t.slice(a, b), true, mais(a)), 'pv ptab', [['editar', 'Editar tabela'], ['tirar', 'Tirar']]); }
     return false;
   } });
-  for (const m of t.matchAll(/!\[[^\]\n]*\]\((?:fig|img):[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) peca('fig', a, b, soMiolo(md(m[0], true)), 'pfig', [['tirar', 'Tirar']]); }
+  for (const m of t.matchAll(/!\[[^\]\n]*\]\((?:fig|img):[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) peca('fig', a, b, soMiolo(md(m[0], true)), 'pfig', [['desenho', 'Editar desenho'], ['tirar', 'Tirar']]); }
   for (const m of t.matchAll(/!\[[^\]\n]*\]\((audio|html):[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) peca(m[1] === 'audio' ? 'aud' : 'sim', a, b, soMiolo(md(m[0], true)), 'pfig', [['tirar', 'Tirar']]); }
   for (const m of t.matchAll(/\[[^\]\n]*\]\(dado:[\w-]+\)/g)) { const a = m.index, b = a + m[0].length; if (!cruza(a, b)) { const d = Decoration.replace({ widget: new Peca(soMiolo(md(m[0], true)), 'pdado') }); por(d, a, b); atomos.push(d.range(a, b)); fora.push([a, b]); } }
   for (const m of t.matchAll(YT)) { const a = m.index, b = a + m[0].length; if (youtubeId(m[1]) && !cruza(a, b) && !toca(a, b)) peca('yt', a, b, soMiolo(md(m[0], true)), 'pyt', [['tirar', 'Tirar']]); }
@@ -136,7 +136,7 @@ const campo = StateField.define({
 const fimDaLista = w => { const r = w.state.selection.main, l = w.state.doc.lineAt(r.head); if (!r.empty || r.head !== l.to || !/^(?:[-*+]|\d+[.)]) (?:\[[ xX]\] ?)?$/.test(l.text) || l.number === 1 || !w.state.doc.line(l.number - 1).text.trim()) return false; w.dispatch({ changes: { from: l.from, to: l.to, insert: '\n' }, selection: { anchor: l.from + 1 }, userEvent: 'input', scrollIntoView: true }); return true; };
 
 // ---------- a folha ----------
-export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota', muda, dado, editarTabela, imagens, salvar, link }) {
+export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota', muda, dado, editarTabela, imagens, salvar, link, desenho }) {
   feitos.clear();
   let fimCmd = -1;                                  // logo depois de \alpha posto pelo painel, uma letra precisa de espaço
   const formulaEm = (s, a, b) => { for (const m of s.doc.toString().matchAll(RE)) if (m[1] === undefined) { const x = m.index, y = x + m[0].length, k = m[6] ? 14 : m[4] === undefined ? 2 : 1; if (a >= x + k && b <= y - k) return { x, y }; } return null; };
@@ -172,6 +172,7 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
     const w = b.closest('.pfig,.ptab,.pyt,.fcx'), at = v.posAtDOM(w);
     if (b.dataset.p === 'marcar') { v.dispatch({ changes: { from: at + 1, to: at + 2, insert: /x/i.test(v.state.sliceDoc(at + 1, at + 2)) ? ' ' : 'x' }, userEvent: 'input' }); return; }
     const p = v.state.field(campo).pecas.find(p => p.a <= at && at <= p.b); if (!p) return;
+    if (b.dataset.p === 'desenho') { const i = w.querySelector('img[data-b]'), f = /\]\(fig:([\w-]+)\)$/.exec(v.state.sliceDoc(p.a, p.b)); if (i) desenho?.(i.dataset.b, f && f[1]).then(r => { if (r) feitos.clear(); }); return; }
     if (b.dataset.p === 'editar') { editarTabela(v.state.sliceDoc(p.a, p.b), t => { v.dispatch({ changes: { from: p.a, to: p.b, insert: t }, selection: { anchor: Math.min(p.a + t.length + 1, v.state.doc.length - (p.b - p.a) + t.length) }, userEvent: 'input' }); }); return; }
     if (b.dataset.p === 'fonte') { v.dispatch({ selection: { anchor: p.a + v.state.sliceDoc(p.a, p.b).indexOf('\n') + 1 }, effects: mudaFoco.of(true) }); v.focus(); return; }
     const fimL = Math.min(v.state.doc.length, p.b + (p.a === p.de && v.state.sliceDoc(p.b, p.b + 1) === '\n' && v.state.doc.lineAt(p.a).from === p.a ? 1 : 0));
@@ -231,6 +232,7 @@ export function criarFolha(pai, { texto = '', dica = '', nome = 'Texto da nota',
     // o texto em volta do cursor, para o dado-chave combinar com o parágrafo; tira o \dadochave digitado
     volta: () => { const { from, to } = main(); return { a: doc(0, from).replace(/\\dadochave$/, ''), b: doc(to, v.state.doc.length) }; },
     limparComando: () => { const { from } = main(); if (doc(Math.max(0, from - 10), from) === '\\dadochave') v.dispatch({ changes: { from: from - 10, to: from }, userEvent: 'delete' }); },
-    selecao: () => doc(main().from, main().to), fim: () => v.dispatch({ selection: { anchor: v.state.doc.length } }), destruir: () => v.destroy(),
+    selecao: () => doc(main().from, main().to), trocarTudo: (x, y) => { const t = v.state.doc.toString(), L = []; for (let i = t.indexOf(x); i >= 0; i = t.indexOf(x, i + x.length)) L.push({ from: i, to: i + x.length, insert: y }); if (L.length) v.dispatch({ changes: L, userEvent: 'input' }); },
+    fim: () => v.dispatch({ selection: { anchor: v.state.doc.length } }), destruir: () => v.destroy(),
   };
 }
