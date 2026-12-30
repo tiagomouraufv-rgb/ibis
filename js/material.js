@@ -1,6 +1,6 @@
-// Material dos temas do Curso: a barra por tipo, artigos e livros, pastas de artigos, e links para páginas de PDF nas notas.
-//   documento: np (número de páginas do PDF), tipoPdf ('a' ou 'l', quando você escolheu à mão), art_<tema> (pasta de artigos)
-//   tema:      af_<id> (nome de uma pasta de artigos), limArt (até quantas páginas é artigo; vale o último que você salvou)
+// Material dos temas do Curso: a barra por tipo, artigos e livros, pastas de cada tipo, e links para páginas de PDF nas notas.
+//   documento: np (número de páginas do PDF), tipoPdf ('a' ou 'l', quando você escolheu à mão), art_<tema> (a pasta em que está)
+//   tema:      af_<id> (nome de uma pasta), aft_<id> (o que ela guarda; sem isso, artigos), limArt (até quantas páginas é artigo; vale o último que você salvou)
 // Tudo em campos soltos: na sincronização cada um tem o seu horário, e dois aparelhos não apagam a mudança um do outro.
 import * as S from './store.js';
 import { db } from './db.js';
@@ -44,9 +44,14 @@ export function contar(docs, pronto) {
   })().finally(() => { contando = null; const f = fila; fila = null; if (f) f(); });
 }
 
-// ---------- pastas de artigos ----------
-export const pastasDe = p => Object.keys(p).filter(k => k.startsWith('af_') && p[k]).map(k => ({ id: k.slice(3), nome: p[k] })).sort((a, b) => ordem.compare(a.nome, b.nome));
-export const pastaDe = (p, d) => { const f = d['art_' + p.id]; return f && p['af_' + f] ? f : null; };
+// ---------- pastas ----------
+// cada pasta guarda um tipo só: artigos, livros, cadernos, textos, páginas HTML ou vídeos
+const GRUPOS = { a: ['Artigos', 'artigo', 'artigos'], l: ['Livros', 'livro', 'livros'], notebook: ['Cadernos', 'caderno', 'cadernos'], text: ['Textos', 'texto', 'textos'], html: ['HTML', 'página HTML', 'páginas HTML'], video: ['Vídeos', 'vídeo', 'vídeos'] };
+export const grupo = (d, lim) => ehPdf(d) ? classe(d, lim) : d.kind;
+export const guarda = (p, f) => p['aft_' + f] || 'a';
+export const pastasDe = (p, g) => Object.keys(p).filter(k => k.startsWith('af_') && p[k] && guarda(p, k.slice(3)) === g).map(k => ({ id: k.slice(3), nome: p[k] })).sort((a, b) => ordem.compare(a.nome, b.nome));
+// se o PDF mudou de lado (artigo ou livro), a pasta antiga não vale mais: ele aparece fora das pastas, nunca some
+export const pastaDe = (p, d, lim) => { const f = d['art_' + p.id]; return f && p['af_' + f] && guarda(p, f) === grupo(d, lim) ? f : null; };
 
 const TIPOS = [['tudo', 'Tudo', 'cards'], ['pdf', 'PDF', 'doc'], ['notebook', 'Caderno', 'notebook'], ['text', 'Texto', 'text'], ['html', 'HTML', 'html'], ['video', 'Vídeo', 'video']];
 const tipoDe = d => d.kind || 'pdf';
@@ -59,16 +64,18 @@ export class Material {
     const l = this.t.pid + '|' + (this.t.fid || '');
     if (l !== this.lugar) { this.lugar = l; this.tipo = L.some(ehPdf) || !L.length ? 'pdf' : 'tudo'; this.sub = 'a'; this.pasta = null; }
   }
+  // o tipo que está na tela: null em Tudo
+  get grupo() { return this.tipo === 'tudo' ? null : this.tipo === 'pdf' ? this.sub : this.tipo; }
   desenhar(p, L, titulo, onde, temas) {
     this.pronto(L);
     const lib = this.t.lib, sec = h('section', { 'data-s': 'material' });
     this.ultimo = { titulo, onde };
     this.lim = limite(temas);
-    const cl = d => classe(d, this.lim), doTipo = k => L.filter(d => k === 'tudo' || tipoDe(d) === k), pdfs = L.filter(ehPdf), arts = pdfs.filter(d => cl(d) === 'a'), livros = pdfs.filter(d => cl(d) === 'l');
-    if (this.pasta && !p['af_' + this.pasta]) this.pasta = null;
+    const cl = d => classe(d, this.lim), pasta = d => pastaDe(p, d, this.lim), doTipo = k => L.filter(d => k === 'tudo' || tipoDe(d) === k), pdfs = L.filter(ehPdf), arts = pdfs.filter(d => cl(d) === 'a'), livros = pdfs.filter(d => cl(d) === 'l');
+    if (this.pasta && (!p['af_' + this.pasta] || guarda(p, this.pasta) !== this.grupo)) this.pasta = null;
     const vai = o => { Object.assign(this, o); this.repintar(); };
     const linha = (d, comPasta) => {
-      const f = comPasta && cl(d) === 'a' && pastaDe(p, d), o = onde && onde(d);
+      const f = comPasta && pasta(d), o = onde && onde(d);
       return h('div.t-doc', lib.row(d, ehPdf(d) ? (cl(d) === 'a' ? 'Artigo' : 'Livro') + ', ' + paginasDe(d) : null),
         f || o ? h('span.muted', [f ? 'pasta ' + p['af_' + f] : '', o ? 'na página ' + o : ''].filter(Boolean).join(' · ')) : null);
     };
@@ -81,24 +88,23 @@ export class Material {
     if (this.tipo === 'tudo') {
       for (const [n, l] of [['Artigos', arts], ['Livros', livros], ['Cadernos', doTipo('notebook')], ['Textos', doTipo('text')], ['HTML', doTipo('html')], ['Vídeos', doTipo('video')]]) if (l.length) sec.append(h('h3.t-gr', n), grade(l, true));
       if (!L.length) sec.append(vazio('Nada aqui ainda. Toque no + da barra.'));
-    } else if (this.tipo !== 'pdf') sec.append(doTipo(this.tipo).length ? grade(doTipo(this.tipo)) : vazio('Nada deste tipo ainda. Toque no + da barra.'));
-    else {
-      const b = (k, n, l, ic) => h('button', { type: 'button', 'data-sub': k, 'aria-pressed': String(this.sub === k), onclick: () => vai({ sub: k, pasta: null }) }, icon(ic, 18), n + ' ' + l.length);
-      sec.append(h('div.t-sub', h('div.seg.t-seg', { role: 'group', 'aria-label': 'Artigos ou livros' }, b('a', 'Artigos', arts, 'article'), b('l', 'Livros', livros, 'library')),
-        this.sub === 'a' && !this.pasta ? h('button.sbtn', { type: 'button', onclick: () => this.novaPasta() }, icon('folder', 18), 'Nova pasta') : null,
-        h('button.sbtn.t-regra', { type: 'button', onclick: () => this.regra(pdfs) }, 'Artigo: até ' + this.lim + ' páginas')));
-      if (this.sub === 'l') sec.append(livros.length ? grade(livros) : vazio('Nenhum livro aqui. PDF com mais de ' + this.lim + ' páginas entra aqui sozinho.'));
-      else if (this.pasta) {
-        const f = { id: this.pasta, nome: p['af_' + this.pasta] }, l = arts.filter(d => pastaDe(p, d) === f.id);
-        sec.append(h('div.t-cab', h('div.t-acoes', h('button.sbtn', { type: 'button', onclick: () => vai({ pasta: null }) }, icon('back', 18), 'Artigos'), h('h3.t-gr', f.nome)), this.btPasta(f)),
-          l.length ? grade(l) : vazio('Pasta vazia. Use o + da barra, ou ⋯ ▸ Mover para uma pasta em um artigo.'));
+    } else {
+      const g = this.grupo, G = GRUPOS[g], l = g === 'a' ? arts : g === 'l' ? livros : doTipo(g);
+      const b = (k, n, x, ic) => h('button', { type: 'button', 'data-sub': k, 'aria-pressed': String(this.sub === k), onclick: () => vai({ sub: k, pasta: null }) }, icon(ic, 18), n + ' ' + x.length);
+      const seg = this.tipo === 'pdf' ? h('div.seg.t-seg', { role: 'group', 'aria-label': 'Artigos ou livros' }, b('a', 'Artigos', arts, 'article'), b('l', 'Livros', livros, 'library')) : null;
+      const nova = this.pasta ? null : h('button.sbtn', { type: 'button', onclick: () => this.novaPasta() }, icon('folder', 18), 'Nova pasta');
+      if (seg || nova) sec.append(h('div.t-sub', seg, nova, seg ? h('button.sbtn.t-regra', { type: 'button', onclick: () => this.regra(pdfs) }, 'Artigo: até ' + this.lim + ' páginas') : null));
+      if (this.pasta) {
+        const f = { id: this.pasta, nome: p['af_' + this.pasta] }, x = l.filter(d => pasta(d) === f.id);
+        sec.append(h('div.t-cab', h('div.t-acoes', h('button.sbtn', { type: 'button', onclick: () => vai({ pasta: null }) }, icon('back', 18), G[0]), h('h3.t-gr', f.nome)), this.btPasta(f)),
+          x.length ? grade(x) : vazio('Pasta vazia. Use o + da barra. Para trazer o que já está no tema: ⋯ ▸ Mover para uma pasta.'));
       } else {
-        const n = f => arts.filter(d => pastaDe(p, d) === f.id).length, soltos = arts.filter(d => !pastaDe(p, d));
-        // numa página aparecem as pastas que têm artigo dela, e as que ainda estão vazias
-        const usadas = new Set(this.todos.map(d => pastaDe(p, d)).filter(Boolean)), P = pastasDe(p).filter(f => n(f) || !this.t.fid || !usadas.has(f.id));
-        if (P.length) sec.append(h('div.t-mat.t-pastas', P.map(f => h('div.foldertile.t-pasta', { 'data-art': f.id }, h('button.folderopen', { type: 'button', onclick: () => vai({ pasta: f.id }) }, icon('folder', 24), h('span', h('b', f.nome), h('span.muted', pl(n(f), 'artigo', 'artigos')))), this.btPasta(f)))));
+        const n = f => l.filter(d => pasta(d) === f.id).length, soltos = l.filter(d => !pasta(d));
+        // numa página aparecem as pastas que têm algo dela, e as que ainda estão vazias
+        const usadas = new Set(this.todos.map(pasta).filter(Boolean)), P = pastasDe(p, g).filter(f => n(f) || !this.t.fid || !usadas.has(f.id));
+        if (P.length) sec.append(h('div.t-mat.t-pastas', P.map(f => h('div.foldertile.t-pasta', { 'data-art': f.id }, h('button.folderopen', { type: 'button', onclick: () => vai({ pasta: f.id }) }, icon('folder', 24), h('span', h('b', f.nome), h('span.muted', pl(n(f), G[1], G[2])))), this.btPasta(f)))));
         if (soltos.length) sec.append(P.length ? h('h3.t-gr', 'Fora das pastas') : '', grade(soltos));
-        else if (!arts.length) sec.append(vazio('Nenhum artigo aqui ainda. Toque no + da barra.'));
+        else if (!l.length) sec.append(vazio(g === 'l' ? 'Nenhum livro aqui. PDF com mais de ' + this.lim + ' páginas entra aqui sozinho.' : 'Nada deste tipo ainda. Toque no + da barra.'));
       }
     }
     return sec;
@@ -116,36 +122,46 @@ export class Material {
       const r = e.currentTarget.getBoundingClientRect();
       popMenu(r.right - 260, r.bottom + 4, [
         { icon: 'note', label: 'Renomear', onclick: async () => { const n = await promptBox('Renomear pasta', 'Nome', f.nome, 'Salvar'); if (n && n.trim()) await this.t.muda(q => { q['af_' + f.id] = n.trim(); }); } },
-        { icon: 'folder', label: 'Desfazer a pasta (os artigos ficam no tema)', onclick: async () => { if (await confirmBox('Desfazer a pasta', 'Desfazer a pasta “' + f.nome + '”? Os artigos dela voltam para fora das pastas. Nenhum artigo é apagado.', 'Desfazer a pasta')) { this.pasta = null; await this.t.muda(q => { delete q['af_' + f.id]; }); } } },
+        { icon: 'folder', label: 'Desfazer a pasta (o que está nela fica no tema)', onclick: async () => { if (await confirmBox('Desfazer a pasta', 'Desfazer a pasta “' + f.nome + '”? O que está nela volta para fora das pastas. Nada é apagado.', 'Desfazer a pasta')) { this.pasta = null; await this.t.muda(q => { delete q['af_' + f.id]; delete q['aft_' + f.id]; }); } } },
       ]);
     } }, icon('more', 18));
   }
   async novaPasta(docId) {
-    const n = await promptBox('Nova pasta de artigos', 'Nome da pasta', '', 'Criar'); if (!n || !n.trim()) return;
-    const id = uid('af'); await this.t.muda(q => { q['af_' + id] = n.trim(); });
+    const d = docId && await S.getDoc(docId), g = d ? grupo(d, this.lim || LIMITE) : this.grupo; if (!g) return;
+    const n = await promptBox('Nova pasta de ' + GRUPOS[g][2], 'Nome da pasta', '', 'Criar'); if (!n || !n.trim()) return;
+    const id = uid('af'); await this.t.muda(q => { q['af_' + id] = n.trim(); if (g !== 'a') q['aft_' + id] = g; });
     if (docId) await this.por(docId, id);
   }
-  // põe o artigo numa pasta (ou fora delas). Solto numa pasta de artigos, ele é artigo
+  // põe o documento numa pasta (ou fora delas). Um PDF solto numa pasta de artigos vira artigo, e numa de livros, livro
   async por(docId, pasta) {
     const pid = this.t.pid, p = await this.t.tema(), d = await S.getDoc(docId); if (!d || !p) return;
-    if (!ehPdf(d)) { toast('As pastas daqui são só para artigos em PDF.'); return; }
+    const lim = this.lim || LIMITE, g = pasta && guarda(p, pasta);
+    if (pasta && g !== grupo(d, lim)) {
+      if (!ehPdf(d) || !'al'.includes(g)) { toast('A pasta “' + p['af_' + pasta] + '” é só para ' + GRUPOS[g][2] + '.'); return; }
+      d.tipoPdf = g;
+    }
     await this.t.fechar();
     if (!(d.projects || []).includes(pid)) { d.projects = (d.projects || []).concat([pid]); if (this.t.fid) d.pfolders = Object.assign({}, d.pfolders, { [pid]: this.t.fid }); }
-    if (pasta) { d['art_' + pid] = pasta; if (classe(d, this.lim || LIMITE) === 'l') d.tipoPdf = 'a'; } else delete d['art_' + pid];
+    if (pasta) d['art_' + pid] = pasta; else delete d['art_' + pid];
     await S.saveDoc(d);
     toast(pasta ? 'Na pasta “' + p['af_' + pasta] + '”.' : 'Fora das pastas.');
   }
-  // o que entra a mais no ⋯ de um PDF, dentro de um tema
+  // criado com uma pasta aberta: entra nela, se for do tipo dela. Só marca; quem chama salva
+  marcar(d) {
+    if (!this.t.ligado || !this.pasta || d.nota || this.lugar !== this.t.pid + '|' + (this.t.fid || '') || grupo(d, this.lim || LIMITE) !== this.grupo) return false;
+    d['art_' + this.t.pid] = this.pasta; return true;
+  }
+  // o que entra a mais no ⋯ de um documento, dentro de um tema
   menu(d) {
-    if (!this.t.ligado || !ehPdf(d)) return [];
-    const a = classe(d, this.lim || LIMITE) === 'a';
+    if (!this.t.ligado || d.nota || !GRUPOS[grupo(d, this.lim || LIMITE)]) return [];
+    const a = ehPdf(d) && classe(d, this.lim || LIMITE) === 'a';
     return [
-      a ? { icon: 'folder', label: 'Mover para uma pasta de artigos…', onclick: () => this.mover(d.id) } : null,
-      { icon: a ? 'library' : 'article', label: a ? 'Isto é um livro' : 'Isto é um artigo', onclick: async () => {
+      { icon: 'folder', label: 'Mover para uma pasta de ' + GRUPOS[grupo(d, this.lim || LIMITE)][2] + '…', onclick: () => this.mover(d.id) },
+      ehPdf(d) ? { icon: a ? 'library' : 'article', label: a ? 'Isto é um livro' : 'Isto é um artigo', onclick: async () => {
         const x = await S.getDoc(d.id); if (!x) return;
-        x.tipoPdf = a ? 'l' : 'a'; if (a) delete x['art_' + this.t.pid];
+        x.tipoPdf = a ? 'l' : 'a'; delete x['art_' + this.t.pid];
         await S.saveDoc(x); toast(a ? 'Agora está em Livros.' : 'Agora está em Artigos.');
-      } },
+      } } : null,
       { icon: 'close', label: 'Tirar deste tema (continua no Curso)', onclick: async () => {
         const x = await S.getDoc(d.id), pid = this.t.pid; if (!x) return;
         x.projects = (x.projects || []).filter(i => i !== pid); if (x.pfolders) { x.pfolders = Object.assign({}, x.pfolders); delete x.pfolders[pid]; } delete x['art_' + pid];
@@ -156,9 +172,9 @@ export class Material {
   }
   async mover(id) {
     const p = await this.t.tema(), d = await S.getDoc(id); if (!p || !d) return;
-    const atual = pastaDe(p, d), vai = f => { m.close(); this.por(id, f); };
+    const lim = this.lim || LIMITE, atual = pastaDe(p, d, lim), vai = f => { m.close(); this.por(id, f); };
     const m = modal('Mover “' + S.docTitle(d) + '” para', h('div.picklist',
-      pastasDe(p).filter(f => f.id !== atual).map(f => h('button.pickrow.t-lin', { type: 'button', onclick: () => vai(f.id) }, icon('folder', 18), h('b', f.nome))),
+      pastasDe(p, grupo(d, lim)).filter(f => f.id !== atual).map(f => h('button.pickrow.t-lin', { type: 'button', onclick: () => vai(f.id) }, icon('folder', 18), h('b', f.nome))),
       atual ? h('button.pickrow.t-lin', { type: 'button', onclick: () => vai(null) }, icon('doc', 18), h('b', 'Fora das pastas')) : null,
       h('button.pickrow.t-lin', { type: 'button', onclick: () => { m.close(); this.novaPasta(id); } }, icon('plus', 18), h('b', 'Nova pasta…'))));
   }
@@ -190,30 +206,33 @@ export class Material {
   }
   async anexar(files) {
     if (!files.length) return;
-    const pid = this.t.pid, pasta = this.tipo === 'pdf' && this.pasta;
     await this.t.fechar();
-    const novos = ((await this.t.lib.app.importFiles(files, pid, this.t.fid, true)) || []).filter(ehPdf); if (!novos.length) return;
-    const livros = [], arts = [];
-    for (const n of novos) {
+    const L = []; let naPasta = false;
+    for (const n of (await this.t.lib.app.importFiles(files, this.t.pid, this.t.fid, true)) || []) {
       const d = await S.getDoc(n.id); if (!d) continue;
-      const a = classe(d, this.lim) === 'a'; (a ? arts : livros).push(d);
-      if (a && pasta) { d['art_' + pid] = pasta; await S.saveDoc(d, { noUndo: true }); }
+      if (this.marcar(d)) { naPasta = true; await S.saveDoc(d, { noUndo: true }); }
+      L.push(d);
     }
-    this.mostrar(arts.length ? 'a' : 'l', !!(arts.length && pasta));
-    const p = await this.t.tema(), em = arts.length ? 'Artigos' + (pasta ? ', pasta ' + p['af_' + pasta] : '') : '';
-    toast(novos.length === 1 ? paginasDe((arts[0] || livros[0])) + ': entrou em ' + (em || 'Livros') + '.' : [arts.length ? pl(arts.length, 'artigo', 'artigos') : '', livros.length ? pl(livros.length, 'livro', 'livros') : ''].filter(Boolean).join(' e ') + '.', 4500);
+    if (!L.length) return;
+    // a tela vai para onde o material entrou; se parte dele entrou na pasta aberta, fica nela
+    const g = d => grupo(d, this.lim), nome = naPasta && (await this.t.tema())['af_' + this.pasta], pdfs = L.filter(ehPdf);
+    this.mostrar(naPasta ? this.grupo : L.some(d => g(d) === this.grupo) ? this.grupo : g(L[0]), naPasta);
+    if (!pdfs.length) { if (nome) toast('Na pasta “' + nome + '”.'); return; }
+    const arts = pdfs.filter(d => g(d) === 'a'), livros = pdfs.filter(d => g(d) === 'l');
+    toast(pdfs.length === 1 ? paginasDe(pdfs[0]) + ': entrou em ' + GRUPOS[g(pdfs[0])][0] + (nome ? ', pasta ' + nome : '') + '.' : [arts.length ? pl(arts.length, 'artigo', 'artigos') : '', livros.length ? pl(livros.length, 'livro', 'livros') : ''].filter(Boolean).join(' e ') + '.', 4500);
   }
-  mostrar(sub, mantem) { if (this.tipo !== 'tudo') { this.tipo = 'pdf'; this.sub = sub; if (!mantem) this.pasta = null; } this.repintar(); }
+  mostrar(g, mantem) { if (this.tipo !== 'tudo') { if (g === 'a' || g === 'l') { this.tipo = 'pdf'; this.sub = g; } else this.tipo = g; if (!mantem) this.pasta = null; } this.repintar(); }
   async trazer(so) {
     await this.t.parar();
-    const pid = this.t.pid, fid = this.t.fid, pasta = this.tipo === 'pdf' && this.pasta;
+    const pid = this.t.pid, fid = this.t.fid;
     pickDocument(this.t.lib.app, { title: 'Trazer um documento do Glaux', so, onpick: async d0 => {
       if (!S.naArea(d0, 'curso')) { const { indexar } = await import('./partes.js'); await indexar(d0.id, 'curso', pid, fid); }
       // vindo da página inicial, o que já está numa página do tema continua nela
       const ja = await S.getDoc(d0.id); if (fid || !(ja.projects || []).includes(pid)) await this.t.lib.moveDoc(d0.id, pid, fid, true);
       if (ehPdf(d0) && !numPag(d0)) await contar([d0]);
       const d = await S.getDoc(d0.id);
-      if (ehPdf(d)) { const a = classe(d, this.lim) === 'a'; if (a && pasta) { d['art_' + pid] = pasta; await S.saveDoc(d); } this.mostrar(a ? 'a' : 'l', a && !!pasta); }
+      const entrou = this.marcar(d); if (entrou) await S.saveDoc(d);
+      this.mostrar(grupo(d, this.lim), entrou);
       toast('“' + S.docTitle(d) + '” aparece aqui também, sem cópia.');
     } });
   }

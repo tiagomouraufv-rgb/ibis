@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.6.0
+# Glaux Alexandria 2.7.0
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Novo na 2.7.0:** nos temas do Curso, as **pastas** valem para tudo: artigos, livros, cadernos, textos (.md), páginas HTML e vídeos. Cada tipo tem as suas, com **Nova pasta** logo abaixo da barra. O que é criado ou adicionado com uma pasta aberta já entra nela.
 - **Novo na 2.6.0:** nos temas do Curso, a **barra do material** mostra o que há de cada tipo (Tudo, PDF, Caderno, Texto, HTML, Vídeo), e o **+** no fim dela adiciona mais daquele tipo, do aparelho ou do próprio Glaux.
   - **Artigos e livros:** os PDFs se separam sozinhos pelo número de páginas. Até 80 é artigo; o botão ao lado muda o limite, e o ⋯ de um PDF troca à mão (“Isto é um livro”).
   - **Pastas de artigos** em cada tema: criar, renomear, desfazer, mover pelo ⋯ ou arrastar com o mouse. Desfazer uma pasta não apaga artigos.

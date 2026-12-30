@@ -289,7 +289,7 @@ export class Library {
   async newVideo() {
     const V = await import('./video.js'), r = await V.anexarVideo();
     if (!r) return;
-    const x = {}; this.placeNew(x);
+    const x = { kind: 'video' }; this.placeNew(x);
     const d = await V.criarVideo(r, x);
     toast('Vídeo guardado em ' + NOME[this.area] + '.'); this.app.openDoc(d.id);
   }
@@ -465,11 +465,11 @@ export class Library {
   // biblioteca de HTML: importar arquivo(s) ou colar o código
   async newHtml(e) {
     const r = e.currentTarget.getBoundingClientRect();   // antes de qualquer await: depois dele currentTarget é nulo
-    const HL = await import('./htmllib.js');
+    const HL = await import('./htmllib.js'), marca = async L => { for (const d of L) if (this.temas.mat.marcar(d)) await S.saveDoc(d); };
     const pid = this.view.startsWith('projeto:') ? this.view.slice(8) : null, pasta = pid && this.folderOf === pid ? this.folder : null;
     popMenu(r.left, r.bottom + 6, [
-      { icon: 'upload', label: 'Escolher arquivo(s) .html…', onclick: async () => { const made = await HL.importHtmlFiles(await HL.pickHtmlFile(), pid, pasta); if (made.length) { toast(made.length + ' página(s) HTML guardada(s).'); this.renderMain(); if (made.length === 1) this.app.openDoc(made[0].id); } } },
-      { icon: 'plus', label: 'Colar o código HTML…', onclick: async () => { const d = await HL.pasteHtml(pid, pasta); if (d) { this.renderMain(); this.app.openDoc(d.id); } } },
+      { icon: 'upload', label: 'Escolher arquivo(s) .html…', onclick: async () => { const made = await HL.importHtmlFiles(await HL.pickHtmlFile(), pid, pasta); if (made.length) { await marca(made); toast(made.length + ' página(s) HTML guardada(s).'); this.renderMain(); if (made.length === 1) this.app.openDoc(made[0].id); } } },
+      { icon: 'plus', label: 'Colar o código HTML…', onclick: async () => { const d = await HL.pasteHtml(pid, pasta); if (d) { await marca([d]); this.renderMain(); this.app.openDoc(d.id); } } },
     ]);
   }
 
@@ -487,6 +487,7 @@ export class Library {
     const pid = this.view.slice(8);
     doc.projects = [pid];
     if (this.folder && this.folderOf === pid) doc.pfolders = { [pid]: this.folder };
+    this.temas.mat.marcar(doc);
   }
 
   async thumb(d, el, small) {

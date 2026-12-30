@@ -24,7 +24,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 window.leitorVersion = VERSION;
 
 class App {
@@ -520,15 +520,15 @@ class App {
   async importFiles(files, projectId, pasta, fica) {
     const abre = id => { if (!fica) this.openDoc(id); };
     const poe = d => { d.projects = [projectId]; if (pasta) d.pfolders = { [projectId]: pasta }; };
-    let n = 0, restored = 0, adobe = 0, last = null; const feitos = [];   // devolve os PDFs e DjVus que entraram
+    let n = 0, restored = 0, adobe = 0, last = null; const feitos = [];   // devolve os documentos que entraram
     // páginas HTML: vão para a coluna HTML da biblioteca
     const HLm = await import('./htmllib.js');
     const htmls = [...files].filter(f => HLm.isHtmlFile(f));
     if (htmls.length) {
-      const made = await HLm.importHtmlFiles(htmls, projectId, pasta);
+      const made = await HLm.importHtmlFiles(htmls, projectId, pasta); feitos.push(...made);
       if (made.length) toast(made.length + ' página(s) HTML guardada(s).');
       files = [...files].filter(f => !htmls.includes(f));
-      if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) abre(made[0].id); return; }
+      if (!files.length) { if (this.library.root.isConnected) this.library.renderMain(); if (made.length === 1) abre(made[0].id); return feitos; }
     }
     // Markdown (.md) e texto (.txt): viram "textos" do app; imagens escolhidas junto viram as figuras deles
     const MI = await import('./mdimport.js');
@@ -538,6 +538,7 @@ class App {
       let res = [];
       try { res = await MI.importMarkdownFiles(mds, imgs); } catch (e) { console.error(e); toast('Erro ao importar o texto: ' + e.message, 6000); }
       for (const r of res) if (projectId) { poe(r.doc); await S.saveDoc(r.doc, { noUndo: true }); }
+      feitos.push(...res.map(r => r.doc));
       const miss = res.flatMap(r => r.missing);
       if (res.length) toast(res.length + ' texto(s) importado(s)' + (miss.length ? ' · ' + miss.length + ' imagem(ns) não encontrada(s): escolha o .md junto com as imagens, ou insira depois' : '') + '.', miss.length ? 8000 : 4000);
       files = [...files].filter(f => !mds.includes(f) && !MI.isImgFile(f));
@@ -545,7 +546,7 @@ class App {
         await this.refreshLinkIndex();
         if (this.library.root.isConnected) this.library.renderMain();
         if (res.length === 1) abre(res[0].doc.id);
-        return;
+        return feitos;
       }
     }
     for (const f of files) {
