@@ -12,6 +12,7 @@ import { db } from './db.js';
 import { isAndroidApp, nativeCall, blobToB64 } from './platform.js';
 import { criarAcesso, nomeArq, lerNome, textoErro } from './pastafs.js';
 import { criarDrCloud } from './drcloud.js';
+import { espelhar } from './espelho.js';
 
 const SUB = 'Glaux', KV = 'pastaSync';
 let ponte = null;
@@ -33,7 +34,8 @@ export const statusPasta = () => status;
 const st = (state, msg = '') => { Object.assign(status, { state, msg }); S.emit('pasta', status); };
 let E = null;
 const estado = async () => E || (E = Object.assign({ dev: '', nome: '', meio: 'syncthing', auto: true, visto: {}, meu: {}, last: 0 }, await db.kvGet(KV, {})));
-const guardar = () => db.kvSet(KV, E);
+const guardar = () => { espelhar({ pasta: E.nome ? { meio: E.meio, nome: E.nome, auto: E.auto } : null }); return db.kvSet(KV, E); };
+export async function faltaPrimeiraPasta() { await estado(); return !!E.nome && E.auto && !E.last; }
 
 // meio: 'syncthing' ou 'drcloud'. Trocar não apaga nada do outro caminho
 export async function escolherPasta(meio = 'syncthing', diz) {

@@ -100,7 +100,8 @@ export async function lookupReference(text) {
   };
   try {
     if (doi) {
-      const r = await fetch('https://api.openalex.org/works/https://doi.org/' + encodeURIComponent(doi));
+      const oaKey = (await S.settings()).oaKey;
+      const r = await fetch('https://api.openalex.org/works/https://doi.org/' + encodeURIComponent(doi) + (oaKey ? '?api_key=' + encodeURIComponent(oaKey) : ''));
       if (r.ok) {
         const o = await r.json();
         if (!res.abstract) res.abstract = absFromIndex(o.abstract_inverted_index);

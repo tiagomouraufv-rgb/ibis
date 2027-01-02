@@ -1,4 +1,4 @@
-# Glaux Alexandria 2.8.0
+# Glaux Alexandria 2.8.1
 
 Nome novo do Leitor de Pesquisa. É o mesmo app: atualiza por cima e nada se perde.
 
@@ -7,6 +7,7 @@ Seus PDFs, anotações, áudios e o Digest ficam guardados no aparelho (no armaz
 
 ## O que tem nesta versão
 
+- **Novo na 2.8.1:** se o armazenamento do app se perder, a sincronização volta sozinha e a pasta do reMarkable espera por ela. Cadernos e traços do reMarkable que ficaram em dobro viram um só. A tela da sincronização acompanha o envio. Campo para a chave grátis do OpenAlex em Configurações ▸ IA.
 - **Novo na 2.8.0:** **Desenho** em todas as notas .md (textos e notas dos temas). O botão abre a tela cheia com caneta, pincel, marcador, borracha, laço, formas prontas e as suas, texto com LaTeX entre `$` e imagens. **Pôr na nota** faz dele uma figura comum; tocar na figura ▸ **Editar desenho** abre os traços de novo.
   - **Animar:** contorne um elemento com o laço. Se o contorno pegar mais de um, o app pergunta qual. Arraste para dar um **caminho**, ou escolha Girar, Oscilar, Pulsar, Aparecer ou Traço se desenha. **Desenhar tudo sozinho** refaz o desenho na ordem em que foi feito.
   - A figura animada ganha um botão de tocar na nota e pode ser salva como **GIF**. No PDF, na impressão e no Boox ela fica parada.

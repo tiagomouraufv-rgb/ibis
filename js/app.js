@@ -15,6 +15,7 @@ import { vaultZip } from './obsidian.js';
 import { downloadBlob } from './util.js';
 import { isAndroidApp, b64ToBytes } from './platform.js';
 import { startAutoSync } from './sync.js';
+import { recuperar, avisarPerda, espelharTudo } from './espelho.js';
 import { iniciarPasta } from './pasta.js';
 import { TextScreen } from './textdoc.js';
 import { watchForm, form, soBiblioteca } from './form.js';
@@ -25,7 +26,7 @@ import { bindDrop, noDrop, linkDoc } from './dnd.js';
 import { isEink, initFastPen, syncPageKeys, turnScroller } from './eink.js';
 import * as HL from './htmllib.js';
 
-const VERSION = '2.8.0';
+const VERSION = '2.8.1';
 window.leitorVersion = VERSION;
 
 class App {
@@ -51,11 +52,13 @@ class App {
   get library() { return this.libs[this.split && this.side === 1 ? 1 : 0]; }
 
   async start() {
+    const perdeu = await recuperar().catch(e => { console.warn(e); return false; });
     await S.deviceId();
     await watchForm();
     const st = await S.settings();
     this.applyTheme(st);
     S.on('settings', s => this.applyTheme(s));
+    S.on('settings', () => espelharTudo().catch(e => console.warn(e)));
     await this.refreshLinkIndex();
     const relink = debounceLinks(() => this.refreshLinkIndex());
     S.on('annots', relink);
@@ -79,6 +82,7 @@ class App {
     iniciarPasta().catch(e => console.warn(e));
     import('./rmsync.js').then(m => m.startRmAutoReceive()).catch(e => console.warn(e));
     import('./rmnb.js').then(m => m.startAutoExport()).catch(e => console.warn(e));
+    if (perdeu) avisarPerda(perdeu); else espelharTudo().catch(e => console.warn(e));
     this.initWindows();
     bindDrop();
     initFastPen(this);

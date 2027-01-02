@@ -25,6 +25,12 @@ export async function saveDoc(doc, opts = {}) {
   await stampFields('docs', doc); await db.put('docs', doc); emit('docs', doc); dirty(); return doc;
 }
 
+// campos que nasceram com o valor de fábrica: na junção, perdem para qualquer escolha feita em outro aparelho
+export async function marcaDeFabrica(doc, campos) {
+  for (const k of campos) if (doc.fts && doc.fts[k]) doc.fts[k] = 1;
+  await db.put('docs', doc);
+}
+
 // número de páginas do PDF, contado em segundo plano. Não mexe em "updated": contar não é editar,
 // e um documento apagado em outro aparelho continua apagado
 export async function anotaPaginas(id, fileId, np) {
@@ -206,7 +212,10 @@ export async function delAnnot(a, opts = {}) {
 // apaga vários traços como uma só ação de desfazer
 export async function delAnnots(arr, opts = {}) {
   if (!arr.length) return;
-  for (const a of arr) await rawDel(a);
+  const fora = new Set(arr.map(a => a.id));
+  for (const d of new Set(arr.map(a => a.docId))) { const l = await annots(d), fica = l.filter(x => !fora.has(x.id)); l.length = 0; for (const x of fica) l.push(x); }
+  await db.delMany('annots', [...fora]);
+  await tomb([...fora]);
   if (!opts.noUndo) pushStep(arr[0].docId, { t: 'ann', group: arr.map(a => ({ before: clone(a), after: null })), at: Date.now() });
   emit('annots', { docId: arr[0].docId });
 }
@@ -313,7 +322,7 @@ export async function deleteProject(id) {
 // ---------- configurações ----------
 const DEFAULTS = {
   aiProvider: 'gemini', claudeKey: '', claudeModel: 'claude-sonnet-5-5', refPopup: true, cropInSplit: true, einkMode: 'auto', einkProfile: 'auto', fastPen: true, booxPenStyle: 'pencil', booxRedrawDelay: 3, einkRefresh: 6, einkContrast: 2, einkVolumeKeys: true, syncLazyPdf: false, articleFont: 18, pageFit: false, linksOtherWindow: true,
-  geminiKey: '', geminiModel: 'gemini-3.8-flash', language: 'português do Brasil',
+  oaKey: '', geminiKey: '', geminiModel: 'gemini-3.8-flash', language: 'português do Brasil',
   researchContext: 'Pesquisador em fotônica e pinças ópticas (UFV): aprisionamento óptico de nanopartículas de semicondutores orgânicos (MEH-PPV/Pdots) e de micropartículas semicondutoras (Ge, Si); modelagem teórica com osciladores de Lorentz no Mathcad Prime; orienta alunos de graduação.',
   translateTo: 'pt', obsidianVault: '', obsidianFolder: 'Leituras', theme: 'auto', pdfMode: 'normal',
   penOnly: true, penButtonErase: true, eraserMode: 'stroke', eraserSize: 20, syncClientId: '', penWidth: 2, penColor: '#16191D', markerColor: '#FFE36E', ttsRate: 1,

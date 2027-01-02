@@ -4,6 +4,7 @@
 import * as S from './store.js';
 import { db } from './db.js';
 import { isAndroidApp } from './platform.js';
+import { espelhar } from './espelho.js';
 
 export const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -19,7 +20,9 @@ export function syncStatus() { return status; }
 function setStatus(state, msg) { status.state = state; status.msg = msg || ''; S.emit('sync', status); }
 
 async function syncState() { return Object.assign({ folderId: '', md5: {}, hash: {}, last: 0, email: '', enabled: false }, await db.kvGet('sync', {})); }
-async function saveSyncState(st) { await db.kvSet('sync', st); }
+async function saveSyncState(st) { await db.kvSet('sync', st); espelhar({ drive: !!st.enabled }); }
+// ligada, mas este aparelho ainda não terminou a primeira: a pasta do reMarkable espera, para não criar cadernos repetidos
+export async function faltaPrimeira() { const ss = await syncState(); return ss.enabled && !ss.last; }
 
 // ---------------- login (token de acesso) ----------------
 let tok = null;   // { token, exp }
@@ -144,7 +147,9 @@ async function upload(name, blob, folderId, existingId) {
       { headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime }, body: JSON.stringify(meta) });
     const loc = r.headers.get('Location');
     if (loc) {
-      const r2 = await fetch(loc, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob });
+      let r2;
+      try { r2 = await fetch(loc, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob }); }
+      catch (e) { throw new SyncError('net', 'A conexão caiu no meio do envio. O Glaux continua de onde parou.'); }
       if (!r2.ok) throw new SyncError('http', 'Erro ao enviar ' + name + ' (' + r2.status + ').');
       return r2.json();
     }
@@ -388,6 +393,8 @@ async function doSync({ interactive = false, progress } = {}) {
     try { files = await listFolder(ss.folderId); }
     catch (e) { ss.folderId = (await findFolder()) || await createFolder(); ss.md5 = {}; ss.hash = {}; files = await listFolder(ss.folderId); }
     const remote = new Map(files.map(f => [f.name, f]));
+    // o login deu certo: fica ligada já. Se a primeira vez for interrompida, ela continua sozinha de onde parou
+    if (!ss.enabled) { ss.enabled = true; await saveSyncState(ss); setStatus('busy', 'Sincronizando…'); }
 
     // 1. baixar o que mudou na nuvem e juntar com o que está aqui
     S.quietly(true);
@@ -492,9 +499,8 @@ export async function uploadToPaperleaf(name, blob) {
 
 // ---------------- ligar/desligar ----------------
 export async function enableSync() {
-  const r = await syncNow({ interactive: true });
-  await startAutoSync();
-  return r;
+  try { return await syncNow({ interactive: true }); }
+  finally { await startAutoSync(); }
 }
 export async function disableSync() {
   const ss = await syncState();

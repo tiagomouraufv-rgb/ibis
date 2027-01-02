@@ -829,6 +829,91 @@ async function conserta() {
   }
 }
 
+// ---------------- cadernos e traços repetidos ----------------
+// Se este aparelho perde o que tinha guardado e relê a pasta do reMarkable antes de se juntar à nuvem, o mesmo caderno
+// nasce duas vezes, ou os mesmos traços entram em dobro com outro nome. Aqui os iguais viram um só. Fica sempre o mais
+// antigo: a escolha depende só dos dados, então todos os aparelhos escolhem o mesmo.
+const igualA = (a, b) => {
+  const perto = (x, y) => Math.abs((x || 0) - (y || 0)) < 0.1;
+  if (a.kind === 'ink') return a.color === b.color && a.tool === b.tool && perto(a.width, b.width) && a.pts.every((p, i) => perto(p[0], b.pts[i][0]) && perto(p[1], b.pts[i][1]));
+  return perto(a.x, b.x) && perto(a.y, b.y) && perto(a.w, b.w) && perto(a.rot, b.rot) && (a.kind === 'img' ? perto(a.h, b.h) : a.md === b.md);
+};
+const grupoDe = a => a.pageKey + '|' + a.kind + '|' + (a.kind === 'ink' ? a.pts.length : '');
+const maisVelho = (a, b) => (a.created || 0) - (b.created || 0) || (a.id < b.id ? -1 : 1);
+// id repetido -> anotação que fica. Só sai o que veio do reMarkable ("rn…")
+export function repetidos(anns) {
+  const por = new Map(), sai = new Map();
+  for (const a of anns.filter(EXPORTABLE).sort(maisVelho)) {
+    const k = grupoDe(a); if (!por.has(k)) por.set(k, []);
+    const g = por.get(k), fica = /^rn/.test(a.id) && g.find(b => igualA(a, b));
+    if (fica) sai.set(a.id, fica); else g.push(a);
+  }
+  return sai;
+}
+// os códigos do reMarkable que apontavam para o repetido passam a apontar para o que ficou
+function religa(link, sai) {
+  const fresh = link.fresh || {};
+  for (const m of Object.values(link.items || {})) for (const k in m) { const b = sai.get(m[k]); if (!b) continue; if (!(m[k] in fresh)) delete fresh[b.id]; m[k] = b.id; }
+  for (const id of sai.keys()) delete fresh[id];
+}
+async function tiraTracos(doc) {
+  const anns = await S.annots(doc.id), sai = repetidos(anns); if (!sai.size) return 0;
+  religa(doc.rmNb, sai); delete doc.rmNb.sentSig;
+  await S.saveDoc(doc, { noUndo: true });
+  await S.delAnnots(anns.filter(a => sai.has(a.id)), { noUndo: true });
+  S.emit('docRemote', doc); return sai.size;
+}
+// dois cadernos do Glaux para o mesmo caderno do reMarkable: passa tudo da cópia para o original e só então tira a cópia
+async function juntaCopia(doc, copia) {
+  const link = doc.rmNb, lc = copia.rmNb, anns = (await S.annots(copia.id)).slice(), muda = [];
+  for (const k of ['pages', 'items', 'marcas', 'ox']) link[k] = link[k] || {};
+  // o mesmo código do reMarkable, com a mesma marca, é o mesmo item (a caixa de texto daqui volta de lá como figura)
+  const ja = new Set(), meus = new Set((await S.annots(doc.id)).map(a => a.id));
+  for (const [rp, mc] of Object.entries(lc.items || {})) for (const k in mc) {
+    const m = (link.items[rp] || {})[k], x = ((link.marcas[rp] || {})[k]) || [], y = ((lc.marcas || {})[rp] || {})[k] || [];
+    if (meus.has(m) && m !== mc[k] && x.some(p => y.some(q => mesmaMarca(p, q)))) ja.add(mc[k]);
+  }
+  for (const pc of copia.pages) {
+    const rp = (lc.pages || {})[pc.id], minhas = anns.filter(a => a.pageKey === 'n' + pc.id && !ja.has(a.id));
+    let p = rp && doc.pages.find(x => link.pages[x.id] === rp);
+    if (!p) {
+      if (!minhas.length) continue;
+      p = JSON.parse(JSON.stringify(pc)); if (doc.pages.some(x => x.id === p.id)) p.id += 'c';
+      doc.pages.push(p);
+      if (rp) { link.pages[p.id] = rp; if (lc.ox && lc.ox[rp] !== undefined) link.ox[rp] = lc.ox[rp]; }
+    }
+    const dx = rp ? (oxDe(lc, pc, rp) - oxDe(link, p, rp)) / K : 0;
+    for (const a of minhas) muda.push(Object.assign(dx ? deslocada(a, dx) : JSON.parse(JSON.stringify(a)), { docId: doc.id, pageKey: 'n' + p.id }));
+    if (p.tpl !== 'cover' && p.h < pc.h) p.h = pc.h;
+  }
+  const vivos = new Set((await S.annots(doc.id)).concat(muda).map(a => a.id));
+  for (const [rp, mc] of Object.entries(lc.items || {})) {
+    const m = link.items[rp] = link.items[rp] || {}, mk = link.marcas[rp] = link.marcas[rp] || {};
+    for (const k in mc) if (!vivos.has(m[k]) && vivos.has(mc[k])) { m[k] = mc[k]; if ((lc.marcas || {})[rp] && lc.marcas[rp][k]) mk[k] = lc.marcas[rp][k]; }
+  }
+  doc.projects = [...new Set((doc.projects || []).concat(copia.projects || []))];
+  delete link.sentSig;
+  await S.saveDoc(doc, { noUndo: true });
+  await S.putAnnotsGroup(muda, { noUndo: true });
+  for (const r of await S.recordings(copia.id)) await S.saveRecording(Object.assign({}, r, { docId: doc.id }));
+  await S.deleteDoc(copia.id);
+}
+const aberto = id => { const A = window.leitorApp; return !!A && (A.readers || []).some(r => r && r.root && r.root.isConnected && r.doc && r.doc.id === id); };
+export function consertaRepetidos() { return navigator.locks ? navigator.locks.request('glaux-repetidos', semRepetidos) : semRepetidos(); }
+async function semRepetidos() {
+  const por = new Map(), n = { cadernos: 0, tracos: 0 };
+  for (const d of await S.allDocs()) if (d.rmNb && d.rmNb.rmId) por.set(d.rmNb.rmId, (por.get(d.rmNb.rmId) || []).concat(d));
+  for (const l of por.values()) {
+    const eco = d => (/^rmnb/.test(d.id) ? 1 : 0);      // "rmnb…": o que nasceu da pasta do reMarkable
+    l.sort((a, b) => eco(a) - eco(b) || (a.added || 0) - (b.added || 0) || (a.id < b.id ? -1 : 1));
+    try {
+      for (const c of l.slice(1)) if (eco(c) && !aberto(c.id)) { await juntaCopia(l[0], c); n.cadernos++; }
+      n.tracos += await tiraTracos(l[0]);
+    } catch (e) { console.warn(e); }
+  }
+  return n;
+}
+
 // ---------------- marca do conteúdo de um item ----------------
 // O reMarkable reaproveita códigos: apagada a página, o próximo traço pode ganhar o código de um que já existiu.
 // Por isso, ao lado de cada código fica uma marca do que ele era: quantos pontos, onde começa e a forma.
@@ -1200,6 +1285,8 @@ export async function applyPack(o) {
   link.recv = o.modified;
   link.recvAt = Date.now();
   await S.saveDoc(doc, { noUndo: true });
+  // caderno novo aqui: o que é só valor de fábrica não pode vencer o que outro aparelho já escolheu (temas, capa…)
+  if (out.created) await S.marcaDeFabrica(doc, ['area', 'projects', 'bookmarks', 'blanks', 'margins', 'meta', 'briefing', 'coverColor', 'tpl', 'added', 'opened', 'lastKey', 'lastY']);
   if (dels.length) await S.delAnnots(dels, { noUndo: true });
   const some = new Set(dels.map(a => a.id)), fica = puts.filter(a => !some.has(a.id));
   if (fica.length) await S.putAnnotsGroup(fica, { noUndo: true });
@@ -1273,6 +1360,7 @@ export async function exportAll() {
 
 let warned = false;
 export async function exportNotebook(docId, opts = {}) {
+  await consertaRepetidos();        // nada vai em dobro para o reMarkable
   const doc = await S.getDoc(docId);
   if (!isLinked(doc)) return false;
   const sig = await signature(doc);
@@ -1320,4 +1408,7 @@ export function startAutoExport() {
   };
   S.on('annots', ev => { if (ev && ev.docId) S.getDoc(ev.docId).then(d => { if (isLinked(d)) later(d.id); }); });
   S.on('docs', d => { if (isLinked(d)) later(d.id); });
+  // ao abrir, e sempre que chegam documentos de outro aparelho
+  let tr = null; const ve = ms => { clearTimeout(tr); tr = setTimeout(() => consertaRepetidos().catch(e => console.warn(e)), ms); };
+  ve(3000); S.on('docs', d => { if (!d) ve(1500); });
 }

@@ -14,6 +14,8 @@ import * as S from './store.js';
 import { db } from './db.js';
 import { toast } from './util.js';
 import { nativeCall as native } from './platform.js';
+import { faltaPrimeira } from './sync.js';
+import { faltaPrimeiraPasta } from './pasta.js';
 
 const N = window.AndroidBridge || null;
 const ANDROID = !!(N && typeof N.syncReadFiles === 'function');
@@ -464,7 +466,7 @@ export function startRmAutoReceive() {
   startRmAutoWrite();
   const tick = async () => {
     if (document.visibilityState === 'hidden') return;
-    try { if (await rmSyncFolderName()) await receiveFromRm({ quiet: true }); } catch (e) { console.warn(e); }
+    try { if (await rmSyncFolderName() && !(await faltaPrimeira()) && !(await faltaPrimeiraPasta())) await receiveFromRm({ quiet: true }); } catch (e) { console.warn(e); }
   };
   setTimeout(tick, 4000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(tick, 800); });

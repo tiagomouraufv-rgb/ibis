@@ -376,6 +376,10 @@ export async function openSettings(tab) {
         testOut.textContent = 'Testando…';
         try { const r = await AI.runAction('translate', 'Optical tweezers.', '', ''); testOut.textContent = 'Funcionou (' + r.provider + ', ' + r.model + '): ' + r.text.slice(0, 60) + (r.cost != null ? ' · custo do teste: ' + AI.fmtUsd(r.cost) : ''); } catch (e) { testOut.textContent = e.message; }
       } }, 'Testar')), testOut,
+      h('h3', 'OpenAlex'),
+      h('p.muted', 'De lá vêm o resumo e o número de citações no cartão da referência. Funciona sem chave, com um limite diário menor. A chave é grátis e fica só neste aparelho. Para pegar: 🌐 abra openalex.org/signup, crie a conta grátis, abra “Settings”, depois “API key”, e copie a chave.'),
+      inp('oaKey', 'Chave do OpenAlex (opcional)', 'password'),
+      h('h3', 'Respostas da IA'),
       inp('language', 'Idioma das respostas'),
       priceTable(),
       h('label.field', h('span', 'Contexto geral da sua pesquisa (usado quando o PDF não está num projeto com contexto próprio)'), ctx)),
@@ -556,13 +560,16 @@ function drivePane(inp, f) {
   const out = h('p.muted');
   const btns = h('div.btnrow');
   const fmt = t => t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+  const linha = h('p.muted', { role: 'status' });
+  const texto = () => { const s = SY.syncStatus(); linha.textContent = s.state === 'idle' ? '' : s.msg || ''; };
+  let fase = '';
   const render = async () => {
-    const ss = await SY.syncInfo();
-    const stt = SY.syncStatus();
-    clear(info); clear(btns);
+    const ss = await SY.syncInfo(), busy = SY.syncStatus().state === 'busy';
+    fase = SY.syncStatus().state;
+    clear(info); clear(btns); texto();
     info.append(
-      h('p', h('b', ss.enabled ? 'Ligada' : 'Desligada'), ss.email ? ' · conta ' + ss.email : '', ' · última sincronização: ' + fmt(ss.last)),
-      stt.msg && stt.state !== 'idle' ? h('p.muted', stt.msg) : '');
+      h('p', h('b', busy ? 'Sincronizando agora' : ss.enabled ? 'Ligada' : 'Desligada'), ss.email ? ' · conta ' + ss.email : '', ' · última sincronização: ' + (busy && !ss.last ? 'esta é a primeira neste aparelho' : fmt(ss.last))),
+      busy && !ss.last ? h('p.muted', 'A primeira pode levar vários minutos. Deixe o Glaux aberto, com a tela acesa.') : '', linha);
     const go = async () => {
       if (f.syncClientId) await S.setSettings({ syncClientId: f.syncClientId.value.trim() });
       const e = await soEste('drive'); if (!e) return;
@@ -571,10 +578,12 @@ function drivePane(inp, f) {
       catch (e) { out.textContent = e.message; }
       render();
     };
-    if (!ss.enabled) btns.append(h('button.pbtn', { type: 'button', onclick: go }, 'Entrar com a conta Google e ligar'));
-    else btns.append(h('button.pbtn', { type: 'button', onclick: go }, 'Sincronizar agora'),
+    if (!ss.enabled) btns.append(h('button.pbtn', { type: 'button', disabled: busy, onclick: go }, 'Entrar com a conta Google e ligar'));
+    else btns.append(h('button.pbtn', { type: 'button', disabled: busy, onclick: go }, 'Sincronizar agora'),
       h('button.dbtn', { type: 'button', onclick: async () => { if (await confirmBox('Desligar a sincronização', 'Os dados continuam neste aparelho e no seu Google Drive. Este aparelho só para de enviar e receber.', 'Desligar', true)) { await SY.disableSync(); out.textContent = 'Desligada.'; render(); } } }, 'Desligar'));
   };
+  // a tela acompanha a sincronização enquanto está aberta
+  let visto = false; const solta = S.on('sync', s => { if (info.isConnected) { visto = true; if (s.state !== fase) render(); else texto(); } else if (visto) solta(); });
   render();
   SY.preloadLogin();
   return h('div', h('h3', 'Google Drive'),

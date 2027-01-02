@@ -1018,6 +1018,11 @@ public class MainActivity extends Activity {
     private class Bridge {
         // ---------- pasta do Syncthing (Pasta.java) ----------
         @JavascriptInterface public void drcloudPega(String id, boolean novo, String k) { if (CHAVE.equals(k)) drcloud.pega(id, novo); }
+        // cópia do essencial (o que estava ligado e as preferências, sem chaves) fora do WebView: se o banco dele se
+        // perder, o app percebe e religa a sincronização (js/espelho.js)
+        @JavascriptInterface public String espelhoLe(String k) { return CHAVE.equals(k) ? getSharedPreferences("leitor", MODE_PRIVATE).getString("espelho", "") : ""; }
+        @JavascriptInterface public void espelhoGrava(String t, String k) { if (CHAVE.equals(k)) getSharedPreferences("leitor", MODE_PRIVATE).edit().putString("espelho", t).apply(); }
+
         @JavascriptInterface public String pastaNome(String k) { return CHAVE.equals(k) ? pasta.nome() : ""; }
         @JavascriptInterface public void pastaEscolher(String id, String k) { if (CHAVE.equals(k)) pasta.escolher(id); }
         @JavascriptInterface public void pastaAceitar(String k) { if (CHAVE.equals(k)) pasta.aceitar(); }
